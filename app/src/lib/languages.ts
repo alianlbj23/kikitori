@@ -171,6 +171,12 @@ export function filterLanguageOptions(
   return options.filter((o) => o.value === selected || o.search.includes(q));
 }
 
+/** The filter has text and no language matches it (the menu then shows only the current choice, S13). */
+export function filterFindsNothing(options: readonly LanguageOption[], query: string): boolean {
+  const q = fold(query.trim());
+  return q !== "" && !options.some((o) => o.search.includes(q));
+}
+
 // ---------------------------------------------------------------- the form
 
 /** Raw values of the language section; which fields matter depends on `mode`. */

@@ -78,10 +78,13 @@ export class FieldStatus {
     );
   }
 
-  /** The save of `field` (shown to people as `label`) succeeded. */
-  saved(field: string, label: NoticeText): void {
+  /**
+   * The save of `field` (shown to people as `label`) succeeded. `text` replaces
+   * 「已儲存」 next to the field, e.g. 「已儲存・下一次開始時生效」.
+   */
+  saved(field: string, label: NoticeText, text: NoticeText = msg("fieldStatus.saved")): void {
     this.stopTimers(field);
-    this.set(field, { state: "saved", text: msg("fieldStatus.saved"), retry: null });
+    this.set(field, { state: "saved", text, retry: null });
     this.renderer.announce(msg("fieldStatus.announceSaved", { field: label }));
     this.savedTimers.set(
       field,

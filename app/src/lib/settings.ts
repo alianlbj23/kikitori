@@ -8,7 +8,8 @@
  * `models.validate` deep-merge. Two forms exist: the settings page (translation
  * service, licence region, subtitle appearance) and the model
  * combination on the models page (ASR and translation models, device,
- * precision, threads). How a hardware recommendation becomes settings is not
+ * precision, threads). The settings page saves one field at a time
+ * (`settingsFieldPatch`; lib/autosave.ts keeps the saves in order). How a hardware recommendation becomes settings is not
  * here on purpose: `settings.apply_recommendation` keeps that rule in the engine.
  * The language section has its own module (`languages.ts`), and so have the
  * glossary editor (`glossary.ts`, `translation.glossary`) and remote compute
@@ -105,6 +106,8 @@ export const DEFAULT_SETTINGS: Settings = {
     final_model: "qwen3.5:4b",
     api_key_env: "KIKITORI_TRANSLATE_API_KEY",
     allow_restricted: false,
+    multi_turn: false,
+    partial_prefill: false,
     session_info: "",
     glossary: DEFAULT_GLOSSARY,
   },
@@ -113,6 +116,7 @@ export const DEFAULT_SETTINGS: Settings = {
   subtitle: DEFAULT_OVERLAY_STYLE,
   obs_output: "off",
   compute: DEFAULT_COMPUTE,
+  shortcuts: { enabled: true },
   ui: { dismissed_recommendations: [], locale: "system", auto_save_transcripts: false, gpu_reminder_dismissed: false },
 };
 
@@ -335,6 +339,8 @@ export function parseSettingsResult(result: unknown): SettingsResult {
         final_model: pickStr(tr, "final_model", d.translation.final_model, warn, "translation."),
         api_key_env: pickStr(tr, "api_key_env", d.translation.api_key_env, warn, "translation."),
         allow_restricted: pickBool(tr, "allow_restricted", d.translation.allow_restricted, warn, "translation."),
+        multi_turn: pickBool(tr, "multi_turn", d.translation.multi_turn, warn, "translation."),
+        partial_prefill: pickBool(tr, "partial_prefill", d.translation.partial_prefill, warn, "translation."),
         glossary: glossaryFromSettings(tr.glossary, warn),
         session_info: pickStr(tr, "session_info", d.translation.session_info, warn, "translation."),
       },
@@ -348,6 +354,7 @@ export function parseSettingsResult(result: unknown): SettingsResult {
       subtitle: overlayStyleFromSubtitle(root.subtitle),
       obs_output: pickEnum(asObj(root.subtitle), "obs_output", OBS_CONTENTS, d.obs_output, warn, "subtitle."),
       compute: computeFromSettings(root.compute, warn),
+      shortcuts: { enabled: pickBool(asObj(root.shortcuts), "enabled", d.shortcuts.enabled, warn, "shortcuts.") },
       ui: uiStateFromSettings(root.ui, warn),
     },
     path,
@@ -403,6 +410,11 @@ export interface SettingsForm {
   furigana_first_only: boolean;
   obs_output: string;
   auto_save_transcripts: boolean;
+  /** WP6 experiments (translation section, advanced): off by default. */
+  multi_turn: boolean;
+  partial_prefill: boolean;
+  /** 「使用全域快速鍵」 (`shortcuts.enabled`). */
+  shortcuts_enabled: boolean;
 }
 
 export type FormErrors = Partial<Record<keyof SettingsForm, string>>;
@@ -517,9 +529,12 @@ export function settingsPatchFromForm(form: SettingsForm): Record<string, unknow
       base_url: form.base_url.trim(),
       api_key_env: form.api_key_env.trim(),
       allow_restricted: form.allow_restricted,
+      multi_turn: form.multi_turn,
+      partial_prefill: form.partial_prefill,
     },
     subtitle: { ...overlayStyleFromForm(form), obs_output: obsOutputFromForm(form) },
     ui: { auto_save_transcripts: form.auto_save_transcripts },
+    shortcuts: { enabled: form.shortcuts_enabled },
   };
 }
 
@@ -541,7 +556,120 @@ export function formFromSettings(s: Settings): SettingsForm {
     furigana_first_only: s.subtitle.furigana_first_only,
     obs_output: s.obs_output,
     auto_save_transcripts: s.ui.auto_save_transcripts,
+    multi_turn: s.translation.multi_turn,
+    partial_prefill: s.translation.partial_prefill,
+    shortcuts_enabled: s.shortcuts.enabled,
   };
+}
+
+// ---------------------------------------------------------------- settings page: one field at a time (WP2)
+
+/**
+ * Every field of the settings page form. Each one is checked and saved on its
+ * own as soon as it changes (PLAN「修訂・設定儲存」): a mistake in one field never
+ * holds back another, so there is no whole-form patch on this page any more.
+ */
+export const SETTINGS_FIELDS: readonly (keyof SettingsForm)[] = [
+  "base_url",
+  "api_key_env",
+  "multi_turn",
+  "partial_prefill",
+  "allow_restricted",
+  "font_size",
+  "background_opacity_percent",
+  "position",
+  "max_lines",
+  "min_display_secs",
+  "idle_clear_secs",
+  "original_scale_percent",
+  "original_position",
+  "max_line_em",
+  "pace_by_length",
+  "furigana_first_only",
+  "auto_save_transcripts",
+  "obs_output",
+  "shortcuts_enabled",
+];
+
+/** Form fields that are a part of the overlay style (`subtitle.<key>`). */
+const STYLE_FIELDS: Readonly<Partial<Record<keyof SettingsForm, keyof OverlayStyle>>> = {
+  font_size: "font_size",
+  background_opacity_percent: "background_opacity",
+  position: "position",
+  max_lines: "max_lines",
+  min_display_secs: "min_display_ms",
+  idle_clear_secs: "idle_clear_secs",
+  pace_by_length: "pace_by_length",
+  max_line_em: "max_line_em",
+  original_scale_percent: "original_scale_percent",
+  original_position: "original_position",
+  furigana_first_only: "furigana_first_only",
+};
+
+/** The field changes how the subtitle window looks (saving it pushes the style to the overlay). */
+export function isStyleField(field: keyof SettingsForm): boolean {
+  return STYLE_FIELDS[field] !== undefined;
+}
+
+/** When a saved value is used: at once, or by the next session (the engine reads it at start). */
+export type FieldEffect = "now" | "next_start";
+
+const NEXT_START_FIELDS: ReadonlySet<keyof SettingsForm> = new Set<keyof SettingsForm>([
+  "base_url",
+  "api_key_env",
+  "multi_turn",
+  "partial_prefill",
+]);
+
+export function fieldEffect(field: keyof SettingsForm): FieldEffect {
+  return NEXT_START_FIELDS.has(field) ? "next_start" : "now";
+}
+
+/** The check of one field only (null when it is fine). */
+export function validateSettingsField(form: SettingsForm, field: keyof SettingsForm): string | null {
+  return validateSettingsForm(form)[field] ?? null;
+}
+
+/**
+ * The `settings.set` patch that stores `field` and nothing else (the engine
+ * deep-merges it); call only after `validateSettingsField` passed.
+ */
+export function settingsFieldPatch(form: SettingsForm, field: keyof SettingsForm): Record<string, unknown> {
+  const styleKey = STYLE_FIELDS[field];
+  if (styleKey !== undefined) {
+    // overlayStyleFromForm parses every style field; only this one is valid for sure, and only it is sent.
+    return { subtitle: { [styleKey]: overlayStyleFromForm(form)[styleKey] } };
+  }
+  switch (field) {
+    case "base_url":
+    case "api_key_env":
+      return { translation: { [field]: form[field].trim() } };
+    case "allow_restricted":
+    case "multi_turn":
+    case "partial_prefill":
+      return { translation: { [field]: form[field] } };
+    case "obs_output":
+      return { subtitle: { obs_output: obsOutputFromForm(form) } };
+    case "auto_save_transcripts":
+      return { ui: { auto_save_transcripts: form.auto_save_transcripts } };
+    case "shortcuts_enabled":
+      return { shortcuts: { enabled: form.shortcuts_enabled } };
+    default:
+      throw new Error(`no patch for settings field ${field}`);
+  }
+}
+
+/** The field holds something other than `saved` (so there is something to save). */
+export function settingsFieldDiffers(form: SettingsForm, saved: Settings, field: keyof SettingsForm): boolean {
+  return (
+    JSON.stringify(settingsFieldPatch(form, field)) !==
+    JSON.stringify(settingsFieldPatch(formFromSettings(saved), field))
+  );
+}
+
+/** 「恢復預設外觀」: every overlay style value back to its default (the OBS choice is not appearance). */
+export function defaultAppearancePatch(): Record<string, unknown> {
+  return { subtitle: { ...DEFAULT_OVERLAY_STYLE } };
 }
 
 // ---------------------------------------------------------------- model combination
@@ -690,6 +818,9 @@ export function formFieldForEnginePath(message: string): keyof SettingsForm | nu
     "subtitle.furigana_first_only": "furigana_first_only",
     "subtitle.obs_output": "obs_output",
     "ui.auto_save_transcripts": "auto_save_transcripts",
+    "translation.multi_turn": "multi_turn",
+    "translation.partial_prefill": "partial_prefill",
+    "shortcuts.enabled": "shortcuts_enabled",
   };
   return map[enginePath(message)] ?? null;
 }

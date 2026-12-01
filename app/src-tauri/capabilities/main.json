@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window: engine control, settings, models, remote compute (pairing, the compute-host server and its capacity report), overlay control, updates, transcript export, the OBS text output, global shortcuts on/off, and opening the NVIDIA CUDA EULA and Ollama download pages and the three macOS privacy panes (microphone, screen & system audio recording, local network; the only URLs it may open).",
+  "description": "Main window: engine control, settings, models, remote compute (pairing, the compute-host server and its capacity report), overlay control, updates, transcript export, the OBS text output, global shortcuts on/off, saving or asking before the window closes, opening the settings folder, and opening the NVIDIA CUDA EULA and Ollama download pages and the three macOS privacy panes (microphone, screen & system audio recording, local network; the only URLs it may open).",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -67,6 +67,10 @@
     "allow-overlay-notice",
     "allow-overlay-reset-position",
     "allow-shortcuts-set-enabled",
+    "allow-app-close-guard",
+    "allow-app-close-ack",
+    "allow-app-exit",
+    "allow-open-settings-folder",
     "allow-update-check",
     "allow-update-install"
   ]

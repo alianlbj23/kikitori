@@ -34,6 +34,11 @@ import {
   pairCommandDone,
   pairCommandFailed,
   pairDialogView,
+  PAIRING_WINDOW_MS,
+  formatCountdown,
+  portRangeError,
+  primaryPairAction,
+  serverErrorText,
   pairFailureText,
   pairedDate,
   parseHostInfo,
@@ -207,7 +212,10 @@ describe("compute host form", () => {
     expect(validateRemoteForm({ host: "10.0.0.2", port: "47100" }, true)).toEqual({});
     const errors = validateRemoteForm({ host: "http://10.0.0.2", port: "80" }, true);
     expect(errors.host).toBe(t("validation.remoteHost", { max: 253 }));
-    expect(errors.port).toBe(t("validation.remotePort", { min: 1024, max: 65535 }));
+    expect(errors.port).toBe(t("validation.remotePort", { min: 1024, max: 65534 }));
+    // S13: the compute host's port and the one typed here have one range (pairing uses the next port).
+    expect(validateRemoteForm({ host: "10.0.0.2", port: "65535" }, true).port).toBe(portRangeError());
+    expect(validateRemoteForm({ host: "10.0.0.2", port: "65534" }, true)).toEqual({});
   });
 
   it("round-trips the settings and only reports real changes", () => {
@@ -354,6 +362,20 @@ describe("engine://remote events", () => {
   });
 });
 
+describe("serverErrorText (S3: never the engine's English)", () => {
+  it.each([
+    ["no listen address is set", () => t("serve.errorNoAddress")],
+    ["8.8.8.8 is not a private-network or Tailscale address", () => t("serve.errorNotAllowed", { address: "8.8.8.8" })],
+    [
+      "cannot listen on 192.168.1.5:47100: [WinError 10048] address in use",
+      () => t("serve.errorCannotListen", { address: "192.168.1.5:47100" }),
+    ],
+    ["something new", () => t("serve.errorOther")],
+  ])("%s", (error, expected) => {
+    expect(serverErrorText(error)).toBe(expected());
+  });
+});
+
 describe("pairing dialog: this computer pairs with a compute host (client)", () => {
   it("walks waiting → show_digits → confirm → done", () => {
     let d = openPairDialog("client", "10.0.0.2");
@@ -379,7 +401,18 @@ describe("pairing dialog: this computer pairs with a compute host (client)", () 
     expect(pairDialogView(d).busy).toBe(true);
     d = applyPairingEvent(d, pairing({ state: "done" }))!;
     expect(isPairDialogFinished(d)).toBe(true);
-    expect(pairDialogView(d)).toMatchObject({ text: t("pair.doneClient"), actions: ["close"], tone: "ok", busy: false });
+    expect(pairDialogView(d)).toMatchObject({
+      text: t("pair.doneClient"),
+      actions: ["use_host", "close"],
+      tone: "ok",
+      busy: false,
+    });
+    // Already sending audio to a compute host: nothing to switch to.
+    expect(pairDialogView(d, { listenHost: null, listenPort: null, now: 0, usingHost: true })).toMatchObject({
+      text: t("pair.doneClientUsing"),
+      actions: ["close"],
+    });
+    expect(primaryPairAction(pairDialogView(d).actions)).toBe("use_host");
   });
 
   it("goes from starting to waiting when the command answers first", () => {
@@ -400,7 +433,12 @@ describe("pairing dialog: this computer pairs with a compute host (client)", () 
 
   it("explains failures by code, and command rejections by their message", () => {
     let d = applyPairingEvent(openPairDialog("client", "h"), pairing({ state: "failed", code: "unreachable" }))!;
-    expect(pairDialogView(d)).toMatchObject({ text: t("pair.failed.unreachable"), tone: "bad", actions: ["close"] });
+    expect(pairDialogView(d)).toMatchObject({
+      text: t("pair.failed.unreachable"),
+      tone: "bad",
+      actions: ["retry", "edit_address", "close"],
+    });
+    expect(primaryPairAction(pairDialogView(d).actions)).toBe("retry");
     d = applyPairingEvent(openPairDialog("client", "h"), pairing({ state: "failed" }))!;
     expect(d.code).toBe("internal_error");
     d = pairCommandFailed(openPairDialog("client", "h"), "already pairing")!;
@@ -409,6 +447,40 @@ describe("pairing dialog: this computer pairs with a compute host (client)", () 
 });
 
 describe("pairing dialog: another computer pairs with this one (server)", () => {
+  it("waits with three steps, the address in large type and the time left (S5)", () => {
+    const d = pairCommandDone(openPairDialog("server"), 1_000)!;
+    expect(d.openedAt).toBe(1_000);
+    const ctx = { listenHost: "192.168.8.155", listenPort: 47614, now: 1_000 + 1_500, usingHost: false };
+    expect(pairDialogView(d, ctx)).toMatchObject({
+      steps: [t("pair.stepOpen"), t("pair.stepAddress"), t("pair.stepPair")],
+      address: { host: "192.168.8.155", port: "47614" },
+      countdown: t("pair.remaining", { time: "4:59" }),
+    });
+    expect(pairDialogView(d, { ...ctx, now: 1_000 + PAIRING_WINDOW_MS + 5_000 }).countdown).toBe(
+      t("pair.remaining", { time: "0:00" }),
+    );
+    // The engine's "waiting" event before the command's answer starts the clock all the same.
+    const early = applyPairingEvent(openPairDialog("server"), pairing({ role: "server", state: "waiting" }))!;
+    expect(pairCommandDone(early, 7)?.openedAt).toBe(7);
+    // The client's own countdown does not exist: the compute host keeps the time.
+    expect(pairCommandDone(openPairDialog("client", "h"), 1_000)?.openedAt).toBeNull();
+  });
+
+  it("formats the time left as minutes:seconds", () => {
+    expect(formatCountdown(300_000)).toBe("5:00");
+    expect(formatCountdown(61_001)).toBe("1:02");
+    expect(formatCountdown(-5)).toBe("0:00");
+  });
+
+  it("offers another 5 minutes when the window ran out, and the network menu when none is chosen", () => {
+    const expired = applyPairingEvent(pairCommandDone(openPairDialog("server"), 0), pairing({ role: "server", state: "failed", code: "expired" }))!;
+    expect(pairDialogView(expired).actions).toEqual(["reopen", "close"]);
+    const noAddress = pairCommandFailed(openPairDialog("server"), "no address", "remote_no_listen_host")!;
+    expect(pairDialogView(noAddress)).toMatchObject({ text: "no address", actions: ["choose_address", "close"] });
+    const other = pairCommandFailed(openPairDialog("server"), "busy", "remote_pairing_busy")!;
+    expect(pairDialogView(other).actions).toEqual(["retry", "close"]);
+  });
+
   it("waits, then asks for the digits shown on the named computer", () => {
     let d = pairCommandDone(openPairDialog("server"))!;
     expect(pairDialogView(d)).toMatchObject({ text: t("pair.waitingServer"), actions: ["cancel"], digitsInput: false });
@@ -588,7 +660,7 @@ describe("rail and compute host section", () => {
     const waiting = at({ listening: true, peer: { name: "A-PC", fingerprint: "ffff", state: "waiting_resume" } });
     expect(computeRailView(serving, null, waiting).hint).toBe(t("compute.hintServeReconnect", { name: "A-PC" }));
     expect(computeRailView(serving, null, at({ error: "port in use", peer: null }))).toEqual({
-      hint: t("compute.hintServeError", { error: "port in use" }),
+      hint: t("compute.hintServeError", { error: t("serve.errorOther") }),
       error: true,
       rtt: null,
       action: null,
@@ -602,7 +674,7 @@ describe("rail and compute host section", () => {
     expect(serverStateText({ ...s.server, listening: true, port: 47200 })).toBe(
       t("serve.listening", { address: "192.168.8.236:47200" }),
     );
-    expect(serverStateText({ ...s.server, error: "port in use" })).toBe(t("serve.error", { error: "port in use" }));
+    expect(serverStateText({ ...s.server, error: "port in use" })).toBe(t("serve.error", { error: t("serve.errorOther") }));
     expect(serverPeerText(null)).toBe(t("serve.currentNone"));
     expect(serverPeerText({ name: "A-PC", fingerprint: "ffff", state: "connected" })).toBe(
       t("serve.peerConnected", { name: "A-PC" }),

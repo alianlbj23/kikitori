@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-settings-folder"
+description = "Enables the open_settings_folder command without any pre-configured scope."
+commands.allow = ["open_settings_folder"]
+
+[[permission]]
+identifier = "deny-open-settings-folder"
+description = "Denies the open_settings_folder command without any pre-configured scope."
+commands.deny = ["open_settings_folder"]

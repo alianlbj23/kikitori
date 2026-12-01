@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canTakeFocus, firstFocusable, focusIsLost, rememberFocus, type FocusTarget } from "./focus-return";
+import { canTakeFocus, firstFocusable, focusIsLost, rememberFocus, wrapTabTarget, type FocusTarget } from "./focus-return";
 
 interface Fake extends FocusTarget {
   name: string;
@@ -105,5 +105,25 @@ describe("rememberFocus", () => {
     const memory = rememberFocus(doc, () => [h1]);
     expect(memory.trigger).toBeNull();
     expect(memory.restore()).toBe(h1);
+  });
+});
+
+describe("wrapTabTarget", () => {
+  const items = ["copy", "cancel", "close"];
+
+  it("wraps Tab from the last to the first and Shift+Tab from the first to the last", () => {
+    expect(wrapTabTarget(items, "close", false)).toBe("copy");
+    expect(wrapTabTarget(items, "copy", true)).toBe("close");
+  });
+
+  it("leaves moves inside the dialog to the browser", () => {
+    expect(wrapTabTarget(items, "copy", false)).toBeNull();
+    expect(wrapTabTarget(items, "close", true)).toBeNull();
+  });
+
+  it("brings focus back in when it is somewhere else, and does nothing without targets", () => {
+    expect(wrapTabTarget(items, "body", false)).toBe("copy");
+    expect(wrapTabTarget(items, null, true)).toBe("close");
+    expect(wrapTabTarget([], "x", false)).toBeNull();
   });
 });

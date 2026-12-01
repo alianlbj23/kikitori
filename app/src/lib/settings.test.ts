@@ -12,8 +12,15 @@ import {
   formFromSettings,
   overlayStyleFromSubtitle,
   parseAppliedRecommendation,
+  SETTINGS_FIELDS,
+  defaultAppearancePatch,
+  fieldEffect,
+  isStyleField,
   parseSettingsResult,
+  settingsFieldDiffers,
+  settingsFieldPatch,
   settingsPatchFromForm,
+  validateSettingsField,
   uiLocalePatch,
   validateCombinationForm,
   validateSettingsForm,
@@ -74,6 +81,8 @@ describe("settings patch", () => {
         base_url: "https://api.example.com/v1",
         api_key_env: "KIKITORI_TRANSLATE_API_KEY",
         allow_restricted: true,
+        multi_turn: false,
+        partial_prefill: false,
       },
       subtitle: {
         font_size: 32,
@@ -86,6 +95,7 @@ describe("settings patch", () => {
         obs_output: "off",
       },
       ui: { auto_save_transcripts: false },
+      shortcuts: { enabled: true },
     });
   });
 
@@ -161,7 +171,70 @@ describe("settings patch", () => {
   });
 });
 
+describe("one field at a time (WP2)", () => {
+  it("checks one field without the others: a wrong URL does not stop the font size", () => {
+    const form = { ...validForm(), base_url: "ftp://x", font_size: "40" };
+    expect(validateSettingsField(form, "base_url")).toBeTruthy();
+    expect(validateSettingsField(form, "font_size")).toBeNull();
+    expect(settingsFieldPatch(form, "font_size")).toEqual({ subtitle: { font_size: 40 } });
+  });
+
+  it.each([
+    ["base_url", { base_url: "  https://x.example/v1 " }, { translation: { base_url: "https://x.example/v1" } }],
+    ["api_key_env", { api_key_env: " MY_KEY " }, { translation: { api_key_env: "MY_KEY" } }],
+    ["allow_restricted", { allow_restricted: true }, { translation: { allow_restricted: true } }],
+    ["multi_turn", { multi_turn: true }, { translation: { multi_turn: true } }],
+    ["partial_prefill", { partial_prefill: true }, { translation: { partial_prefill: true } }],
+    ["background_opacity_percent", { background_opacity_percent: "30" }, { subtitle: { background_opacity: 0.3 } }],
+    ["min_display_secs", { min_display_secs: "2.5" }, { subtitle: { min_display_ms: 2500 } }],
+    ["original_position", { original_position: "below" }, { subtitle: { original_position: "below" } }],
+    ["furigana_first_only", { furigana_first_only: true }, { subtitle: { furigana_first_only: true } }],
+    ["obs_output", { obs_output: "both" }, { subtitle: { obs_output: "both" } }],
+    ["auto_save_transcripts", { auto_save_transcripts: true }, { ui: { auto_save_transcripts: true } }],
+    ["shortcuts_enabled", { shortcuts_enabled: false }, { shortcuts: { enabled: false } }],
+  ] as const)("stores only %s", (field, change, patch) => {
+    expect(settingsFieldPatch({ ...validForm(), ...change }, field)).toEqual(patch);
+  });
+
+  it("has a patch for every field of the page, and the style fields go to the overlay", () => {
+    for (const field of SETTINGS_FIELDS) expect(() => settingsFieldPatch(validForm(), field)).not.toThrow();
+    expect(SETTINGS_FIELDS.filter(isStyleField)).toHaveLength(11);
+    expect(isStyleField("obs_output")).toBe(false);
+  });
+
+  it("tells whether a field differs from the saved settings (1.50 s is the saved 1.5 s)", () => {
+    expect(settingsFieldDiffers({ ...validForm(), min_display_secs: "1.50" }, DEFAULT_SETTINGS, "min_display_secs")).toBe(false);
+    expect(settingsFieldDiffers({ ...validForm(), font_size: "33" }, DEFAULT_SETTINGS, "font_size")).toBe(true);
+    expect(settingsFieldDiffers({ ...validForm(), font_size: "33" }, DEFAULT_SETTINGS, "position")).toBe(false);
+  });
+
+  it("says which fields wait for the next start", () => {
+    expect(fieldEffect("base_url")).toBe("next_start");
+    expect(fieldEffect("multi_turn")).toBe("next_start");
+    expect(fieldEffect("font_size")).toBe("now");
+    expect(fieldEffect("shortcuts_enabled")).toBe("now");
+  });
+
+  it("puts every appearance value back to its default, not the OBS choice", () => {
+    expect(defaultAppearancePatch()).toEqual({ subtitle: DEFAULT_OVERLAY_STYLE });
+  });
+});
+
 describe("parseSettingsResult", () => {
+  it("reads the WP6 translation experiments and the global shortcuts switch", () => {
+    const { settings, warnings } = parseSettingsResult({
+      settings: { translation: { multi_turn: true, partial_prefill: true }, shortcuts: { enabled: false } },
+    });
+    expect(settings.translation).toMatchObject({ multi_turn: true, partial_prefill: true });
+    expect(settings.shortcuts).toEqual({ enabled: false });
+    expect(warnings).toEqual([]);
+    const fallback = parseSettingsResult({ settings: { translation: { multi_turn: "yes" }, shortcuts: { enabled: 1 } } });
+    expect(fallback.settings.translation.multi_turn).toBe(false);
+    expect(fallback.settings.shortcuts.enabled).toBe(true);
+    expect(fallback.warnings).toEqual(["translation.multi_turn", "shortcuts.enabled"]);
+    expect(formFromSettings(settings)).toMatchObject({ multi_turn: true, partial_prefill: true, shortcuts_enabled: false });
+  });
+
   it("reads the revision, and null when it is missing or not a non-negative integer", () => {
     expect(parseSettingsResult({ settings: {}, revision: 7 }).revision).toBe(7);
     expect(parseSettingsResult({ settings: {}, revision: 0 }).revision).toBe(0);

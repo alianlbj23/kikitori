@@ -49,6 +49,14 @@ describe("FieldStatus", () => {
     expect(r.shown.has("font")).toBe(false);
   });
 
+  it("can say more than 已儲存 next to the field (下一次開始時生效)", () => {
+    const r = recorder();
+    const status = new FieldStatus(r);
+    status.saved("url", raw("URL"), raw("Saved, used from the next start"));
+    expect(resolveText(r.shown.get("url")!.text, FAKE)).toBe("Saved, used from the next start");
+    expect(r.said).toEqual(['fieldStatus.announceSaved{"field":"URL"}']);
+  });
+
   it("shows 儲存中… only for a slow save", () => {
     const r = recorder();
     const status = new FieldStatus(r);

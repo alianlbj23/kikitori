@@ -7,6 +7,7 @@
 //! exit — and before a Windows update exits the app, see `updater.rs` — and quit
 //! when the main window closes).
 
+mod close_guard;
 mod commands;
 mod connection;
 mod engine;
@@ -253,10 +254,17 @@ pub fn run() {
         .on_window_event(|window, event| {
             // The overlay has no title bar; closing the main window is how the
             // user quits, so take the overlay (and the engine) down with it.
+            // While the settings page holds unsaved work (close_guard.rs), it saves or asks first.
             if window.label() == MAIN_LABEL
-                && let WindowEvent::CloseRequested { .. } = event
+                && let WindowEvent::CloseRequested { api, .. } = event
             {
-                window.app_handle().exit(0);
+                match close_guard::on_close_requested() {
+                    close_guard::CloseAction::Quit => window.app_handle().exit(0),
+                    close_guard::CloseAction::AskPage(n) => {
+                        api.prevent_close();
+                        close_guard::ask_page(window.app_handle(), n);
+                    }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -310,6 +318,10 @@ pub fn run() {
             commands::overlay_notice,
             commands::overlay_reset_position,
             commands::shortcuts_set_enabled,
+            commands::app_close_guard,
+            commands::app_close_ack,
+            commands::app_exit,
+            commands::open_settings_folder,
             updater::update_check,
             updater::update_install,
         ])

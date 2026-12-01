@@ -81,6 +81,7 @@ import {
   type UiLocalePreference,
 } from "../lib/i18n";
 import {
+  filterFindsNothing,
   filterLanguageOptions,
   languageFormFromSettings,
   languageOptions,
@@ -164,7 +165,7 @@ import {
   type StatusLine,
 } from "../lib/furigana";
 import {
-  LISTEN_PORT_RANGE,
+  PAIR_ACTIONS,
   addressLabel,
   applyPairingEvent,
   computeModePatch,
@@ -187,7 +188,8 @@ import {
   pairDialogView,
   pairedDate,
   parseListenPort,
-  parsePort,
+  portRangeError,
+  primaryPairAction,
   reconnectNotice,
   remoteErrorActions,
   remoteFieldForEnginePath,
@@ -206,6 +208,7 @@ import {
   type HostInfo,
   type PairAction,
   type PairDialog,
+  type PairDialogContext,
   type RemoteEvent,
   type RemoteForm,
   type RemoteFormErrors,
@@ -225,22 +228,28 @@ import {
 import {
   COMPUTE_TYPES,
   DEFAULT_SETTINGS,
+  SETTINGS_FIELDS,
   combinationFieldForEnginePath,
   combinationFormFromSettings,
   combinationPatch,
+  defaultAppearancePatch,
   devicePatch,
+  fieldEffect,
   formFieldForEnginePath,
   formFromSettings,
-  obsOutputFromForm,
-  settingsPatchFromForm,
+  isStyleField,
+  settingsFieldDiffers,
+  settingsFieldPatch,
   uiLocalePatch,
   validateCombinationForm,
-  validateSettingsForm,
+  validateSettingsField,
   type CombinationErrors,
   type CombinationForm,
-  type FormErrors,
   type SettingsForm,
 } from "../lib/settings";
+import { FieldEdits, FieldSaves, fieldsToRefill } from "../lib/autosave";
+import { FieldStatus, fieldStatusDom } from "../lib/field-status";
+import { canTakeFocus, firstFocusable, rememberFocus, wrapTabTarget, type FocusReturn } from "../lib/focus-return";
 import { setRadioDisabled, wireRadioGroup, type RadioGroup } from "../lib/radio-group";
 import { SessionEndSave } from "../lib/session-end";
 import { StartDownloads, startDownloadsView, type StartItemRequest } from "../lib/start-downloads";
@@ -467,8 +476,15 @@ interface State {
   pairDialog: PairDialog | null;
   /** The paired entry whose removal is being confirmed (`role:spki`). */
   confirmUnpair: string | null;
-  /** 重建這台電腦的身分: false, asking to confirm, or the reset in flight. */
+  /** 重設配對: false, asking to confirm, or the reset in flight. */
   identityReset: "idle" | "confirm" | "busy";
+  /** 恢復預設外觀 is asking to confirm / being applied. */
+  appearanceConfirm: boolean;
+  appearanceBusy: boolean;
+  /** 術語表「還原」 is asking to confirm (S13). */
+  glossaryResetConfirm: boolean;
+  /** The role the 「多台電腦一起用」 section was last opened for (it opens when the role stops being local). */
+  multiRole: ComputeRole | null;
   /** Round trip to the compute host from the latest `metrics` of a remote session. */
   rttMs: number | null;
   /** The running session's computing load (lib/load.ts; the compute host's on a remote session). */
@@ -602,6 +618,10 @@ const state: State = {
   pairDialog: null,
   confirmUnpair: null,
   identityReset: "idle",
+  appearanceConfirm: false,
+  appearanceBusy: false,
+  glossaryResetConfirm: false,
+  multiRole: null,
   rttMs: null,
   load: emptyLoad(),
   hostInfo: { status: "idle", host: null, error: null, code: null },
@@ -756,7 +776,21 @@ const el = {
   settingsForm: byId<HTMLFormElement>("settings-form"),
   settingsPath: byId("settings-path"),
   uiLocale: byId<HTMLSelectElement>("f-ui-locale"),
-  settingsStatus: byId("settings-status"),
+  settingsNav: byId("settings-nav"),
+  settingsAnnounce: byId("settings-announce"),
+  settingsMulti: byId<HTMLDetailsElement>("settings-multi"),
+  languagesUnapplied: byId("languages-unapplied"),
+  glossaryUnapplied: byId("glossary-unapplied"),
+  glossaryActions: byId("glossary-actions"),
+  appearanceReset: byId("appearance-reset"),
+  openSettingsFolder: byId<HTMLButtonElement>("open-settings-folder"),
+  aboutProtocol: byId("about-protocol"),
+  leaveDialog: byId<HTMLDialogElement>("leave-dialog"),
+  leaveText: byId("leave-text"),
+  leaveError: byId("leave-error"),
+  leaveApply: byId<HTMLButtonElement>("leave-apply"),
+  leaveDiscard: byId<HTMLButtonElement>("leave-discard"),
+  leaveStay: byId<HTMLButtonElement>("leave-stay"),
   preview: byId("style-preview"),
   oFontSize: byId<HTMLOutputElement>("o-font-size"),
   oOpacity: byId<HTMLOutputElement>("o-opacity"),
@@ -832,8 +866,11 @@ const el = {
   serveIdentity: byId("serve-identity"),
   serveIdentityActions: byId("serve-identity-actions"),
   serveHost: byId<HTMLSelectElement>("f-serve-host"),
+  serveHostError: byId("serve-host-error"),
   servePort: byId<HTMLInputElement>("f-serve-port"),
   servePortError: byId("serve-port-error"),
+  servePairHelp: byId("serve-pair-help"),
+  serveTech: byId<HTMLDetailsElement>("serve-tech"),
   serveEnabled: byId<HTMLInputElement>("f-serve-enabled"),
   serveState: byId("serve-state"),
   servePairOpen: byId<HTMLButtonElement>("serve-pair-open"),
@@ -842,6 +879,13 @@ const el = {
   pairDialog: byId<HTMLDialogElement>("pair-dialog"),
   pairTitle: byId("pair-title"),
   pairText: byId("pair-text"),
+  pairSteps: byId("pair-steps"),
+  pairAddress: byId("pair-address"),
+  pairHost: byId("pair-host"),
+  pairPort: byId("pair-port"),
+  pairCopyHost: byId<HTMLButtonElement>("pair-copy-host"),
+  pairCopyPort: byId<HTMLButtonElement>("pair-copy-port"),
+  pairCountdown: byId("pair-countdown"),
   pairDigits: byId("pair-digits"),
   pairDigitsForm: byId<HTMLFormElement>("pair-digits-form"),
   pairDigitsInput: byId<HTMLInputElement>("pair-digits-input"),
@@ -1038,8 +1082,10 @@ function renderStatus(): void {
 
   const info = state.bridge?.info;
   el.aboutEngine.textContent = info
-    ? t(info.fake ? "about.engineFake" : "about.engine", { version: info.version, protocol: info.protocol_version })
+    ? t(info.fake ? "about.engineVersionFake" : "about.engineVersion", { version: info.version })
     : t("about.engineOffline");
+  el.aboutProtocol.textContent = info ? t("about.protocol", { protocol: info.protocol_version }) : "";
+  el.openSettingsFolder.disabled = !engineReady();
 }
 
 // ---------------------------------------------------------------- status bar metrics
@@ -2369,7 +2415,8 @@ function commitVoiceRename(): void {
 function renderSpeakerSelect(): void {
   // Interpret mode already says who spoke ("You" / "Them"); the labels are for media mode only.
   el.speakersBlock.hidden = state.mode !== "media";
-  if (el.speakersSelect.options.length === 0) {
+  if (el.speakersSelect.options.length === 0 || el.speakersSelect.dataset.locale !== getLocale()) {
+    el.speakersSelect.dataset.locale = getLocale();
     replace(
       el.speakersSelect,
       ...SPEAKER_CHOICES.map((choice) =>
@@ -3680,63 +3727,100 @@ async function submitCombo(): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------- settings page
+// ---------------------------------------------------------------- settings page (WP2: saved field by field)
 
-const FORM_FIELDS: (keyof SettingsForm)[] = [
-  "base_url",
-  "api_key_env",
-  "allow_restricted",
-  "font_size",
-  "background_opacity_percent",
-  "position",
-  "max_lines",
-  "min_display_secs",
-  "idle_clear_secs",
-  "pace_by_length",
-  "max_line_em",
-  "original_scale_percent",
-  "original_position",
-  "furigana_first_only",
-  "obs_output",
-  "auto_save_transcripts",
-];
+/** What each field is called when the page's status region names it (「已儲存「譯文字級」」). */
+const FIELD_LABELS: Readonly<Record<keyof SettingsForm, StringKey>> = {
+  base_url: "settings.baseUrl",
+  api_key_env: "settings.apiKeyEnv",
+  multi_turn: "settings.multiTurn",
+  partial_prefill: "settings.partialPrefill",
+  allow_restricted: "settings.regionLegend",
+  font_size: "settings.fontSize",
+  background_opacity_percent: "settings.opacity",
+  position: "settings.position",
+  max_lines: "settings.lines",
+  min_display_secs: "settings.minDisplay",
+  idle_clear_secs: "settings.idleClear",
+  original_scale_percent: "settings.originalScale",
+  original_position: "settings.originalPosition",
+  max_line_em: "settings.maxLineEm",
+  pace_by_length: "settings.paceByLength",
+  furigana_first_only: "settings.furiganaFirstOnly",
+  auto_save_transcripts: "output.autoSave",
+  obs_output: "output.obs",
+  shortcuts_enabled: "settings.shortcuts",
+};
+
+/** One `settings.set` per field at a time; the newest value of a field wins (lib/autosave.ts). */
+const settingsSaves = new FieldSaves((patch: Record<string, unknown>) => api.settingsSet(patch));
+/** Fields whose value on screen is the user's, not the saved one (a refill leaves them alone). */
+const settingsEdits = new FieldEdits();
+/** 「已儲存」／「沒有存到［重試］」 next to each field and the page's one status region (lib/field-status.ts). */
+const fieldStatus = new FieldStatus(
+  fieldStatusDom((field) => el.pages.settings.querySelector<HTMLElement>(`[data-field-status="${field}"]`), el.settingsAnnounce),
+);
+
+function isSettingsField(name: string | undefined): name is keyof SettingsForm {
+  return name !== undefined && (SETTINGS_FIELDS as readonly string[]).includes(name);
+}
+
+function settingsInput(name: keyof SettingsForm): FieldElement {
+  return namedField(el.settingsForm, name);
+}
 
 function readForm(): SettingsForm {
-  const field = (name: keyof SettingsForm) => namedField(el.settingsForm, name);
+  const value = (name: keyof SettingsForm) => settingsInput(name).value;
+  const checked = (name: keyof SettingsForm) => (settingsInput(name) as HTMLInputElement).checked;
   return {
-    base_url: field("base_url").value,
-    api_key_env: field("api_key_env").value,
-    allow_restricted: (field("allow_restricted") as HTMLInputElement).checked,
-    font_size: field("font_size").value,
-    background_opacity_percent: field("background_opacity_percent").value,
-    position: field("position").value,
-    max_lines: field("max_lines").value,
-    min_display_secs: field("min_display_secs").value,
-    idle_clear_secs: field("idle_clear_secs").value,
-    pace_by_length: (field("pace_by_length") as HTMLInputElement).checked,
-    max_line_em: field("max_line_em").value,
-    original_scale_percent: field("original_scale_percent").value,
-    original_position: field("original_position").value,
-    furigana_first_only: (field("furigana_first_only") as HTMLInputElement).checked,
-    obs_output: field("obs_output").value,
-    auto_save_transcripts: (field("auto_save_transcripts") as HTMLInputElement).checked,
+    base_url: value("base_url"),
+    api_key_env: value("api_key_env"),
+    allow_restricted: checked("allow_restricted"),
+    font_size: value("font_size"),
+    background_opacity_percent: value("background_opacity_percent"),
+    position: value("position"),
+    max_lines: value("max_lines"),
+    min_display_secs: value("min_display_secs"),
+    idle_clear_secs: value("idle_clear_secs"),
+    pace_by_length: checked("pace_by_length"),
+    max_line_em: value("max_line_em"),
+    original_scale_percent: value("original_scale_percent"),
+    original_position: value("original_position"),
+    furigana_first_only: checked("furigana_first_only"),
+    obs_output: value("obs_output"),
+    auto_save_transcripts: checked("auto_save_transcripts"),
+    multi_turn: checked("multi_turn"),
+    partial_prefill: checked("partial_prefill"),
+    shortcuts_enabled: checked("shortcuts_enabled"),
   };
 }
 
-function fillForm(settings: Settings): void {
+/**
+ * Puts saved settings into the page, except where the value on screen is the
+ * user's: a field being typed in or focused, one showing a mistake, one whose
+ * save failed (its 重試 needs it) or one being saved (lib/autosave.ts). `force`
+ * (恢復預設外觀) overwrites the fields it names.
+ */
+function fillForm(settings: Settings, force: readonly (keyof SettingsForm)[] = []): void {
   const form = formFromSettings(settings);
-  for (const name of FORM_FIELDS) {
-    const input = namedField(el.settingsForm, name);
+  const active = document.activeElement;
+  const focused = SETTINGS_FIELDS.find((f) => settingsInput(f) === active) ?? null;
+  const refill = new Set([
+    ...fieldsToRefill(SETTINGS_FIELDS, settingsEdits, (f) => settingsSaves.busy(f), focused),
+    ...force,
+  ]);
+  for (const name of refill) {
+    const input = settingsInput(name);
     const value = form[name];
     if (typeof value === "boolean") (input as HTMLInputElement).checked = value;
     else input.value = value;
+    showSettingsError(name, null);
   }
-  showFormErrors({});
   renderPreview();
 }
 
-function showFormErrors(errors: FormErrors): void {
-  showFieldErrors(el.settingsForm, FORM_FIELDS, errors);
+function showSettingsError(field: keyof SettingsForm, message: string | null): void {
+  showFieldErrors(el.settingsForm, [field], message ? { [field]: message } : {});
 }
 
 function renderPreview(): void {
@@ -3755,38 +3839,88 @@ function renderPreview(): void {
   el.preview.dataset.original = form.original_position;
 }
 
+/** The settings file's place, under 關於 → 技術資訊 (S9). */
 function renderSettingsPath(): void {
   el.settingsPath.textContent = state.settingsPath ? t("settings.path", { path: state.settingsPath }) : "";
 }
 
-async function submitSettings(): Promise<void> {
+/**
+ * A field was committed (blur or Enter for text, let go for a slider, any change
+ * for a box or menu): check it alone and save it alone. Another field's mistake
+ * never holds this one back. `force` saves even an unchanged value (重試).
+ */
+function commitSettingsField(field: keyof SettingsForm, force = false): void {
+  settingsEdits.committed(field);
   const form = readForm();
-  const errors = validateSettingsForm(form);
-  showFormErrors(errors);
-  if (Object.keys(errors).length > 0) {
-    el.settingsStatus.textContent = t("form.fixFields");
+  const error = validateSettingsField(form, field);
+  showSettingsError(field, error);
+  settingsEdits.setInvalid(field, error !== null);
+  syncCloseGuard();
+  if (error !== null) {
+    // The saved value is still the old one; nothing to retry until the mistake is fixed.
+    fieldStatus.clear(field);
+    settingsEdits.setFailed(field, false);
     return;
   }
-  el.settingsStatus.textContent = t("common.saving");
-  const restrictedChanged = state.settings?.translation.allow_restricted !== form.allow_restricted;
-  try {
-    const { settings, revision } = await api.settingsSet(settingsPatchFromForm(form));
-    adoptSettings(settings, revision);
-    await pushOverlayStyle();
-    if (state.obs?.content !== obsOutputFromForm(form)) await pushObsOutput();
-    renderModeNotes();
-    renderModels();
-    el.settingsStatus.textContent = restrictedChanged ? t("settings.savedRegion") : t("settings.saved");
-  } catch (e) {
-    const ce = asCommandError(e);
-    const field = ce?.kind === "engine" && ce.code === "invalid_settings" ? formFieldForEnginePath(ce.message) : null;
-    if (field && ce?.kind === "engine") {
-      showFormErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
-      el.settingsStatus.textContent = t("form.fixFields");
-    } else {
-      el.settingsStatus.textContent = describeError(e);
-    }
+  // Back to the saved value while another value is still on its way: send it too, so it is the last one.
+  if (!force && !settingsSaves.busy(field) && state.settings && !settingsFieldDiffers(form, state.settings, field)) {
+    // Changed back to the saved value: a failure shown for it no longer applies.
+    if (fieldStatus.state(field) === "failed") fieldStatus.clear(field);
+    settingsEdits.setFailed(field, false);
+    return;
   }
+  void saveSettingsField(field, settingsFieldPatch(form, field));
+}
+
+async function saveSettingsField(field: keyof SettingsForm, patch: Record<string, unknown>): Promise<void> {
+  const label = msg(FIELD_LABELS[field]);
+  if (!engineReady()) {
+    settingsEdits.setFailed(field, true);
+    fieldStatus.failed(field, label, msg("check.engineNotReady"), () => commitSettingsField(field, true));
+    syncCloseGuard();
+    return;
+  }
+  fieldStatus.saving(field);
+  syncCloseGuard();
+  const outcome = await settingsSaves.save(field, patch);
+  if (outcome.kind === "superseded") return;
+  if (outcome.kind === "failed") {
+    const e = outcome.error;
+    console.error(`settings.set ${field} failed:`, describeError(e), e);
+    const ce = asCommandError(e);
+    // The engine's own check (a value this window let through): shown at the field, like a local one.
+    if (ce?.kind === "engine" && ce.code === "invalid_settings" && formFieldForEnginePath(ce.message) === field) {
+      showSettingsError(field, t("form.engineRejected", { message: ce.message }));
+    }
+    // Not saved, and not reverted either: the value stays on screen with 重試 (PLAN「修訂・設定儲存」).
+    settingsEdits.setFailed(field, true);
+    fieldStatus.failed(field, label, { lazy: () => describeError(e) }, () => commitSettingsField(field, true));
+    syncCloseGuard();
+    return;
+  }
+  settingsEdits.setFailed(field, false);
+  syncCloseGuard();
+  const { settings, revision } = outcome.result;
+  adoptSettings(settings, revision);
+  await afterFieldSaved(field);
+  const later = fieldEffect(field) === "next_start" && sessionActive();
+  fieldStatus.saved(field, label, later ? msg("fieldStatus.savedNextStart") : undefined);
+  // The licence region changes what 自訂組合 warns about: say so where it is read.
+  if (field === "allow_restricted") el.settingsAnnounce.textContent = t("settings.savedRegion");
+}
+
+/** What 「儲存設定」 used to do after saving, now for the field that was saved. */
+async function afterFieldSaved(field: keyof SettingsForm): Promise<void> {
+  if (isStyleField(field)) await pushOverlayStyle();
+  if (field === "obs_output") await pushObsOutput();
+  if (field === "shortcuts_enabled") await applyShortcutsEnabled();
+  renderModeNotes();
+  renderModels();
+}
+
+/** Commits what was typed and not committed yet (leaving the page, closing the window). */
+function flushSettingsEdits(): void {
+  for (const field of settingsEdits.uncommitted()) if (isSettingsField(field)) commitSettingsField(field);
 }
 
 /** Sends the saved subtitle style to the overlay window. */
@@ -3798,6 +3932,120 @@ async function pushOverlayStyle(): Promise<void> {
   } catch (e) {
     reportError("error.applyStyle", e);
   }
+}
+
+/** Applies the saved 「使用全域快速鍵」 (Rust registers or releases the keys; the subtitle page says 已關閉). */
+async function applyShortcutsEnabled(): Promise<void> {
+  if (!state.settings) return;
+  try {
+    state.overlay = await api.shortcutsSetEnabled(state.settings.shortcuts.enabled);
+    renderOverlay();
+  } catch (e) {
+    reportError("error.shortcuts", e);
+  }
+}
+
+/** 恢復預設外觀: the in-place question, then every style value back to its default. */
+function renderAppearanceReset(): void {
+  if (!state.appearanceConfirm) {
+    // Redrawn on every engine state change: the button is kept (and keeps focus) when it is already there.
+    const shown = el.appearanceReset.querySelector<HTMLButtonElement>("#appearance-reset-open");
+    if (shown) {
+      shown.disabled = !engineReady() || state.appearanceBusy;
+      setIfChanged(shown, "textContent", t("settings.resetAppearance"));
+      return;
+    }
+    const open = h("button", { type: "button", class: "ghost", id: "appearance-reset-open" }, t("settings.resetAppearance"));
+    open.disabled = !engineReady() || state.appearanceBusy;
+    open.addEventListener("click", () => {
+      state.appearanceConfirm = true;
+      renderAppearanceReset();
+      el.appearanceReset.querySelector<HTMLButtonElement>(".delete-confirm .ghost")?.focus();
+    });
+    replace(el.appearanceReset, open);
+    return;
+  }
+  if (el.appearanceReset.querySelector(".delete-confirm")) return;
+  const yes = h("button", { type: "button", class: "danger" }, t("settings.resetAppearanceYes"));
+  yes.addEventListener("click", () => void restoreDefaultAppearance());
+  const no = h("button", { type: "button", class: "ghost" }, t("settings.resetAppearanceNo"));
+  no.addEventListener("click", () => closeAppearanceConfirm());
+  const box = h(
+    "div",
+    { class: "delete-confirm", role: "group" },
+    h("p", {}, t("settings.resetAppearanceConfirm")),
+    h("div", { class: "gpu-actions" }, yes, no),
+  );
+  // Esc answers 取消, like the dialog it stands in for.
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeAppearanceConfirm();
+  });
+  replace(el.appearanceReset, box);
+}
+
+function closeAppearanceConfirm(): void {
+  state.appearanceConfirm = false;
+  renderAppearanceReset();
+  byId<HTMLButtonElement>("appearance-reset-open").focus();
+}
+
+async function restoreDefaultAppearance(): Promise<void> {
+  state.appearanceConfirm = false;
+  state.appearanceBusy = true;
+  renderAppearanceReset();
+  try {
+    await settingsSaves.settled();
+    const { settings, revision } = await api.settingsSet(defaultAppearancePatch());
+    const shown = adoptSettings(settings, revision);
+    const style = SETTINGS_FIELDS.filter(isStyleField);
+    for (const field of style) {
+      settingsEdits.committed(field);
+      settingsEdits.setInvalid(field, false);
+      settingsEdits.setFailed(field, false);
+      fieldStatus.clear(field);
+    }
+    fillForm(shown, style);
+    await pushOverlayStyle();
+    el.settingsAnnounce.textContent = t("settings.resetAppearanceDone");
+  } catch (e) {
+    reportError("error.applyStyle", e);
+  } finally {
+    state.appearanceBusy = false;
+    renderAppearanceReset();
+    byId<HTMLButtonElement>("appearance-reset-open").focus();
+    syncCloseGuard();
+  }
+}
+
+/** The settings form's events: preview while typing or dragging, save on commit. */
+function wireSettingsForm(): void {
+  el.settingsForm.addEventListener("input", (e) => {
+    const name = (e.target as HTMLInputElement).name;
+    if (!isSettingsField(name)) return;
+    const input = settingsInput(name);
+    // Boxes and menus commit on `change` right after; only typing and dragging stay uncommitted.
+    if (input instanceof HTMLInputElement && (input.type === "checkbox" || input.type === "radio")) return;
+    if (input instanceof HTMLSelectElement) return;
+    settingsEdits.edited(name);
+    syncCloseGuard();
+    renderPreview();
+  });
+  el.settingsForm.addEventListener("change", (e) => {
+    const name = (e.target as HTMLInputElement).name;
+    if (isSettingsField(name)) commitSettingsField(name);
+    renderPreview();
+  });
+  // Enter in a typed field commits it (the form has no submit button, so Enter submits nothing).
+  el.settingsForm.addEventListener("keydown", (e) => {
+    const input = e.target;
+    if (e.key !== "Enter" || !(input instanceof HTMLInputElement) || !isSettingsField(input.name)) return;
+    if (input.type === "checkbox") return;
+    e.preventDefault();
+    commitSettingsField(input.name);
+  });
+  el.settingsForm.addEventListener("submit", (e) => e.preventDefault());
 }
 
 // ---------------------------------------------------------------- settings page: glossary
@@ -3831,7 +4079,9 @@ function fillGlossary(settings: Settings, force = false): void {
   el.correctionsInput.value = state.glossary.corrections;
   freshGlossaryRows.clear();
   el.glossaryStatus.textContent = "";
+  state.glossaryResetConfirm = false;
   renderGlossary();
+  renderUnapplied();
 }
 
 /** Local problems plus the engine's last rejection, placed on its row (or the list). */
@@ -3922,12 +4172,55 @@ function renderGlossaryErrors(): void {
   el.glossarySave.disabled = !engineReady() || !state.settings || !state.glossary.dirty || state.glossary.saving;
   el.glossaryReset.disabled = !state.glossary.dirty;
   el.glossaryExport.disabled = state.glossary.rows.length === 0;
+  renderGlossaryResetConfirm();
 }
 
 function markGlossaryEdited(): void {
+  const first = !state.glossary.dirty;
   state.glossary.dirty = true;
   state.glossary.revision++;
   el.glossaryStatus.textContent = "";
+  if (first) renderUnapplied();
+}
+
+/** 還原 throws away every row not applied yet: it asks in place first (S13), Esc = 取消. */
+function renderGlossaryResetConfirm(): void {
+  const shown = el.glossaryActions.querySelector(".delete-confirm");
+  if (!state.glossaryResetConfirm || !state.glossary.dirty) {
+    shown?.remove();
+    el.glossaryReset.hidden = false;
+    return;
+  }
+  el.glossaryReset.hidden = true;
+  if (shown) return;
+  const yes = h("button", { type: "button", class: "danger" }, t("glossary.resetYes"));
+  yes.addEventListener("click", () => {
+    state.glossaryResetConfirm = false;
+    if (state.settings) fillGlossary(state.settings, true);
+    sayInSection(el.glossaryStatus, "");
+    el.glossaryAdd.focus();
+  });
+  const no = h("button", { type: "button", class: "ghost" }, t("glossary.resetNo"));
+  no.addEventListener("click", () => closeGlossaryResetConfirm());
+  const box = h(
+    "div",
+    { class: "delete-confirm", role: "group" },
+    h("p", {}, t("glossary.resetConfirm")),
+    h("div", { class: "gpu-actions" }, yes, no),
+  );
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeGlossaryResetConfirm();
+  });
+  el.glossaryStatus.before(box);
+  no.focus();
+}
+
+function closeGlossaryResetConfirm(): void {
+  state.glossaryResetConfirm = false;
+  renderGlossaryResetConfirm();
+  el.glossaryReset.focus();
 }
 
 function addGlossaryRow(): void {
@@ -4045,7 +4338,7 @@ async function submitGlossary(): Promise<void> {
   renderGlossaryErrors();
   const corrections = parseCorrectionsText(state.glossary.corrections);
   if (hasGlossaryErrors(local) || corrections.errors.length > 0) {
-    el.glossaryStatus.textContent = t("form.fixFields");
+    sayInSection(el.glossaryStatus, t("form.fixFields"));
     const invalidRow = el.glossaryRows.querySelector<HTMLElement>('[aria-invalid="true"]');
     (invalidRow ?? el.correctionsInput).focus();
     return;
@@ -4060,20 +4353,20 @@ async function submitGlossary(): Promise<void> {
     state.glossary.saving = false;
     // Rows edited (or imported) while saving stay as they are, still unsaved.
     if (state.glossary.revision === revision) fillGlossary(settings, true);
-    el.glossaryStatus.textContent = sessionActive() ? t("glossary.savedNextStart") : t("glossary.saved");
+    sayInSection(el.glossaryStatus, sessionActive() ? t("glossary.appliedNextStart") : t("glossary.applied"));
   } catch (e) {
     state.glossary.saving = false;
     const ce = asCommandError(e);
     const target = ce?.kind === "engine" && ce.code === "invalid_settings" ? glossaryErrorForEnginePath(ce.message) : null;
     if (target && ce?.kind === "engine") {
       state.glossary.engineError = { target, message: ce.message };
-      el.glossaryStatus.textContent = t("form.fixFields");
+      sayInSection(el.glossaryStatus, t("form.fixFields"));
     } else if (ce?.kind === "engine" && ce.message.startsWith("translation.glossary.corrections")) {
       // A correction rule the engine still rejects: show it under the box it came from.
       el.correctionsError.textContent = ce.message;
-      el.glossaryStatus.textContent = t("form.fixFields");
+      sayInSection(el.glossaryStatus, t("form.fixFields"));
     } else {
-      el.glossaryStatus.textContent = describeError(e);
+      sayInSection(el.glossaryStatus, describeError(e));
     }
     renderGlossaryErrors();
   }
@@ -4144,6 +4437,23 @@ function fillLanguageForm(settings: Settings, force = false): void {
   el.languagesStatus.textContent = "";
   showLanguageErrors({});
   renderLanguages();
+  renderUnapplied();
+}
+
+/**
+ * 「尚未套用」 next to the two sections that wait for 套用 (語言, 術語表), and
+ * whether closing the window has to ask first (PLAN「修訂・設定儲存」).
+ */
+function renderUnapplied(): void {
+  el.languagesUnapplied.hidden = !state.langDirty;
+  el.glossaryUnapplied.hidden = !state.glossary.dirty;
+  syncCloseGuard();
+}
+
+/** A section's own line (語言, 術語表, 運算主機位址); it also goes to the page's one status region. */
+function sayInSection(target: HTMLElement, text: string): void {
+  target.textContent = text;
+  if (text !== "") el.settingsAnnounce.textContent = text;
 }
 
 function renderLanguageOptions(field: LanguageField): void {
@@ -4155,9 +4465,17 @@ function renderLanguageOptions(field: LanguageField): void {
     return;
   }
   const value = form[field];
-  const options = filterLanguageOptions(languageOptions(list, field === "source"), state.langFilters[field], value);
+  const all = languageOptions(list, field === "source");
+  const options = filterLanguageOptions(all, state.langFilters[field], value);
   replace(select, ...options.map((o) => h("option", { value: o.value, dir: "auto" }, o.label)));
   select.value = value;
+  // S13: a filter that matches nothing says so instead of leaving only the current language in the menu.
+  const none = el.languagesForm.querySelector<HTMLElement>(`[data-filter-none="${field}"]`);
+  if (none) {
+    const nothing = filterFindsNothing(all, state.langFilters[field]);
+    none.hidden = !nothing;
+    setIfChanged(none, "textContent", nothing ? t("settings.languageFilterNone", { query: state.langFilters[field].trim() }) : "");
+  }
 }
 
 function renderLanguages(): void {
@@ -4291,6 +4609,7 @@ function chooseLanguage(field: LanguageField, value: string): void {
   state.langForm = { ...state.langForm, [field]: value };
   state.langDirty = true;
   el.languagesStatus.textContent = "";
+  renderUnapplied();
   scheduleLanguagePreview();
 }
 
@@ -4313,7 +4632,7 @@ async function submitLanguages(): Promise<void> {
   const errors = validateLanguageForm(form, list);
   showLanguageErrors(errors);
   if (Object.keys(errors).length > 0) {
-    el.languagesStatus.textContent = t("form.fixFields");
+    sayInSection(el.languagesStatus, t("form.fixFields"));
     return;
   }
   const preview = state.langPreview.state === "ready" ? state.langPreview.preview : null;
@@ -4334,13 +4653,16 @@ async function submitLanguages(): Promise<void> {
     }
     fillLanguageForm(settings, true);
     renderModeNotes();
-    el.languagesStatus.textContent = sessionActive()
-      ? t("settings.languagesSavedNextStart")
-      : save.withModels
-        ? t("settings.languagesSavedWithModels")
-        : form.applyRecommended && !previewMatches(preview, form)
-          ? t("settings.languagesSavedNoPreview")
-          : t("settings.languagesSaved");
+    sayInSection(
+      el.languagesStatus,
+      sessionActive()
+        ? t("settings.languagesAppliedNextStart")
+        : save.withModels
+          ? t("settings.languagesAppliedWithModels")
+          : form.applyRecommended && !previewMatches(preview, form)
+            ? t("settings.languagesAppliedNoPreview")
+            : t("settings.languagesApplied"),
+    );
     // `differs` and the download sizes changed with the saved settings.
     scheduleLanguagePreview(0);
   } catch (e) {
@@ -4348,9 +4670,9 @@ async function submitLanguages(): Promise<void> {
     const field = ce?.kind === "engine" && ce.code === "invalid_settings" ? languageFieldForEnginePath(ce.message) : null;
     if (field && ce?.kind === "engine") {
       showLanguageErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
-      el.languagesStatus.textContent = t("form.fixFields");
+      sayInSection(el.languagesStatus, t("form.fixFields"));
     } else {
-      el.languagesStatus.textContent = describeError(e);
+      sayInSection(el.languagesStatus, describeError(e));
     }
   } finally {
     renderLanguagePreview();
@@ -4396,7 +4718,7 @@ function renderComputeRail(): void {
   setIfChanged(el.computeRtt, "textContent", view.rtt ?? "");
   el.computeSettings.hidden = choosing || view.action !== "settings";
   el.computePair.hidden = choosing || view.action !== "pair";
-  el.computePair.disabled = !engineReady() || state.pairDialog !== null;
+  el.computePair.disabled = !engineReady();
   // R8: opening this computer to others may make the OS ask about its firewall; say what to answer.
   const firewall = PLATFORM === "linux" ? null : t(PLATFORM === "mac" ? "compute.firewallMac" : "compute.firewallWindows");
   const opening = choosing || (role === "serve" && !state.remote?.server.peer);
@@ -4653,6 +4975,7 @@ function onRemoteEvent(ev: RemoteEvent): void {
 }
 
 function renderRemote(): void {
+  syncMultiOpen();
   renderComputeRail();
   renderModelsRemote();
   renderRemoteSection();
@@ -4730,7 +5053,7 @@ async function unpair(spki: string, role: UnpairRole): Promise<void> {
   }
 }
 
-// ----- A: the compute host form
+// ----- A: the compute host form (address and port go with 配對 or 連線, never on their own)
 
 function readRemoteForm(): RemoteForm {
   return { host: el.remoteHost.value, port: el.remotePort.value };
@@ -4738,6 +5061,14 @@ function readRemoteForm(): RemoteForm {
 
 function showRemoteErrors(errors: RemoteFormErrors): void {
   showFieldErrors(el.remoteForm, ["host", "port"] as const, errors);
+}
+
+/** S2: the first field with a mistake gets focus (the port sits under 進階, which opens). */
+function focusRemoteError(errors: RemoteFormErrors): void {
+  const field = errors.host ? el.remoteHost : errors.port ? el.remotePort : null;
+  if (!field) return;
+  revealInPage(field.closest<HTMLElement>(".field") ?? field);
+  field.focus({ preventScroll: true });
 }
 
 /** Shows the saved compute host, unless the user is editing the form. */
@@ -4754,7 +5085,10 @@ function fillRemoteForm(settings: Settings, force = false): void {
 async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<boolean> {
   const errors = validateRemoteForm(form, requireHost);
   showRemoteErrors(errors);
-  if (Object.keys(errors).length) return false;
+  if (Object.keys(errors).length) {
+    focusRemoteError(errors);
+    return false;
+  }
   if (!state.settings || !remoteFormDiffers(form, state.settings.compute)) {
     state.remoteDirty = false;
     return true;
@@ -4775,12 +5109,15 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
   } catch (e) {
     const ce = asCommandError(e);
     const field = ce?.kind === "engine" && ce.code === "invalid_settings" ? remoteFieldForEnginePath(ce.message) : null;
-    if (field && ce?.kind === "engine") showRemoteErrors({ [field]: ce.message });
-    else reportError("error.saveRemote", e);
+    if (field && ce?.kind === "engine") {
+      showRemoteErrors({ [field]: ce.message });
+      focusRemoteError({ [field]: ce.message });
+    } else reportError("error.saveRemote", e);
     return false;
   }
 }
 
+/** 連線 (and Enter in the form): use this address for a compute host already paired. */
 async function submitRemoteForm(): Promise<void> {
   if (state.remoteSaving) return;
   state.remoteSaving = true;
@@ -4788,7 +5125,7 @@ async function submitRemoteForm(): Promise<void> {
   renderRemoteSection();
   try {
     const saved = await saveRemoteForm(readRemoteForm(), false);
-    el.remoteStatus.textContent = saved ? t("remote.saved") : "";
+    sayInSection(el.remoteStatus, saved ? t("remote.connectSaved") : "");
   } finally {
     state.remoteSaving = false;
     renderRemoteSection();
@@ -4797,7 +5134,8 @@ async function submitRemoteForm(): Promise<void> {
 
 /** 配對: saves the address (later sessions connect there), then asks the engine to pair. */
 async function startClientPairing(): Promise<void> {
-  if (state.remoteSaving || state.pairDialog) return;
+  if (state.remoteSaving || (state.pairDialog && !isPairDialogFinished(state.pairDialog))) return;
+  const attempt = ++pairAttempt;
   const form = readRemoteForm();
   state.remoteSaving = true;
   el.remoteStatus.textContent = "";
@@ -4809,23 +5147,30 @@ async function startClientPairing(): Promise<void> {
     state.remoteSaving = false;
     renderRemoteSection();
   }
-  if (!saved) return;
+  // Closed (or started again) while the address was being saved: this attempt is over.
+  if (attempt !== pairAttempt) return;
+  if (!saved) {
+    // 重試 from a dialog whose address is no longer valid: the dialog goes, the mistake is shown in the form.
+    if (state.pairDialog) setPairDialog(null);
+    return;
+  }
   const host = form.host.trim();
-  const port = parsePort(form.port) ?? computeSettings().port;
+  const port = parseListenPort(form.port) ?? computeSettings().port;
   setPairDialog(openPairDialog("client", formatHostPort(host, port)));
   try {
     await api.remotePair(host, port);
-    setPairDialog(pairCommandDone(state.pairDialog));
+    if (attempt === pairAttempt) setPairDialog(pairCommandDone(state.pairDialog));
   } catch (e) {
-    console.error("remote_pair failed:", e);
-    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+    console.error("remote_pair failed:", describeError(e), e);
+    if (attempt === pairAttempt) setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
   }
 }
 
 function renderRemoteSection(): void {
   const ready = engineReady();
   el.remoteSave.disabled = !ready || state.remoteSaving;
-  el.remotePair.disabled = !ready || state.remoteSaving || state.pairDialog !== null;
+  // aria-disabled, not disabled: the button keeps focus, so closing the dialog can give it back (S7).
+  setAttributeIfChanged(el.remotePair, "aria-disabled", String(!ready || state.remoteSaving));
   renderTrustedList(el.remoteServers, state.remote?.servers ?? null, "server", "remote.serversEmpty");
 }
 
@@ -4932,7 +5277,12 @@ function hostRefreshButton(): HTMLButtonElement {
 }
 
 function hostSummaryLine(rail: boolean): HTMLElement {
-  const line = hostInfoLine(computeSettings());
+  const c = computeSettings();
+  const s = state.hostInfo;
+  if (!rail && (c.host === "" || (s.status === "error" && s.code === "remote_not_paired"))) {
+    return h("p", { class: "field-help host-summary" }, t("host.pairFirst"));
+  }
+  const line = hostInfoLine(c);
   const hint = rail ? "rail-hint" : "field-help";
   return h(
     "p",
@@ -5023,7 +5373,7 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
   replace(
     container,
     hostSummaryLine(rail),
-    ...hostFixButtons(),
+    ...hostFixButtons(rail),
     !rail && host?.translation_model ? h("p", { class: hint }, t("host.translation", { model: host.translation_model })) : null,
     host ? hostWarning(host) : null,
     host
@@ -5050,10 +5400,11 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
  * R6: what to do when the compute host could not be asked — pair, work on this
  * computer, or the settings (重新整理 is always there, hostRefreshButton).
  */
-function hostFixButtons(): HTMLButtonElement[] {
+function hostFixButtons(rail: boolean): HTMLButtonElement[] {
   if (state.hostInfo.status !== "error") return [];
   return hostInfoActions(state.hostInfo.code).flatMap((action) => {
-    if (action === "refresh") return [];
+    // In the settings section the form is right there: no 「去設定」 pointing at itself (S12).
+    if (action === "refresh" || (action === "settings" && !rail)) return [];
     const label = action === "pair" ? "start.action.pair" : action === "use_local" ? "remote.useLocal" : "compute.goSettings";
     const button = h("button", { type: "button", class: "link-button" }, t(label));
     button.disabled = !engineReady();
@@ -5430,14 +5781,20 @@ function renderServeSection(): void {
         ? t("serve.identity", { fingerprint: r.identity.fingerprint })
         : t("serve.identityError", { error: r.identity_error ?? t("common.unknown") });
   setIfChanged(el.serveIdentity, "textContent", identity);
-  el.serveIdentity.classList.toggle("field-error", r === null ? state.remoteLoadError !== null : r.identity === null);
+  const identityBroken = r === null ? state.remoteLoadError !== null : r.identity === null;
+  el.serveIdentity.classList.toggle("field-error", identityBroken);
+  // A broken identity is the one technical detail that needs the user: it is not left folded away.
+  if (identityBroken) el.serveTech.open = true;
   renderIdentityReset(r, ready);
 
-  const wanted = wantedListenHost();
+  // S3: the menu says which network each address is on; with a single address it is chosen already.
+  const addresses = listenHostOptions(r, computeSettings().listen_host);
+  let wanted = wantedListenHost();
+  if (wanted === "" && addresses.length === 1) wanted = addresses[0] ?? "";
   replace(
     el.serveHost,
     h("option", { value: "" }, t("serve.listenHostChoose")),
-    ...listenHostOptions(r, computeSettings().listen_host).map((address) => h("option", { value: address }, address)),
+    ...addresses.map((address) => h("option", { value: address }, addressLabel(address))),
   );
   el.serveHost.value = wanted;
   el.serveHost.disabled = !ready || state.serveBusy;
@@ -5448,7 +5805,10 @@ function renderServeSection(): void {
   el.serveEnabled.disabled = !ready || state.serveBusy;
   setIfChanged(el.serveState, "textContent", r ? serverStateText(r.server) : "");
   el.serveState.classList.toggle("field-error", Boolean(r?.server.error));
-  el.servePairOpen.disabled = !ready || state.pairDialog !== null;
+  // S4: pairing needs this computer to be accepting connections; until then the button says why.
+  const canPair = ready && Boolean(r?.server.listening);
+  setAttributeIfChanged(el.servePairOpen, "aria-disabled", String(!canPair));
+  setIfChanged(el.servePairHelp, "textContent", t(canPair || !ready ? "serve.pairOpenHelp" : "serve.pairNeedsServing"));
 
   const peer = r?.server.peer ?? null;
   const current = h("p", { class: "field-help" }, serverPeerText(peer));
@@ -5463,26 +5823,51 @@ function renderServeSection(): void {
   renderTrustedList(el.servePeers, r?.peers ?? null, "peer", "serve.peersEmpty");
 }
 
-/** `remote_server_set` with the chosen address and port (the engine saves them in `compute`). */
+/** S3: why the switch did not turn on, under the menu, with focus there. */
+function showServeHostError(message: string): void {
+  el.serveHostError.textContent = message;
+  el.serveHost.setAttribute("aria-invalid", String(message !== ""));
+  el.serveHost.closest(".field")?.classList.toggle("has-error", message !== "");
+}
+
+/**
+ * `remote_server_set` with the chosen address and port (the engine saves them in
+ * `compute`). Turning on without a network chosen is not sent at all (S3): the
+ * switch stays off and the menu says what is missing.
+ */
 async function applyServe(enabled: boolean): Promise<void> {
   if (state.serveBusy) return;
+  const listenHost = el.serveHost.value;
+  if (enabled && listenHost === "") {
+    el.serveEnabled.checked = false;
+    showServeHostError(t("serve.chooseFirst"));
+    el.serveHost.focus();
+    return;
+  }
+  showServeHostError("");
   const port = parseListenPort(el.servePort.value);
-  if (port === null) {
-    el.servePortError.textContent = t("validation.remotePort", { min: LISTEN_PORT_RANGE[0], max: LISTEN_PORT_RANGE[1] });
+  // Only turning on (or changing while on) needs the port; turning off must always work.
+  if (port === null && enabled) {
+    el.servePortError.textContent = portRangeError();
+    el.servePort.setAttribute("aria-invalid", "true");
     renderServeSection();
+    revealInPage(el.servePort.closest<HTMLElement>(".field") ?? el.servePort);
+    el.servePort.focus({ preventScroll: true });
     return;
   }
   el.servePortError.textContent = "";
+  el.servePort.removeAttribute("aria-invalid");
   state.serveBusy = true;
   renderServeSection();
   let applied = false;
   try {
-    adoptRemote(await api.remoteServerSet(enabled, el.serveHost.value || null, port));
+    adoptRemote(await api.remoteServerSet(enabled, listenHost || null, port));
     delete el.serveHost.dataset.touched;
     delete el.servePort.dataset.touched;
     applied = true;
   } catch (e) {
-    reportError("error.serveSet", e);
+    if (engineCode(e) === "remote_no_listen_host") showServeHostError(describeError(e));
+    else reportError("error.serveSet", e);
   } finally {
     state.serveBusy = false;
     renderServeSection();
@@ -5494,34 +5879,35 @@ async function applyServe(enabled: boolean): Promise<void> {
 }
 
 /**
- * 重建這台電腦的身分: always offered (a damaged identity is the main reason,
- * and then it is the only way out), with an in-place confirmation that says
- * every paired computer has to pair again.
+ * 重設配對 (S9: was 重建這台電腦的身分): always offered (a damaged identity is
+ * the main reason, and then it is the only way out), with an in-place
+ * confirmation that says every paired computer has to pair again; Esc = 取消.
  */
 function renderIdentityReset(r: RemoteStatus | null, ready: boolean): void {
   const broken = r !== null && r.identity === null;
   const busy = state.identityReset === "busy";
   if (state.identityReset === "confirm") {
+    if (el.serveIdentityActions.querySelector(".delete-confirm")) return;
     const yes = h("button", { type: "button", class: "danger" }, t("serve.identityResetYes"));
     yes.disabled = !ready;
     yes.addEventListener("click", () => void resetIdentity());
     const no = h("button", { type: "button", class: "ghost" }, t("serve.identityResetNo"));
-    no.addEventListener("click", () => {
-      state.identityReset = "idle";
-      renderServeSection();
-    });
-    replace(
-      el.serveIdentityActions,
-      h(
-        "div",
-        { class: "delete-confirm", role: "group" },
-        h("p", {}, t("serve.identityResetConfirm")),
-        h("div", { class: "gpu-actions" }, yes, no),
-      ),
+    no.addEventListener("click", () => closeIdentityConfirm());
+    const box = h(
+      "div",
+      { class: "delete-confirm", role: "group" },
+      h("p", {}, t("serve.identityResetConfirm")),
+      h("div", { class: "gpu-actions" }, yes, no),
     );
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      closeIdentityConfirm();
+    });
+    replace(el.serveIdentityActions, box);
     return;
   }
-  const button = h("button", { type: "button", class: broken ? "primary" : "ghost" }, t("serve.identityReset"));
+  const button = h("button", { type: "button", class: broken ? "primary" : "ghost", id: "serve-identity-reset" }, t("serve.identityReset"));
   button.disabled = !ready || busy || state.pairDialog !== null || state.serveBusy;
   button.addEventListener("click", () => {
     state.identityReset = "confirm";
@@ -5533,6 +5919,12 @@ function renderIdentityReset(r: RemoteStatus | null, ready: boolean): void {
     broken ? h("p", { class: "field-help" }, t("serve.identityErrorFix")) : null,
     button,
   );
+}
+
+function closeIdentityConfirm(): void {
+  state.identityReset = "idle";
+  renderServeSection();
+  byId<HTMLButtonElement>("serve-identity-reset").focus();
 }
 
 async function resetIdentity(): Promise<void> {
@@ -5566,16 +5958,28 @@ async function disconnectPeer(): Promise<void> {
   }
 }
 
+/** 允許新的電腦配對 while this computer does not accept connections yet: go to what is missing (S4). */
+function showServePrerequisite(): void {
+  revealInPage(el.serveBlock);
+  if (el.serveHost.value === "") {
+    showServeHostError(t("serve.chooseFirst"));
+    el.serveHost.focus({ preventScroll: true });
+  } else {
+    el.serveEnabled.focus({ preventScroll: true });
+  }
+}
+
 /** 允許新的電腦配對: opens the 5-minute window; the dialog follows the `pairing` events. */
 async function openServerPairing(): Promise<void> {
-  if (state.pairDialog) return;
+  if (state.pairDialog && !isPairDialogFinished(state.pairDialog)) return;
+  const attempt = ++pairAttempt;
   setPairDialog(openPairDialog("server"));
   try {
     adoptRemote(await api.remotePairOpen());
-    setPairDialog(pairCommandDone(state.pairDialog));
+    if (attempt === pairAttempt) setPairDialog(pairCommandDone(state.pairDialog, Date.now()));
   } catch (e) {
-    console.error("remote_pair_open failed:", e);
-    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+    console.error("remote_pair_open failed:", describeError(e), e);
+    if (attempt === pairAttempt) setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
   }
 }
 
@@ -5587,9 +5991,29 @@ const PAIR_ACTION_TEXT: Readonly<Record<PairAction, StringKey>> = {
   submit: "pair.submit",
   cancel: "pair.cancel",
   close: "pair.close",
+  retry: "pair.retry",
+  reopen: "pair.reopen",
+  edit_address: "pair.editAddress",
+  choose_address: "pair.chooseAddress",
+  use_host: "pair.useHost",
 };
 
+/** The dialog's buttons, made once (wireRemote) and only shown, hidden or relabelled (X-05). */
+const pairButtons = new Map<PairAction, HTMLButtonElement>();
+/** Where focus goes back when the dialog closes: the button that opened it (S7). */
+let pairFocus: FocusReturn | null = null;
+/** Redraws the server's countdown once a second while it shows. */
+let pairTick: number | undefined;
+/** The step whose buttons focus was last placed on; a new step starts on its main button. */
+let pairStepKey: string | null = null;
+/**
+ * Counts pairings started (配對, 允許新的電腦配對, 重試) and dialogs closed: a command's
+ * answer applies only while its attempt is still the current one.
+ */
+let pairAttempt = 0;
+
 function setPairDialog(next: PairDialog | null): void {
+  if (next === null) pairAttempt++;
   const enteringDigits = next?.phase === "enter_digits" && state.pairDialog?.phase !== "enter_digits";
   state.pairDialog = next;
   if (enteringDigits) {
@@ -5598,36 +6022,88 @@ function setPairDialog(next: PairDialog | null): void {
   }
   renderPairDialog();
   if (enteringDigits) el.pairDigitsInput.focus();
+  // S12: a failed pairing leaves the address saved; next to it, say it is not paired (not an error style).
+  if (next?.role === "client" && next.phase === "failed") sayInSection(el.remoteStatus, t("remote.notPaired"));
+  if (next?.role === "client" && next.phase === "done") {
+    el.remoteStatus.textContent = "";
+    if (el.settingsAnnounce.textContent === t("remote.notPaired")) el.settingsAnnounce.textContent = "";
+  }
   renderRemoteSection();
   renderServeSection();
+}
+
+function pairDialogContext(): PairDialogContext {
+  const r = state.remote;
+  const c = computeSettings();
+  return {
+    listenHost: r?.server.listen_host || c.listen_host || null,
+    listenPort: r?.server.port ?? c.listen_port,
+    now: Date.now(),
+    usingHost: computeRole(c) === "remote",
+  };
 }
 
 function renderPairDialog(): void {
   const d = state.pairDialog;
   if (!d) {
+    window.clearInterval(pairTick);
+    pairTick = undefined;
+    pairStepKey = null;
     if (el.pairDialog.open) el.pairDialog.close();
     return;
   }
-  const view = pairDialogView(d);
+  const view = pairDialogView(d, pairDialogContext());
   el.pairDialog.dataset.tone = view.tone;
   setIfChanged(el.pairTitle, "textContent", view.title);
   setIfChanged(el.pairText, "textContent", view.text);
+  const steps = view.steps ?? [];
+  el.pairSteps.hidden = steps.length === 0;
+  if (el.pairSteps.dataset.text !== steps.join("\n")) {
+    el.pairSteps.dataset.text = steps.join("\n");
+    replace(el.pairSteps, ...steps.map((step) => h("li", {}, step)));
+  }
+  el.pairAddress.hidden = view.address === null;
+  setIfChanged(el.pairHost, "textContent", view.address?.host ?? "");
+  setIfChanged(el.pairPort, "textContent", view.address?.port ?? "");
+  el.pairCountdown.hidden = view.countdown === null;
+  setIfChanged(el.pairCountdown, "textContent", view.countdown ?? "");
   el.pairDigits.hidden = view.digits === null;
   setIfChanged(el.pairDigits, "textContent", view.digits ?? "");
   el.pairDigitsForm.hidden = !view.digitsInput;
   el.pairDigitsInput.disabled = view.busy;
-  replace(
-    el.pairActions,
-    ...view.actions.map((action) => {
-      const primary = action === "yes" || action === "submit" || action === "close";
-      const button = h("button", { type: "button", class: primary ? "primary" : "ghost" }, t(PAIR_ACTION_TEXT[action]));
-      // Cancel stays available while a step is in flight: the user can always back out.
-      button.disabled = view.busy && action !== "cancel";
-      button.addEventListener("click", () => void onPairAction(action));
-      return button;
-    }),
-  );
-  if (!el.pairDialog.open) el.pairDialog.showModal();
+  const primary = primaryPairAction(view.actions);
+  for (const [action, button] of pairButtons) {
+    button.hidden = !view.actions.includes(action);
+    setIfChanged(button, "className", action === primary ? "primary" : "ghost");
+    setIfChanged(button, "textContent", t(PAIR_ACTION_TEXT[action]));
+    // Cancel stays available while a step is in flight: the user can always back out.
+    button.disabled = view.busy && action !== "cancel";
+  }
+  if (view.countdown !== null && pairTick === undefined) pairTick = window.setInterval(renderPairDialog, 1000);
+  if (view.countdown === null && pairTick !== undefined) {
+    window.clearInterval(pairTick);
+    pairTick = undefined;
+  }
+  if (!el.pairDialog.open) {
+    pairFocus = rememberFocus(document, () => [el.pages[state.page].querySelector<HTMLElement>("h1")]);
+    el.pairDialog.showModal();
+  }
+  // X-05: focus is always on something in the dialog; a new step (or a just opened dialog) starts on its main
+  // button or the digit field, not on whatever the browser picked (the first 複製).
+  const stepKey = `${d.role}:${d.phase}:${view.actions.join()}`;
+  const newStep = stepKey !== pairStepKey;
+  pairStepKey = stepKey;
+  const active = document.activeElement;
+  const lost =
+    !(active instanceof HTMLElement) || active === el.pairDialog || !el.pairDialog.contains(active) || !canTakeFocus(active);
+  if (newStep || lost) {
+    firstFocusable([
+      view.digitsInput ? el.pairDigitsInput : null,
+      primary ? (pairButtons.get(primary) ?? null) : null,
+      pairButtons.get("cancel") ?? null,
+      pairButtons.get("close") ?? null,
+    ])?.focus();
+  }
 }
 
 async function onPairAction(action: PairAction): Promise<void> {
@@ -5653,12 +6129,32 @@ async function onPairAction(action: PairAction): Promise<void> {
       try {
         await api.remotePairConfirmSame(action === "yes");
       } catch (e) {
-        console.error("remote_pair_confirm failed:", e);
-        setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+        console.error("remote_pair_confirm failed:", describeError(e), e);
+        setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
       }
       return;
     case "submit":
       await submitPairDigits();
+      return;
+    // The dialog stays open and starts over, so focus and the close handler are not disturbed.
+    case "retry":
+    case "reopen":
+      if (d.role === "client") await startClientPairing();
+      else await openServerPairing();
+      return;
+    case "edit_address":
+      setPairDialog(null);
+      revealInPage(el.remoteHost.closest<HTMLElement>(".field") ?? el.remoteBlock);
+      el.remoteHost.focus({ preventScroll: true });
+      return;
+    case "choose_address":
+      setPairDialog(null);
+      showServePrerequisite();
+      return;
+    case "use_host":
+      setPairDialog(null);
+      void refreshRemote();
+      await setComputeRole("remote");
       return;
   }
 }
@@ -5678,8 +6174,35 @@ async function submitPairDigits(): Promise<void> {
   try {
     await api.remotePairConfirmDigits(normalizeDigits(raw));
   } catch (e) {
-    console.error("remote_pair_confirm failed:", e);
-    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+    console.error("remote_pair_confirm failed:", describeError(e), e);
+    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
+  }
+}
+
+/** Tab and Shift+Tab stay inside a modal dialog, wrapping at both ends (X-05). */
+function trapTab(dialog: HTMLDialogElement): void {
+  dialog.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const items = Array.from(
+      dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])"),
+    ).filter((item) => canTakeFocus(item));
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = wrapTabTarget(items, active, e.shiftKey);
+    if (!target) return;
+    e.preventDefault();
+    target.focus();
+  });
+}
+
+/** 複製 next to the address or port in the waiting step (S5). */
+async function copyPairValue(button: HTMLButtonElement, value: string, what: StringKey): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    button.textContent = t("pair.copied", { what: t(what) });
+    window.setTimeout(() => (button.textContent = t("pair.copy")), 2000);
+  } catch (e) {
+    // The value stays on screen in large type; selecting it by hand still works.
+    console.error("clipboard write failed:", describeError(e), e);
   }
 }
 
@@ -5703,23 +6226,40 @@ function wireRemote(): void {
     e.preventDefault();
     void submitRemoteForm();
   });
-  el.remotePair.addEventListener("click", () => void startClientPairing());
+  el.remotePair.addEventListener("click", () => {
+    if (!isAriaDisabled(el.remotePair)) void startClientPairing();
+  });
   el.serveEnabled.addEventListener("change", () => void applyServe(el.serveEnabled.checked));
   el.serveHost.addEventListener("change", () => {
     el.serveHost.dataset.touched = "1";
+    showServeHostError("");
     // While serving, a new address or port takes effect at once; otherwise with the switch.
     if (state.remote?.server.enabled) void applyServe(true);
   });
   el.servePort.addEventListener("input", () => {
     el.servePort.dataset.touched = "1";
     el.servePortError.textContent = "";
+    el.servePort.removeAttribute("aria-invalid");
   });
   el.servePort.addEventListener("change", () => {
     if (state.remote?.server.enabled) void applyServe(true);
   });
-  el.servePairOpen.addEventListener("click", () => void openServerPairing());
+  el.servePairOpen.addEventListener("click", () => {
+    if (isAriaDisabled(el.servePairOpen)) showServePrerequisite();
+    else void openServerPairing();
+  });
   el.servePair.addEventListener("click", () => void openServerPairing());
   el.serveStop.addEventListener("click", () => void setComputeRole("local"));
+  for (const action of PAIR_ACTIONS) {
+    const button = h("button", { type: "button", class: "ghost", "data-action": action }, t(PAIR_ACTION_TEXT[action]));
+    button.hidden = true;
+    button.addEventListener("click", () => void onPairAction(action));
+    pairButtons.set(action, button);
+    el.pairActions.append(button);
+  }
+  trapTab(el.pairDialog);
+  el.pairCopyHost.addEventListener("click", () => void copyPairValue(el.pairCopyHost, el.pairHost.textContent ?? "", "pair.addressLabel"));
+  el.pairCopyPort.addEventListener("click", () => void copyPairValue(el.pairCopyPort, el.pairPort.textContent ?? "", "pair.portLabel"));
   // Esc: a finished dialog just closes; an open pairing is cancelled, never left running unseen.
   el.pairDialog.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -5728,8 +6268,13 @@ function wireRemote(): void {
   });
   // The browser may close a modal dialog itself (a repeated Esc); the pairing must not keep running unseen.
   el.pairDialog.addEventListener("close", () => {
+    // Dispatched later than close(): when a new pairing already reopened the dialog, it is not about that one.
+    if (el.pairDialog.open) return;
     const d = state.pairDialog;
     if (d) void onPairAction(isPairDialogFinished(d) ? "close" : "cancel");
+    // S7: back to the button that opened it (or the page heading when that button is gone).
+    pairFocus?.restore(el.pairDialog);
+    pairFocus = null;
   });
   el.pairDigitsForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -5925,6 +6470,11 @@ function onLocaleChanged(): void {
   renderMetrics();
   renderRemote();
   renderPairDialog();
+  fieldStatus.redraw();
+  renderAppearanceReset();
+  el.glossaryActions.querySelector(".delete-confirm")?.remove();
+  renderGlossaryResetConfirm();
+  if (el.leaveDialog.open) renderLeaveDialog();
   void pushOverlayLocale();
 }
 
@@ -5937,8 +6487,27 @@ function onLocaleChanged(): void {
  */
 const pageScroll: Partial<Record<Page, number | "bottom">> = {};
 
-/** Switches pages; resolves when what the page loads on opening (the models list) is drawn. */
-function showPage(page: Page): Promise<void> {
+/**
+ * Switches pages; resolves when what the page loads on opening (the models list)
+ * is drawn. Leaving the settings page first saves what was typed and asks about
+ * 語言 / 術語表 not applied yet (WP2); staying keeps the page. `focusHeading`
+ * moves focus to the new page's title (a page switched with the keyboard, X-14).
+ */
+function showPage(page: Page, focusHeading = false): Promise<void> {
+  const go = (): Promise<void> => {
+    const loaded = openPage(page);
+    if (focusHeading) el.pages[page].querySelector<HTMLElement>("h1")?.focus();
+    return loaded;
+  };
+  if (state.page === "settings" && page !== "settings") {
+    flushSettingsEdits();
+    // Only a question makes the switch wait; otherwise it happens now, as callers expect.
+    if (unappliedSections().length > 0) return mayLeaveSettings(false).then((leave) => (leave ? go() : undefined));
+  }
+  return go();
+}
+
+function openPage(page: Page): Promise<void> {
   if (page !== state.page) {
     pageScroll[state.page] = state.page === "transcript" && nearBottom(el.content) ? "bottom" : el.content.scrollTop;
   }
@@ -5965,6 +6534,193 @@ function showPage(page: Page): Promise<void> {
   // The models page manages the compute host's models while another computer computes.
   if (page === "models" && engineReady() && !needsLocalModels(computeSettings())) void refreshHostInfo();
   return page === "models" ? loadModels().then(checkRecommendation) : Promise.resolve();
+}
+
+// ---------------------------------------------------------------- leaving the settings page (WP2)
+
+/** The sections whose changes wait for 套用, as the question names them. */
+function unappliedSections(): { name: StringKey; block: HTMLElement; apply: HTMLButtonElement }[] {
+  const out: { name: StringKey; block: HTMLElement; apply: HTMLButtonElement }[] = [];
+  if (state.langDirty) out.push({ name: "settings.languageLegend", block: el.languagesForm, apply: el.languagesSave });
+  if (state.glossary.dirty) out.push({ name: "glossary.legend", block: el.glossaryForm, apply: el.glossarySave });
+  return out;
+}
+
+/** The guard last sent to Rust (null = not sent, or sending failed). */
+let closeGuardSent: boolean | null = null;
+
+/**
+ * Closing the window asks this page first while something here is not saved:
+ * a typed field not committed, a field being saved, 語言 or 術語表 not applied
+ * (Rust close_guard.rs). Otherwise closing quits at once, as before.
+ */
+function syncCloseGuard(): void {
+  const guard =
+    unappliedSections().length > 0 ||
+    settingsEdits.uncommitted().length > 0 ||
+    settingsEdits.failedFields().length > 0 ||
+    settingsSaves.anyBusy();
+  if (guard === closeGuardSent) return;
+  closeGuardSent = guard;
+  api.closeGuard(guard).catch((e: unknown) => {
+    closeGuardSent = null;
+    console.error("app_close_guard failed:", describeError(e), e);
+  });
+}
+
+type LeaveChoice = "apply" | "discard" | "stay";
+
+/** The open question's answer, while the leave dialog is open. */
+let leaveAnswer: ((choice: LeaveChoice) => void) | null = null;
+let leaveFocus: FocusReturn | null = null;
+
+/** Asks what to do with 語言 / 術語表 not applied (leaving the page or closing the window). */
+function askLeave(closing: boolean): Promise<LeaveChoice> {
+  el.leaveDialog.dataset.closing = String(closing);
+  renderLeaveDialog();
+  el.leaveError.textContent = "";
+  leaveFocus = rememberFocus(document, () => [el.pages[state.page].querySelector<HTMLElement>("h1")]);
+  if (!el.leaveDialog.open) el.leaveDialog.showModal();
+  el.leaveApply.focus();
+  return new Promise((resolve) => {
+    leaveAnswer = resolve;
+  });
+}
+
+function renderLeaveDialog(): void {
+  const closing = el.leaveDialog.dataset.closing === "true";
+  const names = unappliedSections().map((section) => t(section.name));
+  el.leaveText.textContent = t("leave.text", { sections: joinList(names) });
+  el.leaveApply.textContent = t(closing ? "leave.applyClose" : "leave.apply");
+  el.leaveDiscard.textContent = t(closing ? "leave.discardClose" : "leave.discard");
+  el.leaveStay.textContent = t(closing ? "leave.keepOpen" : "leave.stay");
+}
+
+function answerLeave(choice: LeaveChoice): void {
+  const answer = leaveAnswer;
+  leaveAnswer = null;
+  if (el.leaveDialog.open) el.leaveDialog.close();
+  answer?.(choice);
+}
+
+/** 套用後離開: applies each section; a section that could not be applied keeps the dialog open. */
+async function applyBeforeLeaving(): Promise<void> {
+  for (const button of [el.leaveApply, el.leaveDiscard, el.leaveStay]) button.disabled = true;
+  try {
+    if (state.langDirty) await submitLanguages();
+    if (state.glossary.dirty) await submitGlossary();
+  } finally {
+    for (const button of [el.leaveApply, el.leaveDiscard, el.leaveStay]) button.disabled = false;
+  }
+  if (unappliedSections().length === 0) answerLeave("apply");
+  else {
+    el.leaveError.textContent = t("leave.applyFailed");
+    el.leaveStay.focus();
+  }
+}
+
+/** 不套用: the sections go back to what is saved. */
+function discardUnapplied(): void {
+  if (state.settings) {
+    if (state.langDirty) fillLanguageForm(state.settings, true);
+    if (state.glossary.dirty) fillGlossary(state.settings, true);
+  }
+  answerLeave("discard");
+}
+
+/**
+ * Before the settings page goes away: what was typed is saved, and 語言 /
+ * 術語表 not applied are asked about. False = stay (focus goes to the first
+ * section waiting for 套用).
+ */
+async function mayLeaveSettings(closing: boolean): Promise<boolean> {
+  flushSettingsEdits();
+  if (unappliedSections().length === 0) return true;
+  if (leaveAnswer) return false;
+  const choice = await askLeave(closing);
+  if (choice !== "stay") return true;
+  const first = unappliedSections()[0];
+  if (first) {
+    revealInPage(first.block);
+    first.apply.focus({ preventScroll: true });
+  }
+  return false;
+}
+
+/** A close request is being handled (a second click on ✕ while asking does nothing more). */
+let closingApp = false;
+
+/** The window's ✕ while the page guards unsaved work (Rust waits for the acknowledgement). */
+async function onCloseRequested(request: number): Promise<void> {
+  api.closeAck(request).catch((e: unknown) => console.error("app_close_ack failed:", describeError(e), e));
+  if (closingApp) return;
+  closingApp = true;
+  try {
+    flushSettingsEdits();
+    // A save that failed gets one more try; a value with a mistake cannot be saved and is dropped.
+    for (const field of settingsEdits.failedFields()) if (isSettingsField(field)) commitSettingsField(field, true);
+    // Give the values just sent a moment to be written (never block quitting for long).
+    await Promise.race([settingsSaves.settled(), new Promise((r) => window.setTimeout(r, 2000))]);
+    if (unappliedSections().length > 0) {
+      if (state.page !== "settings") await openPage("settings");
+      if (!(await mayLeaveSettings(true))) return;
+    }
+    await api.exitApp();
+  } catch (e) {
+    console.error("closing the window failed:", describeError(e), e);
+    await api.exitApp().catch((err: unknown) => console.error("app_exit failed:", describeError(err), err));
+  } finally {
+    closingApp = false;
+  }
+}
+
+/** The leave dialog's buttons, Esc and the anchors row of the settings page. */
+function wireSettingsPage(): void {
+  trapTab(el.leaveDialog);
+  el.leaveApply.addEventListener("click", () => void applyBeforeLeaving());
+  el.leaveDiscard.addEventListener("click", discardUnapplied);
+  el.leaveStay.addEventListener("click", () => answerLeave("stay"));
+  el.leaveDialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    answerLeave("stay");
+  });
+  el.leaveDialog.addEventListener("close", () => {
+    // Closed some other way (the browser): the safe answer is to stay.
+    if (leaveAnswer) answerLeave("stay");
+    leaveFocus?.restore(el.leaveDialog);
+    leaveFocus = null;
+  });
+  // S8: the anchors open a folded section (多台電腦) and land below the sticky row (scroll-margin-top).
+  el.settingsNav.addEventListener("click", (e) => {
+    const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href^='#']");
+    if (!link) return;
+    e.preventDefault();
+    const target = document.getElementById(link.hash.slice(1));
+    if (!target) return;
+    revealInPage(target);
+    target.focus({ preventScroll: true });
+  });
+  el.openSettingsFolder.addEventListener("click", () => void openSettingsFolder());
+  // The row wraps (German at 900 px): the scroll margin follows its height (S10).
+  new ResizeObserver(() => {
+    el.pages.settings.style.setProperty("--settings-nav-h", `${el.settingsNav.offsetHeight}px`);
+  }).observe(el.settingsNav);
+}
+
+async function openSettingsFolder(): Promise<void> {
+  try {
+    await api.openSettingsFolder();
+  } catch (e) {
+    reportError("error.openSettingsFolder", e);
+  }
+}
+
+/** 「多台電腦一起用」 opens by itself when this computer stops working alone (S8). */
+function syncMultiOpen(): void {
+  const role = computeRole(computeSettings());
+  if (role === state.multiRole) return;
+  state.multiRole = role;
+  if (role !== "local") el.settingsMulti.open = true;
 }
 
 async function detectHardwareQuietly(): Promise<void> {
@@ -6025,6 +6781,7 @@ async function loadEngineData(): Promise<void> {
     await pushOverlayStyle();
     await pushOverlayShowTranslation();
     await pushObsOutput();
+    await applyShortcutsEnabled();
   } catch (e) {
     reportError("error.readSettings", e);
   }
@@ -6074,6 +6831,7 @@ function onBridge(status: BridgeStatus): void {
   renderFurigana();
   renderSpeakers();
   renderGlossaryErrors();
+  renderAppearanceReset();
   if (status.phase !== "ready") {
     // A restarted engine has no downloads for the start in flight any more.
     startFlow.cancel();
@@ -6164,7 +6922,8 @@ function wire(): void {
   wireRailScroll();
   wireTranscriptTools();
   for (const item of el.navItems) {
-    item.addEventListener("click", () => showPage(item.dataset.page as Page));
+    // detail 0: pressed with the keyboard (Enter/Space), so focus follows to the new page's title (X-14).
+    item.addEventListener("click", (e) => void showPage(item.dataset.page as Page, e.detail === 0));
   }
   el.overlayVisible.addEventListener("change", () => void setOverlayVisible(el.overlayVisible.checked));
   el.resetOverlay.addEventListener("click", () => void resetOverlayPosition());
@@ -6262,7 +7021,8 @@ function wire(): void {
   });
   el.glossaryExport.addEventListener("click", () => void exportGlossary());
   el.glossaryReset.addEventListener("click", () => {
-    if (state.settings) fillGlossary(state.settings, true);
+    state.glossaryResetConfirm = true;
+    renderGlossaryResetConfirm();
   });
   el.glossaryForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -6289,14 +7049,8 @@ function wire(): void {
     fillCombo(state.settings, true);
     scheduleCheck(0);
   });
-  el.settingsForm.addEventListener("input", () => {
-    el.settingsStatus.textContent = "";
-    renderPreview();
-  });
-  el.settingsForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    void submitSettings();
-  });
+  wireSettingsForm();
+  wireSettingsPage();
   el.openAppLicenses.addEventListener("click", () => void openLicenses("app"));
   el.openEngineLicenses.addEventListener("click", () => void openLicenses("engine"));
   el.checkUpdate.addEventListener("click", () => void manualUpdateCheck());
@@ -6439,6 +7193,7 @@ async function subscribe(): Promise<void> {
     }),
     events.shortcut(onShortcut),
     events.remote(onRemoteEvent),
+    events.closeRequested((request) => void onCloseRequested(request)),
   ]);
 }
 

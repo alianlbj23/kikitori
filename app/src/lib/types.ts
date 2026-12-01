@@ -500,6 +500,10 @@ export interface Settings {
     api_key_env: string;
     /** User confirmed they are outside the EU, UK and South Korea. */
     allow_restricted: boolean;
+    /** Full path translates as a multi-turn chat with the previous lines (WP6 T3; experimental, off). */
+    multi_turn: boolean;
+    /** Live path prefills the stable start of the translation (WP6 T4; local Ollama only, off). */
+    partial_prefill: boolean;
     /** `translation.glossary` (docs/specs/vtuber-profile.md); edited on the settings page. */
     glossary: GlossarySettings;
     /** Stream info for the translator, reference only (v0.3 G5); edited in the rail. */
@@ -517,6 +521,8 @@ export interface Settings {
   obs_output: ObsContent;
   /** Where recognition and translation run (docs/specs/remote-compute.md; lib/remote.ts). */
   compute: ComputeSettings;
+  /** Global shortcuts (docs/specs/ui.md「全域快速鍵」): the engine stores it, Rust applies it (`shortcuts_set_enabled`). */
+  shortcuts: { enabled: boolean };
   /** The UI's own state in the engine's opaque `ui` object (the engine never reads it). */
   ui: UiState;
 }

@@ -2734,3 +2734,220 @@ body[data-mode="serve"] .start:focus-visible {
 .host-downloads .delete-confirm {
   flex-basis: 100%;
 }
+
+/* ---------- Settings page: saved field by field (v0.5 WP2) ---------- */
+
+/* S13: a field in a row starts at the top, so a taller neighbour does not stretch it. */
+.field {
+  align-content: start;
+}
+
+/* The label and the field's own 「已儲存」／「沒有存到［重試］」 share one line, so the answer never moves the page. */
+.field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.field-status {
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.field-status:empty {
+  display: none;
+}
+
+.field-status[data-state="saved"] {
+  color: var(--ok);
+}
+
+.field-status[data-state="failed"] {
+  color: var(--beni);
+}
+
+.field-status .link-button {
+  margin: 0 0 0 8px;
+  font-size: inherit;
+}
+
+/* 「尚未套用」 next to the legend of 語言 and 術語表 (not colour alone: it is a word). */
+.unapplied {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-s);
+  background: var(--kihada-soft);
+  color: var(--sumi);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.unapplied[hidden] {
+  display: none;
+}
+
+/* The anchors row sticks to the very top of the scroller, so nothing scrolls by in a gap above it:
+   the settings page takes the scroller's top padding itself. */
+.content:has(> #page-settings:not([hidden])) {
+  padding-top: 0;
+}
+
+#page-settings > .page-head {
+  padding-top: 30px;
+}
+
+/* S8: the anchors stay at the top of the scrolling page; the status region rides along at its end. */
+.settings-nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0 -8px;
+  padding: 8px;
+  background: var(--usuai);
+  border-bottom: 1px solid var(--rule);
+}
+
+.settings-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.settings-nav a {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  color: var(--sumi);
+  text-decoration: none;
+  font-size: var(--t-sm);
+}
+
+.settings-nav a:hover {
+  background: var(--paper);
+  text-decoration: underline;
+}
+
+.settings-announce {
+  margin: 0;
+  margin-inline-start: auto;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+  min-width: 0;
+}
+
+/* S10: anchors and revealInPage land below the sticky anchors row, never under it. */
+#page-settings :is(.block, .field, form, details) {
+  scroll-margin-top: calc(var(--settings-nav-h, 48px) + 12px);
+}
+
+/* The sections jumped to take focus (tabindex=-1) without a ring around the whole block. */
+#page-settings .block:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.next-start {
+  margin-bottom: 12px;
+}
+
+/* 「多台電腦一起用」: both remote sections folded under one heading. */
+.multi-block {
+  border-top: 1px solid var(--rule);
+  margin-top: 22px;
+}
+
+.multi-block > summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+
+.multi-block > summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+.multi-block .remote-section > .block,
+.multi-block fieldset.remote-section {
+  margin-top: 16px;
+}
+
+/* ---------- The pairing dialog: three steps, the address in large type, the time left (S5) ---------- */
+
+.pair-steps {
+  margin: 8px 0;
+  padding-inline-start: 1.4em;
+  display: grid;
+  gap: 4px;
+}
+
+.pair-address {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--usuai);
+}
+
+.pair-address > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.pair-address dt {
+  color: var(--nezumi);
+  font-size: var(--t-sm);
+}
+
+.pair-address dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pair-big {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: var(--t-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
+.pair-dialog .link-button {
+  margin: 0 0 0 10px;
+  color: var(--ai-soft);
+}
+
+@media (prefers-color-scheme: dark) {
+  .pair-dialog .link-button {
+    color: var(--focus);
+  }
+}
+
+.pair-countdown {
+  margin: 4px 0 0;
+  color: var(--nezumi);
+  font-variant-numeric: tabular-nums;
+}
+
+.pair-dialog .form-actions {
+  flex-wrap: wrap;
+}
+
+.pair-dialog .form-actions button[hidden] {
+  display: none;
+}

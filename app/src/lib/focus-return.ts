@@ -77,3 +77,19 @@ export function rememberFocus(
     },
   };
 }
+
+/**
+ * Keeping Tab inside a modal dialog (GUIDELINES「對話框鎖焦點」, X-05): where
+ * Tab (or Shift+Tab) should go from `active` among the dialog's focusable
+ * `items`, wrapping at both ends; null when the browser's own move stays inside.
+ */
+export function wrapTabTarget<T>(items: readonly T[], active: T | null, backwards: boolean): T | null {
+  if (items.length === 0) return null;
+  const first = items[0] ?? null;
+  const last = items[items.length - 1] ?? null;
+  const i = active === null ? -1 : items.indexOf(active);
+  if (i === -1) return backwards ? last : first;
+  if (!backwards && i === items.length - 1) return first;
+  if (backwards && i === 0) return last;
+  return null;
+}

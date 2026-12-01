@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "./i18n";
 import {
   AUTO_LANGUAGE,
+  filterFindsNothing,
   filterLanguageOptions,
   fold,
   languageFormFromSettings,
@@ -111,6 +112,16 @@ describe("menu options", () => {
     expect(values("   ")).toHaveLength(options.length);
     expect(values("no such language", "es")).toEqual(["es"]);
     expect(fold("Tiếng Việt")).toBe("tieng viet");
+  });
+
+  it("knows when the filter finds nothing, so the page can say so (S13)", () => {
+    setLocale("en");
+    const options = languageOptions(list(), true);
+    expect(filterFindsNothing(options, "no such language")).toBe(true);
+    expect(filterFindsNothing(options, "span")).toBe(false);
+    // The current choice matching is a match too; an empty filter is not a search.
+    expect(filterFindsNothing(options, "japan")).toBe(false);
+    expect(filterFindsNothing(options, "  ")).toBe(false);
   });
 });
 

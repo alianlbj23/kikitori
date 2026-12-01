@@ -129,6 +129,9 @@ describe("t and tp", () => {
       furigana_first_only: false,
       obs_output: "off",
       auto_save_transcripts: false,
+      multi_turn: false,
+      partial_prefill: false,
+      shortcuts_enabled: true,
     }).base_url).toBe("The URL must start with http:// or https://.");
   });
 });

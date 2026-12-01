@@ -79,6 +79,7 @@ import {
   parseSubtitle,
   parseUpdateDownloadEvent,
   parseUpdateInfo,
+  ValidationError,
 } from "./validate";
 
 export const EVENTS = {
@@ -100,6 +101,8 @@ export const EVENTS = {
   overlayNotice: "overlay://notice",
   /** Remote compute: pairing steps and the compute host's state (main window only; remote-compute.md T13). */
   remote: "engine://remote",
+  /** The main window was asked to close while it guards unsaved work (Rust close_guard.rs); payload: request number. */
+  closeRequested: "app://close-requested",
 } as const;
 
 export const api = {
@@ -291,6 +294,26 @@ export const api = {
   async overlayResetPosition(): Promise<OverlaySnapshot> {
     return parseOverlaySnapshot(await invoke("overlay_reset_position"));
   },
+  /** Turns every global shortcut on or off (settings `shortcuts.enabled`, which the engine stores). */
+  async shortcutsSetEnabled(enabled: boolean): Promise<OverlaySnapshot> {
+    return parseOverlaySnapshot(await invoke("shortcuts_set_enabled", { enabled }));
+  },
+  /** While true, closing the main window asks the page first (unsaved settings, WP2). */
+  async closeGuard(enabled: boolean): Promise<void> {
+    await invoke("app_close_guard", { enabled });
+  },
+  /** The page got close request `request` and handles it; without this Rust quits after 3 s. */
+  async closeAck(request: number): Promise<void> {
+    await invoke("app_close_ack", { request });
+  },
+  /** Quits kikitori (after the page saved or the user chose to close). */
+  async exitApp(): Promise<void> {
+    await invoke("app_exit");
+  },
+  /** Opens the folder of settings.json, as the engine reports it. */
+  async openSettingsFolder(): Promise<void> {
+    await invoke("open_settings_folder");
+  },
   /** Remote compute (docs/specs/remote-compute.md T13): identity, server, paired lists, pairing. */
   async remoteStatus(): Promise<RemoteStatus> {
     return parseRemoteStatus(await invoke("remote_status"));
@@ -396,7 +419,16 @@ export const events = {
   overlayAction: (h: (v: ShortcutAction) => void) => on(EVENTS.overlayAction, parseShortcutAction, h),
   overlayNotice: (h: (v: OverlayNotice) => void) => on(EVENTS.overlayNotice, parseOverlayNotice, h),
   remote: (h: (v: RemoteEvent) => void) => on(EVENTS.remote, parseRemoteEvent, h),
+  closeRequested: (h: (request: number) => void) => on(EVENTS.closeRequested, parseCloseRequest, h),
 };
+
+/** The close request's number (a positive integer from Rust). */
+export function parseCloseRequest(v: unknown): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) {
+    throw new ValidationError("close-requested", "expected a request number");
+  }
+  return v;
+}
 
 const ENGINE_CODES: Readonly<Record<string, StringKey>> = {
   invalid_settings: "error.code.invalid_settings",

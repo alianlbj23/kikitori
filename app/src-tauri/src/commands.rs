@@ -1247,6 +1247,53 @@ pub async fn shortcuts_set_enabled(
     Ok(overlay.snapshot())
 }
 
+/// The settings page holds unsaved work (a typed field, 語言 or 術語表 not
+/// applied): closing the window asks the page first (close_guard.rs).
+#[tauri::command]
+pub fn app_close_guard(enabled: bool) {
+    crate::close_guard::set_guard(enabled);
+}
+
+/// The page got close request `request` and handles it (saves, asks, then `app_exit`).
+#[tauri::command]
+pub fn app_close_ack(request: u64) {
+    crate::close_guard::acknowledge(request);
+}
+
+/// Quits after the page saved or the user chose to close (the overlay and engine go too).
+#[tauri::command]
+pub fn app_exit(app: AppHandle) {
+    app.exit(0);
+}
+
+/// The settings file's folder from the engine's own answer (`settings.get` `path`).
+/// Only an absolute path ending in a file name is accepted; nothing from the page is.
+pub fn settings_folder(result: &Value) -> Option<PathBuf> {
+    let path = Path::new(result.get("path")?.as_str()?);
+    if !path.is_absolute() || path.file_name().is_none() {
+        return None;
+    }
+    path.parent().map(Path::to_path_buf)
+}
+
+/// 開啟設定資料夾 (WP2): the folder of `settings.json`, as the engine reports it.
+#[tauri::command]
+pub async fn open_settings_folder(
+    app: AppHandle,
+    bridge: State<'_, EngineBridge>,
+) -> CmdResult<()> {
+    let result = bridge.request("settings.get", json!({}), QUICK).await?;
+    let dir = settings_folder(&result)
+        .ok_or_else(|| invalid("the engine did not report the settings file"))?;
+    let shown = display_path(&dir);
+    app.opener()
+        .open_path(shown.clone(), None::<String>)
+        .map_err(|e| {
+            log::error!("cannot open {shown}: {e}");
+            invalid(format!("cannot open the folder: {e}"))
+        })
+}
+
 /// Applies click-through to the overlay window; shared with the global shortcut.
 pub fn apply_click_through(
     app: &AppHandle,
@@ -1413,6 +1460,21 @@ pub fn overlay_reset_position(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_folder_comes_only_from_an_absolute_file_path() {
+        let file = std::env::temp_dir()
+            .join("kikitori-config")
+            .join("settings.json");
+        let result = json!({ "path": file.to_string_lossy() });
+        assert_eq!(
+            settings_folder(&result),
+            file.parent().map(Path::to_path_buf)
+        );
+        assert_eq!(settings_folder(&json!({ "path": "settings.json" })), None);
+        assert_eq!(settings_folder(&json!({ "path": 3 })), None);
+        assert_eq!(settings_folder(&json!({})), None);
+    }
 
     #[test]
     fn notices_are_validated() {
