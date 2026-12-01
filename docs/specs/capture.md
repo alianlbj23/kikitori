@@ -90,15 +90,18 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 
 ### macOS：ScreenCaptureKit（系統聲音）＋ CoreAudio（麥克風）
 
-- 系統聲音（macOS 13+）：`SCShareableContent` 取得第一個 display，建立 `SCContentFilter(display, excludingWindows=[])`；`SCStreamConfiguration`：`capturesAudio=True`、`sampleRate=48000`、`channelCount=1`、`excludesCurrentProcessAudio=True`（避免把自己的聲音錄進去）、影像縮到 2×2、`minimumFrameInterval=1 s`（ScreenCaptureKit 沒有純音訊模式，影像只能壓到最小並丟棄）。
+- **最低版本 macOS 14 Sonoma、Apple Silicon**：打包的引擎用的 onnxruntime 1.31.1（與 numpy）只有 `macosx_14_0_arm64` wheel，macOS 13 載不起來；所以 `tauri.conf.json` 的 `bundle.macOS.minimumSystemVersion` 是 `14.0`（`LSMinimumSystemVersion`，release 的冒煙測試檢查）。Intel Mac 不支援（release 只建 aarch64）。下面的 13+ 是 ScreenCaptureKit API 本身的下限，保留防禦性檢查。
+- **用途說明（`app/src-tauri/Info.plist`，Tauri 合併進 kikitori.app）**：引擎是 kikitori.app 的子行程，TCC 把麥克風、系統聲音與區域網路的存取算在 kikitori.app 頭上；沒有用途說明時 macOS 會直接終止要存取的行程。放 `NSMicrophoneUsageDescription`、`NSAudioCaptureUsageDescription`（Core Audio 擷取系統聲音，macOS 14.2+；目前走 ScreenCaptureKit，它的「螢幕與系統錄音」權限沒有用途說明鍵，先放著給之後的 audio tap）、`NSLocalNetworkUsageDescription`（macOS 15 連區網的運算主機或翻譯伺服器）。只有英文（沒有 `InfoPlist.strings`）。
+- **簽章**：只有 ad-hoc 簽章（`signingIdentity: "-"`），`hardenedRuntime: false`：沒有公證時 hardened runtime 沒有好處，開著又沒有 `com.apple.security.device.audio-input` entitlement 時麥克風會被拒，所以關掉、也不放 entitlements（2026-12-02 決策）。
+- 系統聲音（ScreenCaptureKit，API 為 macOS 13+）：`SCShareableContent` 取得第一個 display，建立 `SCContentFilter(display, excludingWindows=[])`；`SCStreamConfiguration`：`capturesAudio=True`、`sampleRate=48000`、`channelCount=1`、`excludesCurrentProcessAudio=True`（避免把自己的聲音錄進去）、影像縮到 2×2、`minimumFrameInterval=1 s`（ScreenCaptureKit 沒有純音訊模式，影像只能壓到最小並丟棄）。
 - 為什麼 `channelCount=1`：交由系統降混音後，就不必判斷 `CMSampleBuffer` 是交錯還是平面（non-interleaved）格式；取出的資料長度必須等於 `樣本數 × 4 位元組`，不符就報錯。
 - 取資料：`CMSampleBufferGetDataBuffer` → `CMBlockBufferCopyDataBytes`（PyObjC 文件建議的方式；`CMBlockBufferGetDataPointer` 無法在 Python 使用）。
 - 回呼在我們建立的 serial dispatch queue 上依序執行；同時註冊 screen 與 audio 兩種 output（screen 直接丟棄），避免系統因找不到 screen output 一直記錄錯誤。
-- 在主執行緒上先呼叫 `NSApplication.sharedApplication()` 並設成 `Prohibited`（不出現在 Dock）：命令列程式沒有 WindowServer 連線時，ScreenCaptureKit 可能失敗（待 Mac 實機確認是否必要）。
-- 權限：需要「螢幕與系統錄音」（Screen Recording）權限。第一次呼叫 `SCShareableContent` 時系統跳出詢問；拒絕時回傳 `SCStreamErrorUserDeclined`（-3801）→ `PermissionDeniedError`，訊息提示到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」開啟並重新啟動程式。權限掛在「負責的行程」上：打包後是 kikitori.app；開發時是啟動它的終端機。
+- **NSApplication**：命令列程式沒有 WindowServer 連線時 ScreenCaptureKit 可能失敗，所以要先 `NSApplication.sharedApplication()` 並設成 `Prohibited`（不出現在 Dock）。它只能在主執行緒建立，而擷取是在 session 的載入執行緒開始的，所以由引擎啟動時（`engine.main.prepare_platform()`，主執行緒、只在 `darwin`、假引擎模式不做）呼叫 `init_ns_application()`；失敗（例如沒有 pyobjc）只記 warning，引擎照常啟動，開始擷取時再以擷取錯誤回報。Windows／Linux 不做任何事。後端自己的 `_ensure_window_server_connection()` 仍會呼叫一次（給直接用後端的實驗程式；不在主執行緒時跳過）。是否真的必要待 Mac 實機確認。
+- 權限：需要「螢幕與系統錄音」（Screen Recording）權限。第一次呼叫 `SCShareableContent` 時系統跳出詢問；拒絕時回傳 `SCStreamErrorUserDeclined`（-3801）→ `ScreenRecordingPermissionError`（`PermissionDeniedError` 的子類別；錯誤碼 `screen_recording_permission_denied`，見「權限被拒」），訊息提示到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」開啟並重新啟動程式。權限掛在「負責的行程」上：打包後是 kikitori.app；開發時是啟動它的終端機。
 - macOS 12 以下沒有 `capturesAudio` → 不列出系統聲音裝置；`open_source(None, "loopback")` 拋 `BackendUnavailableError`。
 - 替代方案：安裝 BlackHole（或 Loopback 等虛擬裝置），把系統輸出導到它，然後在 `media` 模式直接選它（它在清單中是 `microphone`）。
-- 麥克風：soundcard 的 CoreAudio 後端（`all_microphones()`，macOS 不支援 `include_loopback`），以 48 kHz 開啟（非原生取樣率時由 CoreAudio AudioConverter 轉換）。需要「麥克風」權限；權限由系統在第一次開啟時詢問（被拒時 CoreAudio 可能只送出靜音，無法可靠偵測）。
+- 麥克風：soundcard 的 CoreAudio 後端（`all_microphones()`，macOS 不支援 `include_loopback`），以 48 kHz 開啟（非原生取樣率時由 CoreAudio AudioConverter 轉換）。需要「麥克風」權限；權限由系統在第一次開啟時詢問，提示文字是 `NSMicrophoneUsageDescription`。被拒時 CoreAudio 多半只送出靜音、不報錯，無法可靠偵測——介面的「沒有聽到聲音」提示（主線 WP1）在 Mac 附上「打開系統設定」。soundcard 若真的回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`），對應到 `MicrophonePermissionError`。
 - 未來選項：macOS 14.2+ 的 Core Audio process tap 不需要螢幕錄製權限，但 PyObjC 尚無方便的綁定，先不做。
 
 ## 降混音與重採樣（`resample.py`）
@@ -123,11 +126,27 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 
 | 例外（皆繼承 `CaptureError`） | 情況 |
 |---|---|
-| `BackendUnavailableError` | 平台不支援、匯入 soundcard／PyObjC 失敗（例如沒有 libpulse）、macOS < 13 要求系統聲音 |
+| `BackendUnavailableError` | 平台不支援、匯入 soundcard／PyObjC 失敗（例如沒有 libpulse）、macOS < 13 要求系統聲音（app 本身要 14+，正常不會走到） |
 | `DeviceNotFoundError` | 指定的 id 不存在、沒有預設裝置、沒有任何 loopback 裝置 |
-| `PermissionDeniedError` | 螢幕錄製權限被拒（macOS `SCStreamErrorUserDeclined` −3801，含開始時與執行中被撤銷）。Windows 麥克風權限被拒只能從 PortAudio 得到 `Unanticipated host error`，歸為 `CaptureError` 並附提示 |
+| `PermissionDeniedError` | 作業系統拒絕存取、分不出是哪一種權限（錯誤碼 `permission_denied`） |
+| `ScreenRecordingPermissionError`（`PermissionDeniedError` 的子類別） | macOS「螢幕與系統錄音」被拒（`SCStreamErrorUserDeclined` −3801，含開始時與執行中被撤銷）；錯誤碼 `screen_recording_permission_denied` |
+| `MicrophonePermissionError`（`PermissionDeniedError` 的子類別） | soundcard 回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`，Windows 麥克風隱私設定）；錯誤碼 `microphone_permission_denied`。WASAPI 後端（PortAudio）的 `Unanticipated host error` 分不出是權限，仍歸為 `CaptureError` 並附提示 |
 | `DeviceLostError` | 擷取中裝置消失：WASAPI 串流讀取（`get_read_available`／`read`）拋 `OSError`、PulseAudio stream FAILED（伺服器結束）或裝置從清單消失（串流被搬走）、ScreenCaptureKit `didStopWithError` |
 | `CaptureError` | 其他擷取錯誤、使用狀態錯誤（未 start 就 read 等） |
+
+### 權限被拒（錯誤碼與系統設定頁）
+
+引擎依例外類別回不同的錯誤碼（`engine/server.py` 的 `_capture_code`；`session.start`、`devices.list` 的錯誤回應與 session 的 `status error` 都一樣），介面依錯誤碼選文案，在 macOS（`engine.info.platform == "macos"`）加一顆「打開系統設定」：
+
+| 錯誤碼 | 系統設定頁（`capture.errors.MACOS_PRIVACY_SETTINGS_URLS`） |
+|---|---|
+| `screen_recording_permission_denied` | `x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture` |
+| `microphone_permission_denied` | `x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone` |
+| （區域網路，連運算主機失敗時的提示用） | `x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork` |
+| `permission_denied`（分不出來） | 不給按鈕，只說明到系統設定檢查 |
+
+- 主視窗的 opener 只允許這三個網址加上原本兩個（`app/src-tauri/capabilities/main.json`；範圍是 glob，所以寫成 `security[?]Privacy_…`，`[?]` 只比對字面的 `?`）。`tests/test_release.py` 與 `app/src/lib/combination.test.ts` 檢查允許清單與上表一致。
+- 文案（主線 WP3，見 `hardware.md` 的 locale 表）要說「只錄聲音、不錄畫面」，並提示「更新後若開關是開的卻沒有聲音，請關掉再打開一次」（ad-hoc 簽章每版不同，TCC 可能當成新程式；待實機確認）。
 
 - 輸入驗證：`kind` 必須是兩者之一；`device_id` 必須是 `None` 或非空字串；`timeout`、緩衝秒數等必須是有限正數；`ArraySource` 只接受一維 int16；`FileSource` 只接受 PCM WAV（8/16/24/32 位元整數）。
 - 例外一律記錄後往上拋，不吞掉。裝置消失不自動重連——由 pipeline／engine 決定是否重開（之後可在 engine 層加入）。

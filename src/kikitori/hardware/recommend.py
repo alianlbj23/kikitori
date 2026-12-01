@@ -73,6 +73,8 @@ LOW_RAM_FOR_LLM_BYTES = 8 * GIB
 APPLE_GPU_MEMORY_FRACTION = 0.65
 """macOS 預設讓 GPU 使用約 2/3 的統一記憶體（Metal recommendedMaxWorkingSetSize）。"""
 APPLE_OS_RESERVE_MB = 4096
+APPLE_LOW_MEMORY_BYTES = CPU_HIGH_RAM_MIN_BYTES
+"""統一記憶體少於這個（15 GiB，標稱 16 GB 的機種回報 16 GiB）就是 8 GB 級的 Mac：辨識改輕量模型。"""
 MAX_CPU_THREADS_PER_MODEL = 8
 
 CPU_COMPUTE_TYPES = frozenset({"int8", "int8_float32", "int16", "float32"})
@@ -102,6 +104,7 @@ ASR_CANDIDATES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "cpu": (("base",), ("small",)),
     "cpu_low": (("tiny",), ("base",)),
     "apple_silicon": (("base",), ("small",)),
+    "apple_silicon_low_memory": (("tiny",), ("base",)),
 }
 """每個硬體等級的（即時, 完整）候選模型，越前面越優先。
 
@@ -204,9 +207,15 @@ def _cuda_problem(info: HardwareInfo, gpu: GpuInfo) -> Message | None:
 def cpu_threads_per_model(cpu: CpuInfo) -> int:
     """每個 ASR 模型在 CPU 上的執行緒數；核心數未知時 0（CTranslate2 預設值）。
 
-    即時與完整模型會同時跑，兩者合計不超過實體核心數（asr.md），每個最多 8。
+    即時與完整模型會同時跑，兩者合計不超過實體核心數（asr.md），每個最多 8。Apple
+    Silicon 只算效能核：CTranslate2 的 GEMM 各執行緒同步前進，排到節能核的那條會拖慢
+    整批（M1／M2 是 4 效能核＋4 節能核）。確切分配待 Mac 實機基準測試修正。
     """
-    cores = cpu.physical_cores or (cpu.logical_cores // 2 if cpu.logical_cores else 0)
+    cores = (
+        cpu.performance_cores
+        or cpu.physical_cores
+        or (cpu.logical_cores // 2 if cpu.logical_cores else 0)
+    )
     if cores <= 0:
         return 0
     return max(1, min(MAX_CPU_THREADS_PER_MODEL, cores // 2))
@@ -241,6 +250,12 @@ def _models(slot: str, whisper_codes: tuple[str, ...]) -> tuple[str, str]:
     return _pick_model(fast, whisper_codes), _pick_model(final, whisper_codes)
 
 
+def _apple_low_memory(info: HardwareInfo) -> bool:
+    """Apple Silicon 且統一記憶體少於 `APPLE_LOW_MEMORY_BYTES`（標稱 8 GB 的機種）。"""
+    total = info.memory.total_bytes
+    return info.apple_silicon and total is not None and total < APPLE_LOW_MEMORY_BYTES
+
+
 def _cpu_plan(
     info: HardwareInfo, whisper_codes: tuple[str, ...], warnings: list[Message]
 ) -> _AsrPlan:
@@ -250,15 +265,24 @@ def _cpu_plan(
         info.cpu.logical_cores // 2 if info.cpu.logical_cores else None
     )
     if info.apple_silicon:
-        fast, final = _models("apple_silicon", whisper_codes)
+        # 統一記憶體不到 16 GB（8 GB 機種）：ASR＋翻譯模型＋系統＋播放影片會大量 swap，
+        # 辨識改輕量模型；回報的等級仍是 apple_silicon（介面的等級名稱不變）。
+        low = _apple_low_memory(info)
+        fast, final = _models(
+            "apple_silicon_low_memory" if low else "apple_silicon", whisper_codes
+        )
+        chosen = message("asr_apple_silicon", fast_model=fast, final_model=final)
+        reasons = (
+            # `asr_apple_silicon_untested` 說「比照 16 GB 的 CPU」，8 GB 時不成立
+            (message("apple_low_memory", ram_gb=round(total / GIB, 1)), chosen)
+            if low and total is not None
+            else (chosen, message("asr_apple_silicon_untested"))
+        )
         return _AsrPlan(
             "apple_silicon",
             AsrChoice(fast, "cpu", "int8", threads),
             AsrChoice(final, "cpu", "int8", threads),
-            (
-                message("asr_apple_silicon", fast_model=fast, final_model=final),
-                message("asr_apple_silicon_untested"),
-            ),
+            reasons,
         )
     if total is None:
         warnings.append(message("memory_unknown"))
@@ -682,6 +706,9 @@ def recommend(
     translation = _recommend_translation(
         info, gpu, plan, allow_restricted, languages, reasons, warnings
     )
+    if translation.status == "recommended" and _apple_low_memory(info):
+        # 不偷偷關掉翻譯：照推 4B，但說明交給另一台電腦或只顯示原文比較輕
+        warnings.append(message("apple_low_memory_translation"))
     return ModelCombination(
         tier=plan.tier,
         fast_asr=plan.fast,

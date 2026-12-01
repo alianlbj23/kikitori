@@ -47,7 +47,7 @@
 
 ### 5. macOS 系統聲音用 ScreenCaptureKit
 
-- **選**：macOS 13+ 用 ScreenCaptureKit（PyObjC）。它沒有「只錄聲音」的模式，所以畫面縮到 2×2、每秒 1 幀後丟掉。
+- **選**：macOS 用 ScreenCaptureKit（PyObjC；API 13 起，app 本身要 14+）。它沒有「只錄聲音」的模式，所以畫面縮到 2×2、每秒 1 幀後丟掉。
 - **放棄**：要求使用者裝 BlackHole（保留為替代方案）；macOS 14.2+ 的 Core Audio process tap（不需螢幕錄製權限，但 PyObjC 沒有方便的綁定）。
 - **代價**：需要「螢幕與系統錄音」權限；macOS 12 以下不能錄系統聲音。
 - **證據**：`docs/specs/capture.md`「macOS」一節。**尚未在 Mac 實機驗證。**

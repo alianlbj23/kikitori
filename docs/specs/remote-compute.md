@@ -332,6 +332,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 ```
 
 - `identity` 讀不到時為 null、`identity_error` 是說明（不自動重建，由使用者按「重建這台電腦的身分」＝`remote.identity_reset`）。`server.port` 是 `compute.listen_port`。`server.peer.state`：`connected`／`waiting_resume`。
+- `addresses`（`remote/host.py` 的 `local_addresses()`）：先用 UDP connect 探測作業系統往區網（192.0.2.1）與 Tailscale（100.100.100.100）會用的本機位址（不送封包）；找到可用的私有或 Tailscale 位址就**只列它們、不解析這台電腦的名稱**。一個都沒有時才 `getaddrinfo(gethostname())`，在背景執行緒做、最多等 2 秒（`NAME_RESOLVE_TIMEOUT`），逾時或失敗記 info 後當作沒有。原因：macOS 的主機名稱是 `xxx.local`，解析走 mDNS，解析不到時約 35 秒才放棄；每個 `remote.*` 回應都附 `RemoteStatus`，Mac 上每次操作都會卡住（2026-11-25 CI 的 macOS python job 有 42 段 30–70 秒的空檔，合計 1,573 秒，佔 28 分鐘的 92%，都在會呼叫 `RemoteService.status()` 的遠端測試）。
 - `server.enabled` 存在 `compute.server_enabled`：引擎啟動時若為 true 就自動開始監聽（失敗寫進 `server.error`，不讓引擎啟動失敗）。
 
 **事件 `remote`**（引擎 → Rust → 只送主視窗，Tauri 事件名 `engine://remote`）

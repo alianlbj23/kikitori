@@ -26,7 +26,9 @@ from kikitori.hardware import (
     recommend,
     validate_combination,
 )
+from kikitori.hardware.speed import SpeedStore, model_speed
 from kikitori.pipeline.types import Mode
+from kikitori.remote.capacity import final_compute_type, resolve_device
 from kikitori.translate.presets import PRESETS, normalize_model_name
 
 TRANSLATION_BYTES_PER_GB = 1000**3
@@ -204,6 +206,7 @@ class HardwareService:
         *,
         cache_secs: float = DETECTION_CACHE_SECS,
         clock: Callable[[], float] = time.monotonic,
+        speed: SpeedStore | None = None,
     ) -> None:
         """
         Args:
@@ -211,7 +214,10 @@ class HardwareService:
             catalog: ASR 模型清單（判斷哪些已下載）。
             cache_secs: 偵測結果的重用時間。
             clock: 單調時鐘（測試可注入）。
+            speed: 這台電腦的實測速度（`models.list` 每個模型的 `speed`、`hardware.detect`
+                的 `speed`）；None 時一律「尚未實測」。
         """
+        self._speed = speed
         self._provider = provider
         self._catalog = catalog
         self._cache_secs = cache_secs
@@ -260,7 +266,13 @@ class HardwareService:
     def report(self, settings: Settings) -> dict[str, Any]:
         """`hardware.detect`：一律重新偵測。"""
         info, rec = self.recommendation(settings, fresh=True)
-        return {"hardware": info.to_dict(), "recommendation": rec.to_dict()}
+        measured = [] if self._speed is None else self._speed.records()
+        return {
+            "hardware": info.to_dict(),
+            "recommendation": rec.to_dict(),
+            # 這台電腦實際跑過的速度（被動校正，hardware.md「效能告知與速度校正」）
+            "speed": [r.to_dict() for r in measured],
+        }
 
     def preview(self, settings: Settings) -> dict[str, Any]:
         """`settings.preview_recommendation`：重用近期的偵測結果，不存檔。"""
@@ -270,7 +282,14 @@ class HardwareService:
     def models_list(self, settings: Settings) -> dict[str, Any]:
         """`models.list`：`models_overview()` 加上第一版的翻譯欄位（只增不改）。"""
         info, rec = self.recommendation(settings)
-        overview = self._provider.models_overview(info, rec)
+        overview = dict(self._provider.models_overview(info, rec))
+        # 每個辨識模型在這台會用的裝置與精度上「已實測／尚未實測」（hardware.md「速度校正」）
+        device = resolve_device(settings, rec.final_asr.device)
+        compute_type = final_compute_type(settings, device)
+        overview["asr"] = [
+            {**entry, "speed": self._model_speed(entry.get("id"), device, compute_type)}
+            for entry in overview.get("asr", [])
+        ]
         server = info.translation_server
         translation = dict(overview["translation"])
         translation.update(
@@ -280,6 +299,17 @@ class HardwareService:
             presets=legacy_presets(server.models),
         )
         return {**overview, "translation": translation}
+
+    def _model_speed(
+        self, model: object, device: str, compute_type: str
+    ) -> dict[str, Any]:
+        model_id = str(model)
+        record = (
+            None
+            if self._speed is None
+            else self._speed.get(model_id, device, compute_type)
+        )
+        return model_speed(model_id, device, compute_type, record)
 
     def validate(self, settings: Settings) -> dict[str, Any]:
         """`models.validate`：以目前硬體檢查設定中的模型組合。"""

@@ -22,7 +22,9 @@ from kikitori.capture.errors import (
     CaptureError,
     DeviceLostError,
     DeviceNotFoundError,
+    MicrophonePermissionError,
     PermissionDeniedError,
+    ScreenRecordingPermissionError,
 )
 from kikitori.capture.types import AudioSource, DeviceKind
 from kikitori.config import Settings, SettingsError, check_interpret_languages
@@ -30,7 +32,9 @@ from kikitori.engine import protocol as p
 from kikitori.engine.deferred import Deferred, DeferredRunner
 from kikitori.engine.events import (  # noqa: F401 - 測試從這裡取用
     METRICS_JOIN_TIMEOUT,
+    SpeedRecorder,
     gpu_sampler_for,
+    speed_recorder_for,
     subtitle_event,
 )
 from kikitori.engine.events import MetricsReporter as _MetricsReporter
@@ -61,6 +65,7 @@ from kikitori.hardware.ollama import (
     UnloadError,
     validate_pull_model_name,
 )
+from kikitori.hardware.speed import SpeedStore, speed_path_for
 from kikitori.hardware.translation_server import is_loopback_host
 from kikitori.languages import LANGUAGES
 from kikitori.pipeline import MODES, Mode, Pipeline, PipelineState, SubtitleUpdate
@@ -141,6 +146,10 @@ def engine_version() -> str:
 def _capture_code(exc: CaptureError) -> str:
     if isinstance(exc, DeviceNotFoundError):
         return "device_not_found"
+    if isinstance(exc, ScreenRecordingPermissionError):
+        return "screen_recording_permission_denied"
+    if isinstance(exc, MicrophonePermissionError):
+        return "microphone_permission_denied"
     if isinstance(exc, PermissionDeniedError):
         return "permission_denied"
     if isinstance(exc, DeviceLostError):
@@ -188,6 +197,8 @@ class _Session:
         self.releasing = False
         """元件已取走、還在釋放中（`models.delete` 仍視為使用中）。"""
         self.metrics: _MetricsReporter | None = None
+        self.speed: SpeedRecorder | None = None
+        """本機辨識時的被動速度校正；結束狀態送出前存檔（hardware.md「速度校正」）。"""
         self.remote: RemoteClientSession | None = None
         """遠端運算（`compute.mode == "remote"`）時取代 `pipeline`；受 `lock` 保護。"""
 
@@ -247,7 +258,11 @@ class EngineServer:
         self._downloads_lock = threading.Lock()
         # 偵測硬體可能要數秒：在背景工作執行緒上處理，stdin 仍能立即處理 session.stop 等。
         self._deferred = DeferredRunner(self._send)
-        self._hardware = HardwareService(services.hardware, services.models)
+        # 被動速度校正：與設定檔同一個資料夾的 speed.json（hardware.md「速度校正」）
+        self._speed = SpeedStore(speed_path_for(services.settings_store.path))
+        self._hardware = HardwareService(
+            services.hardware, services.models, speed=self._speed
+        )
         # 振假名辭典：第一句日文字幕時才載入、session 結束或關閉時釋放（見 furigana_service）
         self._furigana = FuriganaService(
             services.furigana
@@ -317,6 +332,7 @@ class EngineServer:
             ],
             # 別台請這台下載：走同一套下載機制，這台的介面也看得到進度（compute-capacity 七）
             start_download=self._download_for_peer,
+            speed=self._speed,
         )
 
     # --- 主迴圈 ---------------------------------------------------------------
@@ -1347,12 +1363,14 @@ class EngineServer:
                     pipeline.set_translation_enabled(session.translation_override)
                 # 辨識用 CUDA 時 metrics 帶 GPU 使用量（compute-capacity 一）
                 sampler = gpu_sampler_for(components)
+                session.speed = speed_recorder_for(components, settings, self._speed)
                 reporter = _MetricsReporter(
                     session.id,
                     pipeline,
                     self._send_event,
                     self._metrics_interval,
                     gpu_usage=None if sampler is None else sampler.get,
+                    observer=None if session.speed is None else session.speed.observe,
                 )
                 with self._session_lock:
                     # 結束狀態送出時取走並停止；已經結束（不會發生，保險）就不啟動
@@ -1709,10 +1727,22 @@ class EngineServer:
             session.remote = None
         if reporter is not None:
             reporter.stop()
+        self._save_speed(session)
         self._release_components(session)
         # 辭典與 ASR 模型一樣在送出結束狀態之前釋放
         self._furigana.end_session(session.id)
         self._send_status(state, detail, session.id, code, data)
+
+    def _save_speed(self, session: _Session) -> None:
+        """結束時存下這場的實測速度（metrics 已停止，不會再有新的量測）；只做一次。"""
+        recorder, session.speed = session.speed, None
+        if recorder is None:
+            return
+        try:
+            recorder.save()
+        except Exception:
+            # 速度校正只是輔助：記錄後照常結束 session（存檔失敗本身已在 store 記 error）
+            logger.exception("saving the speed measurement failed")
 
     def _release_components(self, session: _Session) -> None:
         """取走並釋放 session 的元件，最多等 `RELEASE_TIMEOUT` 秒（可重複呼叫）。

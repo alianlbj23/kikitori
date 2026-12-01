@@ -29,7 +29,7 @@ cd app/src-tauri && cargo clippy --all-targets -- -D warnings
   | `devices.py` | `list_devices()`、`open_source()`：依平台選後端 |
   | `_wasapi_backend.py` | Windows（PyAudioWPatch），含 loopback 靜音補零 |
   | `_soundcard_backend.py` | Linux PulseAudio／PipeWire、macOS 麥克風 |
-  | `_screencapturekit_backend.py` | macOS 13+ 系統聲音 |
+  | `_screencapturekit_backend.py` | macOS 系統聲音（API 13+，app 要 14+） |
   | `resample.py` | 降混音、重採樣（自己用 numpy 實作）、轉 int16 |
   | `threaded.py` | `ThreadedSource`：擷取執行緒的共用骨架 |
   | `buffer.py` | `ChunkBuffer`：最多 5 秒，滿了丟最舊的 |

@@ -51,6 +51,7 @@ fn main() {
             "overlay_set_show_translation",
             "overlay_notice",
             "overlay_reset_position",
+            "shortcuts_set_enabled",
             "update_check",
             "update_install",
         ]),

@@ -23,8 +23,10 @@ from kikitori.config import Settings
 from kikitori.engine import events
 from kikitori.engine.testing import _speech_track, fake_services
 from kikitori.hardware.nvidia import GpuUsage
+from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline import Pipeline
 from kikitori.remote import protocol as rp
+from kikitori.remote import server as server_module
 from kikitori.remote.identity import Identity, load_or_create_identity
 from kikitori.remote.manage import HostManageError, ProgressFn
 from kikitori.remote.pairing import TrustStore
@@ -79,6 +81,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 450,
             "fit": "ok",
             "fit_as_fast": "ok",
+            "speed": None,
         },
         {
             "id": "small",
@@ -86,6 +89,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 650,
             "fit": "over",
             "fit_as_fast": "tight",
+            "speed": None,
         },
         {
             "id": "large-v3",
@@ -93,6 +97,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 2140,
             "fit": "ok",
             "fit_as_fast": "over",
+            "speed": None,
         },
     ],
     "translation_model": "qwen3.5:4b",
@@ -536,6 +541,31 @@ class SessionTest(RemoteServerCase):
                 "util_pct": 37,
             },
         )
+
+    def test_the_hosts_speed_is_recorded_for_each_session(self) -> None:
+        # hardware.md「速度校正」：B 替別台跑的每一場也記進 B 的 speed.json
+        saved = threading.Event()
+        observed: list[Any] = []
+
+        class Recorder:
+            def observe(self, metrics: Any) -> None:
+                observed.append(metrics)
+
+            def save(self) -> None:
+                saved.set()
+
+        stores: list[Any] = []
+
+        def recorder_for(components: Any, settings: Any, store: Any) -> Recorder:
+            stores.append(store)
+            return Recorder()
+
+        self.server._speed = SpeedStore(Path(self._testMethodName) / "speed.json")
+        with mock.patch.object(server_module, "speed_recorder_for", recorder_for):
+            self.first_metrics()
+            self.assertTrue(saved.wait(WAIT))
+        self.assertIs(stores[0], self.server._speed)
+        self.assertTrue(observed)
 
     def test_the_gpu_is_released_after_disconnect(self) -> None:
         with self.connect() as ws:

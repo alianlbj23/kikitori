@@ -1216,6 +1216,21 @@ pub fn overlay_set_show_translation(
     overlay.snapshot()
 }
 
+/// Turns the global shortcuts on or off (settings `shortcuts.enabled`; the engine
+/// stores the value, this only applies it). Async so the plugin's hop to the main
+/// thread does not run on it. Returns the snapshot with `shortcuts_enabled` and
+/// each shortcut's `registered`.
+#[tauri::command]
+pub async fn shortcuts_set_enabled(
+    app: AppHandle,
+    overlay: State<'_, OverlayState>,
+    enabled: bool,
+) -> CmdResult<OverlaySnapshot> {
+    crate::set_shortcuts_enabled(&app, enabled);
+    broadcast_overlay(&app, &overlay);
+    Ok(overlay.snapshot())
+}
+
 /// Applies click-through to the overlay window; shared with the global shortcut.
 pub fn apply_click_through(
     app: &AppHandle,

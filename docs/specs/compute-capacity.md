@@ -61,6 +61,8 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 - 翻譯欄位（七追加：`current.translation`、`translation_model`、`translation_models`）只放 A 收得下的名稱：英數開頭、其餘英數或 `._:/-`、不含 `..`、≤ 200 字元（與 A 的 Rust／TS 同一條規則，B 的 `remote.protocol.is_portable_model_name`）。`current.translation` 任一個不符合（空字串＝沒設，可以）時整組 null，`translation_model` 不符合時 null，`translation_models` 略過不符合的。A 驗證時這三欄不合格只丟該欄，不丟整個 host。
 - 介面另外標「建議」（= `recommended.final`）與「目前」（= `current.final`）。
 
+- **`models[*].speed`（v0.5，被動速度校正）**：B 實際跑過的速度（B 自己的本機 session 與替別台跑的每一場，存在 B 的 `speed.json`），查詢用 B 會用的裝置與完整路徑精度；形狀、驗證與介面用語見 `hardware.md`「效能告知與速度校正」。`fit`／`fit_as_fast` 仍然**只看記憶體**：沒有實測（`speed.measured = false`）時介面只能說「記憶體夠」，不能說「順暢」或「跑得動」。舊版 B 沒有這欄 → A 當 null（尚未實測）。無介面主機的「選擇模型」同樣分開顯示「記憶體夠用」與「實測順暢（N 場）／速度尚未實測・估計每句約 X 秒」。
+
 ## 三、協定（A ↔ B，`remote/protocol.py`）
 
 - `hello` 新增 `intent: "session" | "probe"`（省略＝`session`）。

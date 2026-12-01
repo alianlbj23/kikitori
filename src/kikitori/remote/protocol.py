@@ -20,6 +20,7 @@
 
 import json
 import logging
+import math
 import re
 import struct
 from collections.abc import Callable, Mapping
@@ -748,9 +749,82 @@ def _host_models(value: object) -> list[dict[str, Any]]:
                 "fit_as_fast": _host_fit(
                     entry.get("fit_as_fast"), f"models[{i}].fit_as_fast"
                 ),
+                "speed": _host_speed(entry.get("speed"), f"models[{i}].speed"),
             }
         )
     return models
+
+
+_MAX_RTF = 1000.0
+_MAX_SESSIONS = 1_000_000
+_MAX_LATENCY_MS = 600_000
+_MAX_TIMESTAMP_CHARS = 64
+
+
+def _host_number(value: object, high: float) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 0 <= value <= high
+    )
+
+
+def _host_speed(value: object, name: str) -> dict[str, Any] | None:
+    """`models[*].speed`：B 的實測速度（hardware.md「效能告知與速度校正」）。
+
+    舊版 B 沒有時 None。不合格時只丟這個模型的 speed（記 warning）：它只是參考，記憶體的
+    `fit` 照常顯示。沒有實測（`measured: false`）卻帶了速度判斷或數字時也不採信。
+    """
+    if value is None:
+        return None
+    try:
+        speed = _host_object(value, name)
+        measured = speed.get("measured")
+        if not isinstance(measured, bool):
+            raise _BadHost(f"{name}.measured must be true or false")
+        device = speed.get("device")
+        if not _is_one_of(device, _HOST_DEVICES):
+            raise _BadHost(f"{name}.device must be one of {list(_HOST_DEVICES)}")
+        fit = speed.get("speed_fit")
+        rtf, busy = speed.get("rtf"), speed.get("final_busy")
+        measured_at = speed.get("measured_at")
+        if measured:
+            if not _is_one_of(fit, _FITS):
+                raise _BadHost(f"{name}.speed_fit must be one of {list(_FITS)}")
+            if not _host_number(rtf, _MAX_RTF) or not _host_number(busy, 1.0):
+                raise _BadHost(f"{name}.rtf or final_busy is out of range")
+            if (
+                not isinstance(measured_at, str)
+                or not 0 < len(measured_at) <= _MAX_TIMESTAMP_CHARS
+                or not measured_at.isprintable()
+            ):
+                raise _BadHost(f"{name}.measured_at is not valid")
+        elif any(v is not None for v in (fit, rtf, busy, measured_at)):
+            raise _BadHost(f"{name} has values without a measurement")
+        estimate = speed.get("estimated_cpu_latency_ms")
+        return {
+            "measured": measured,
+            "device": device,
+            "compute_type": _host_text(
+                speed.get("compute_type"), f"{name}.compute_type", _COMPUTE_TYPE
+            ),
+            "speed_fit": fit,
+            "rtf": rtf,
+            "final_busy": busy,
+            "sessions": _host_int(
+                speed.get("sessions"), f"{name}.sessions", _MAX_SESSIONS
+            ),
+            "measured_at": measured_at,
+            "estimated_cpu_latency_ms": None
+            if estimate is None
+            else _host_int(
+                estimate, f"{name}.estimated_cpu_latency_ms", _MAX_LATENCY_MS
+            ),
+        }
+    except _BadHost as exc:
+        logger.warning("ignoring %s of the compute host's capabilities: %s", name, exc)
+        return None
 
 
 def _host_fit(value: object, name: str) -> str | None:

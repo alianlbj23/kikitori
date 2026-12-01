@@ -68,7 +68,7 @@ class DeviceInfo:
 ```
 
 - 降混音與重採樣在 capture 內完成。
-- Windows：WASAPI loopback；Linux：PulseAudio／PipeWire monitor source；macOS：ScreenCaptureKit（macOS 13+）。三平台麥克風皆支援。
+- Windows：WASAPI loopback；Linux：PulseAudio／PipeWire monitor source；macOS：ScreenCaptureKit（app 最低 macOS 14、Apple Silicon；見 `capture.md`）。三平台麥克風皆支援。
 - 測試用 `FileSource`（讀 WAV、可設定是否依即時速度）與 `ArraySource`。
 
 ### asr

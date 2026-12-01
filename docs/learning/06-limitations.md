@@ -38,7 +38,7 @@
 - Windows 與 Linux（Xvfb）有 WebDriver 自動操作的紀錄，但都是 v0.1.0 的流程。v0.2.0 新增的語言選單、開始前下載、只顯示原文、介面語系切換、匯出、OBS 文字檔、術語表編輯器、音量表，只有 vitest 測純邏輯，沒有在正式版建置上操作過。`experiments/memory_soak/` 的情境 7（桌面程式長時間執行）也還沒跑。
 - 各平台需要實機確認（`docs/specs/ui.md`「各平台需要實機確認的地方」）：
   - Linux：透明需要合成器，部分 Wayland／X11 可能變黑底；Wayland 不允許程式自己置頂（GNOME 可能無效）；滑鼠穿透、全域快速鍵在 Wayland 可能無法使用；部分視窗管理員不支援右下角縮放。
-  - macOS：全螢幕影片在獨立 Space，可能蓋過字幕視窗；全域快速鍵可能要輔助使用權限；開了 `macOSPrivateApi`，所以不能上架 Mac App Store。
+  - macOS：全螢幕影片在獨立 Space，可能蓋過字幕視窗；全域快速鍵改用 ⌃⌥（Control＋Option，可在設定關掉），是否與 VoiceOver 等衝突待實機確認；開了 `macOSPrivateApi`，所以不能上架 Mac App Store。
   - 字型：沒有 Noto CJK 的 Linux 會顯示方塊（deb 已把 `fonts-noto-cjk` 列為建議套件）。
 - 介面語系不支援由右到左的版面（沒有阿拉伯語介面）；阿拉伯語只能當收聽或字幕語言。
 - 13 個語系的字典由本專案撰寫，測試保證鍵與佔位符齊全，但沒有經過母語者審閱。

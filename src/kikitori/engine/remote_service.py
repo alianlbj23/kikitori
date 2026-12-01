@@ -29,6 +29,7 @@ from typing import Any
 from kikitori.config import Settings, SettingsError, SettingsStore
 from kikitori.engine import protocol as p
 from kikitori.hardware import HardwareInfo
+from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline.types import PipelineComponents
 from kikitori.remote import protocol as rp
 from kikitori.remote.capacity import HostCapacity
@@ -211,6 +212,7 @@ class RemoteService:
         detect_hardware: Callable[[Settings], HardwareInfo],
         downloaded_models: Callable[[], Collection[str]],
         start_download: StartDownload,
+        speed: SpeedStore | None = None,
     ) -> None:
         """
         Args:
@@ -223,7 +225,9 @@ class RemoteService:
             detect_hardware: 硬體偵測（替別台運算時告訴它這台的顯示卡與建議）。
             downloaded_models: 這台已下載的 ASR 模型 id（別台改這台的模型時檢查）。
             start_download: 別台請這台下載 ASR 模型時，用引擎的下載機制開始下載。
+            speed: 這台的實測速度（`HostInfo` 回報、替別台跑的每一場也記下來）。
         """
+        self._speed = speed
         self._store = store
         self._send_event = send_event
         self._build_components = build_components
@@ -232,7 +236,10 @@ class RemoteService:
         self._app_version = app_version
         # 引擎一個、跨伺服器重開都沿用：偵測快取 30 秒（compute-capacity 二）
         self._capacity = HostCapacity(
-            store.get, detect=detect_hardware, downloaded=downloaded_models
+            store.get,
+            detect=detect_hardware,
+            downloaded=downloaded_models,
+            speed=speed,
         )
         self._manager = _EngineHostManager(store, send_event, start_download)
         self._lock = threading.Lock()
@@ -414,6 +421,7 @@ class RemoteService:
             on_change=self._server_event,
             capacity=self._capacity,
             manager=self._manager,
+            speed=self._speed,
         )
         try:
             server.start()

@@ -42,10 +42,13 @@ from kikitori.asr.registry import MODELS
 from kikitori.config import Settings
 from kikitori.engine.events import (
     MetricsReporter,
+    SpeedRecorder,
     gpu_sampler_for,
     metrics_event,
+    speed_recorder_for,
     subtitle_event,
 )
+from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline import Pipeline, PipelineState, SubtitleUpdate
 from kikitori.pipeline.factory import pipeline_config
 from kikitori.pipeline.metrics import PipelineMetrics
@@ -148,6 +151,8 @@ class _Session:
         self.pipeline: Pipeline | None = None
         self.components: PipelineComponents | None = None
         self.metrics: MetricsReporter | None = None
+        self.speed: SpeedRecorder | None = None
+        """B 這台的被動速度校正（hardware.md「速度校正」）；釋放時存檔。"""
         self.next_seq = 0
         self.audio_ended = False
         self.acked = 0
@@ -272,6 +277,7 @@ class RemoteServer:
         capacity: HostCapacitySource | None = None,
         manager: HostManager | None = None,
         progress_interval: float = PROGRESS_SECS,
+        speed: SpeedStore | None = None,
     ) -> None:
         """
         Args:
@@ -295,7 +301,10 @@ class RemoteServer:
             manager: 套用 A 要改的模型、開始下載（`hello intent manage`）；None 時這類請求一律
                 回 `settings_error`。
             progress_interval: 轉送下載進度的間隔（秒；測試用較短的值）。
+            speed: B 的實測速度（替別台跑的每一場也記下來；`HostInfo.models[*].speed`）；
+                None 時不記。
         """
+        self._speed = speed
         self._capacity = capacity
         self._manager = manager
         self._progress_interval = progress_interval
@@ -1018,12 +1027,14 @@ class RemoteServer:
             session.pipeline = pipeline
             # B 用 CUDA 時 metrics 帶 B 的 GPU 使用量，A 的負荷圖顯示的就是 B 的負荷
             sampler = gpu_sampler_for(components)
+            session.speed = speed_recorder_for(components, settings, self._speed)
             session.metrics = MetricsReporter(
                 session.id,
                 pipeline,
                 session.send_metrics,
                 self._metrics_interval,
                 gpu_usage=None if sampler is None else sampler.get,
+                observer=None if session.speed is None else session.speed.observe,
             )
             session.metrics.start()
             try:
@@ -1086,6 +1097,13 @@ class RemoteServer:
         if session.metrics is not None:
             session.metrics.stop()
             session.metrics = None
+        recorder, session.speed = session.speed, None
+        if recorder is not None:
+            try:
+                recorder.save()
+            except Exception:
+                # 速度校正只是輔助：記錄後照常釋放
+                logger.exception("saving the speed measurement failed")
         components, session.components = session.components, None
         if components is not None:
             release_components(components)

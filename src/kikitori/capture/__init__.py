@@ -13,7 +13,9 @@ from kikitori.capture.errors import (
     CaptureError,
     DeviceLostError,
     DeviceNotFoundError,
+    MicrophonePermissionError,
     PermissionDeniedError,
+    ScreenRecordingPermissionError,
 )
 from kikitori.capture.resample import AudioConverter, StreamingResampler
 from kikitori.capture.sources import ArraySource, FileSource, read_wav
@@ -40,7 +42,9 @@ __all__ = [
     "DeviceLostError",
     "DeviceNotFoundError",
     "FileSource",
+    "MicrophonePermissionError",
     "PermissionDeniedError",
+    "ScreenRecordingPermissionError",
     "StreamingResampler",
     "list_devices",
     "open_source",

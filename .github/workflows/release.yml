@@ -105,13 +105,13 @@ jobs:
             bundles: appimage,deb
             cargo_about: x86_64-unknown-linux-musl
             cargo_about_sha256: 9099a59e820c38a68b9d65f300662a567d56562f9a10f6aa4c7e86c17c2566af
-          # macOS 暫停發布（2026-11-09：沒有在實機驗證過；見 scripts/release.py 的 RELEASED_PLATFORMS）。
-          # 恢復時加回下面這項，並把 "macos" 加回 RELEASED_PLATFORMS；下方的 macOS 冒煙測試步驟保留著。
-          # - platform: macos
-          #   os: macos-latest   # Apple Silicon（arm64）
-          #   bundles: app,dmg
-          #   cargo_about: aarch64-apple-darwin
-          #   cargo_about_sha256: ae72f0df0c399a1e96336f696fa55b1b28679fd725632eba8cf8e4568467cc3e
+          # macos-latest 是 Apple Silicon（arm64）。2026-11-09 曾暫停發布，v0.5 起以 Preview
+          # （實機未驗證）恢復；見 scripts/release.py 的 RELEASED_PLATFORMS。
+          - platform: macos
+            os: macos-latest
+            bundles: app,dmg
+            cargo_about: aarch64-apple-darwin
+            cargo_about_sha256: ae72f0df0c399a1e96336f696fa55b1b28679fd725632eba8cf8e4568467cc3e
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -293,7 +293,18 @@ jobs:
             local app="$1" engine="$1/Contents/Resources/kikitori-engine/kikitori-engine"
             echo "== $app"
             codesign --verify --deep --strict --verbose=2 "$app"
-            codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier)'
+            codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier|CodeDirectory)'
+            # hardenedRuntime: false（tauri.conf.json）：flags 不應含 runtime（0x10000）。
+            if codesign --display --verbose=2 "$app" 2>&1 | grep -q 'flags=.*runtime'; then
+              echo "::error::$app is signed with the hardened runtime"; exit 1
+            fi
+            # Info.plist 的用途說明（app/src-tauri/Info.plist）與最低版本（minimumSystemVersion）。
+            plist="$app/Contents/Info.plist"
+            for key in NSMicrophoneUsageDescription NSAudioCaptureUsageDescription NSLocalNetworkUsageDescription; do
+              /usr/libexec/PlistBuddy -c "Print :$key" "$plist" > /dev/null                 || { echo "::error::$plist has no $key"; exit 1; }
+            done
+            minos=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
+            test "$minos" = "14.0" || { echo "::error::LSMinimumSystemVersion is $minos, expected 14.0"; exit 1; }
             test -x "$engine" || { echo "::error::$engine is missing or not executable"; exit 1; }
             codesign --verify --strict --verbose=2 "$engine"
             uv run python packaging/engine/smoke_test.py --binary "$engine" --self-check --expect-version "$VERSION"

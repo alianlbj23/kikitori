@@ -97,6 +97,11 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
             "Apple Silicon latency has not been measured yet; using the same models "
             "as a CPU with 16 GB of RAM or more"
         ),
+        "apple_low_memory": _spec(
+            "{ram_gb:.1f} GB of unified memory is less than 16 GB: lighter speech "
+            "recognition models leave room for the system and video playback",
+            ram_gb=float,
+        ),
         "asr_cpu": _spec(
             "Speech recognition runs on the CPU (16 GB of RAM or more): "
             "{fast_model} for live subtitles, {final_model} for final subtitles",
@@ -223,6 +228,11 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
         "low_ram_for_translation": _spec(
             "Less than 8 GB of RAM: running the translation model and speech "
             "recognition together may not fit"
+        ),
+        "apple_low_memory_translation": _spec(
+            "Translating on this Mac too may run out of memory while a video plays; "
+            "letting another computer translate (compute host or translation server) "
+            "or showing originals only is lighter"
         ),
         "translation_model_not_installed": _spec(
             "The recommended translation model {model} is not installed yet",

@@ -19,6 +19,7 @@ from kikitori.hardware import (
     TranslationServerInfo,
     recommend,
 )
+from kikitori.hardware.speed import SpeedRecord
 from kikitori.hardware.types import LanguageSelection
 from kikitori.remote import capacity as c
 
@@ -111,10 +112,54 @@ class BuildHostInfoTest(unittest.TestCase):
                 "need_mb": MODELS["large-v3"].approx_gpu_vram_int8_mb,
                 "fit": "ok",
                 "fit_as_fast": "ok",
+                # 沒有實測：不判斷速度，只有記憶體的 fit（hardware.md「速度校正」）
+                "speed": {
+                    "measured": False,
+                    "device": "cuda",
+                    "compute_type": "int8_float16",
+                    "speed_fit": None,
+                    "rtf": None,
+                    "final_busy": None,
+                    "sessions": 0,
+                    "measured_at": None,
+                    "estimated_cpu_latency_ms": None,
+                },
             },
         )
         self.assertFalse(models["small"]["downloaded"])
         self.assertEqual(info["translation_model"], Settings().translation.final_model)
+
+    def test_speed_is_the_hosts_own_measurement(self) -> None:
+        # B 實際跑過的速度（被動校正）：查詢用 B 會用的裝置與精度
+        record = SpeedRecord(
+            model="small",
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=None,
+            fast_model="base",
+            rtf=1.3,
+            final_busy=0.96,
+            sessions=1,
+            measured_at="2026-12-02T08:00:00+00:00",
+            recent=((1.3, 0.96),),
+        )
+        asked: list[tuple[str, str, str]] = []
+
+        def lookup(model: str, device: str, compute_type: str) -> SpeedRecord | None:
+            asked.append((model, device, compute_type))
+            return record if model == "small" else None
+
+        info = c.build_host_info(
+            settings(device="cpu"), hardware(), {"small"}, speed=lookup
+        )
+        models = {m["id"]: m for m in info["models"]}
+        self.assertIn(("small", "cpu", "int8"), asked)
+        self.assertTrue(models["small"]["speed"]["measured"])
+        self.assertEqual(models["small"]["speed"]["speed_fit"], "over")
+        # 記憶體夠（fit ok），但實測跟不上：兩者分開回報
+        self.assertEqual(models["small"]["fit"], "ok")
+        self.assertFalse(models["base"]["speed"]["measured"])
+        self.assertEqual(models["base"]["speed"]["estimated_cpu_latency_ms"], 475)
 
     def test_fit_levels_on_a_small_card(self) -> None:
         # 3800 MiB：可用 2776，80% = 2220.8；即時 base（float16 600）＋完整模型，CUDA context 只算一份

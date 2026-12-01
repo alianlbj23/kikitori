@@ -55,7 +55,9 @@
     "category": "Education",
     "shortDescription": "即時語音翻譯與雙語字幕",
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "minimumSystemVersion": "14.0",
+      "hardenedRuntime": false
     },
     "linux": {
       "deb": {

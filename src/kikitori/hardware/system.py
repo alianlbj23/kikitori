@@ -323,6 +323,7 @@ def detect_cpu(
     errors: list[str] = []
     model: str | None = None
     physical: int | None = None
+    performance: int | None = None
     logical = _positive_int(os.cpu_count())
     try:
         if name == "windows":
@@ -335,17 +336,22 @@ def detect_cpu(
             model = sysctl_str(read, "machdep.cpu.brand_string")
             physical = sysctl_int(read, "hw.physicalcpu")
             logical = sysctl_int(read, "hw.logicalcpu") or logical
+            # Apple Silicon 的效能核數（Intel Mac 與 macOS 12 以前沒有這個鍵）
+            performance = sysctl_int(read, "hw.perflevel0.physicalcpu")
     except (OSError, ValueError, AttributeError, ImportError) as exc:
         logger.warning("CPU detection failed: %s", exc)
         errors.append(f"cpu: {exc}")
     if physical is not None and logical is not None and physical > logical:
         physical = logical
+    if performance is not None and (physical is None or performance > physical):
+        performance = None
     return (
         CpuInfo(
             model=model or _clean_cpu_name(platform.processor()),
             physical_cores=_positive_int(physical),
             logical_cores=logical,
             architecture=machine,
+            performance_cores=_positive_int(performance),
         ),
         errors,
     )

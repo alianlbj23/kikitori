@@ -3,7 +3,8 @@
 位於 engine 層，給 stdio 引擎（`server.py`）與遠端運算的運算主機（`kikitori.remote.server`）共用，
 兩邊送出的事件欄位因此完全相同；A 端收到遠端的事件後照常交給介面。`metrics` 的負荷欄位
 （`final_busy`、`rtf`、`gpu`）見 docs/specs/compute-capacity.md：GPU 使用量只在辨識用 CUDA 時
-由 metrics 執行緒定期取樣（`GpuSampler`）。
+由 metrics 執行緒定期取樣（`GpuSampler`）。同一份量測也交給 `SpeedRecorder`，session 結束時存成
+這台電腦的實測速度（docs/specs/hardware.md「效能告知與速度校正」）。
 """
 
 import dataclasses
@@ -17,12 +18,19 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from kikitori.config import Settings
 from kikitori.engine.io import ChannelClosedError
 from kikitori.hardware.nvidia import (
     GpuUsage,
     Runner,
     find_nvidia_smi,
     sample_gpu_usage,
+)
+from kikitori.hardware.speed import (
+    SpeedDevice,
+    SpeedRecord,
+    SpeedSampler,
+    SpeedStore,
 )
 from kikitori.hardware.system import os_name
 from kikitori.pipeline import Pipeline, PipelineComponents, SubtitleUpdate
@@ -210,6 +218,7 @@ class MetricsReporter:
         interval: float,
         *,
         gpu_usage: GpuUsageSource | None = None,
+        observer: Callable[[PipelineMetrics], None] | None = None,
     ) -> None:
         """
         Args:
@@ -219,12 +228,15 @@ class MetricsReporter:
             interval: 間隔（秒）。
             gpu_usage: GPU 使用量（通常是 `gpu_sampler_for(...).get`）；None 表示 `gpu`
                 一律為 null（用 CPU 或找不到 nvidia-smi）。
+            observer: 每次送出後拿到同一份量測（被動速度校正的 `SpeedSampler`，
+                docs/specs/hardware.md「效能告知與速度校正」）；丟例外時記錄後不再呼叫。
         """
         self._session_id = session_id
         self._pipeline = pipeline
         self._send = send
         self._interval = interval
         self._gpu_usage = gpu_usage
+        self._observer = observer
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread = threading.Thread(
@@ -278,9 +290,8 @@ class MetricsReporter:
                 if self._pipeline.state != "running":
                     continue
                 try:
-                    data = metrics_event(
-                        self._pipeline.metrics(), self._session_id, gpu
-                    )
+                    snapshot = self._pipeline.metrics()
+                    data = metrics_event(snapshot, self._session_id, gpu)
                     self._send("metrics", data)
                 except ChannelClosedError:
                     logger.error("metrics: protocol output closed")
@@ -289,3 +300,100 @@ class MetricsReporter:
                     # 量測只是輔助顯示：程式錯誤記錄後停止回報，不影響 session
                     logger.exception("metrics reporting failed; stopping it")
                     return
+                self._observe(snapshot)
+
+    def _observe(self, snapshot: PipelineMetrics) -> None:
+        if self._observer is None:
+            return
+        try:
+            self._observer(snapshot)
+        except Exception:
+            # 速度校正只是輔助：記錄後不再呼叫，metrics 照送
+            logger.exception("metrics observer failed; disabling it")
+            self._observer = None
+
+
+@dataclasses.dataclass(frozen=True)
+class SpeedTarget:
+    """這場 session 的實測要記在哪個（模型, 裝置, 精度）底下。"""
+
+    model: str
+    device: SpeedDevice
+    compute_type: str
+    cpu_threads: int | None
+    fast_model: str
+
+
+class SpeedRecorder:
+    """一場 session 的被動速度校正：metrics 執行緒 `observe()`，結束時 `save()`。"""
+
+    def __init__(self, store: SpeedStore, target: SpeedTarget) -> None:
+        self._store = store
+        self.target = target
+        self._sampler = SpeedSampler()
+
+    def observe(self, metrics: PipelineMetrics) -> None:
+        """`MetricsReporter` 的 observer。"""
+        self._sampler.add(metrics.rtf, metrics.final_busy)
+
+    def save(self) -> SpeedRecord | None:
+        """存下這場的結果；資料不足（太短、沒有完整辨識）時不存、回傳 None。"""
+        sample = self._sampler.result()
+        if sample is None:
+            logger.info(
+                "session too short to measure the speed of %s", self.target.model
+            )
+            return None
+        record = self._store.record(
+            model=self.target.model,
+            device=self.target.device,
+            compute_type=self.target.compute_type,
+            cpu_threads=self.target.cpu_threads,
+            fast_model=self.target.fast_model,
+            sample=sample,
+        )
+        logger.info(
+            "measured %s on %s (%s): rtf %.2f, busy %.0f%% (%d sessions)",
+            record.model,
+            record.device,
+            record.compute_type,
+            record.rtf,
+            record.final_busy * 100,
+            record.sessions,
+        )
+        return record
+
+
+def speed_recorder_for(
+    components: PipelineComponents, settings: Settings, store: SpeedStore | None
+) -> SpeedRecorder | None:
+    """這場 session 的 `SpeedRecorder`；沒有 store、或完整路徑不是實際載入的 Whisper 時 None。
+
+    裝置與精度看 transcriber 實際載入的值（`asr.device == "auto"` 時也已決定）；假的
+    transcriber（`KIKITORI_ENGINE_FAKE`）沒有這兩個屬性，就不會把假的速度寫進使用者的設定資料夾。
+    """
+    if store is None:
+        return None
+    transcriber = components.final_transcriber
+    device = getattr(transcriber, "device", None)
+    compute_type = getattr(transcriber, "compute_type", None)
+    if device not in ("cpu", "cuda") or not isinstance(compute_type, str):
+        return None
+    # 記實際生效的執行緒數（自動時依目前的規則算出），規則改了舊的量測就不再沿用
+    threads: int | None = None
+    if device == "cpu":
+        threads = settings.asr.final_cpu_threads
+        if threads is None:
+            from kikitori.hardware import auto_cpu_threads
+
+            threads = auto_cpu_threads()
+    return SpeedRecorder(
+        store,
+        SpeedTarget(
+            model=settings.asr.final_model,
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=threads,
+            fast_model=settings.asr.fast_model,
+        ),
+    )

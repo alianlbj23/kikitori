@@ -10,7 +10,7 @@ kikitori は、パソコンで再生中の音声（またはマイク）を聞�
 主な用途は**日本語の VTuber 配信の視聴**（BGM、ゲーム効果音、配信用語あり）で、推奨モデルとパラメータは本プロジェクトの実測に基づいて調整しています。
 20 言語のそのほかの組み合わせにも対応します。
 
-- 対応プラットフォーム：Windows 10/11 x64（主な検証環境）、Linux x64。macOS（Apple Silicon）は実機でまだ検証していないため、当面インストーラーを提供しません。
+- 対応プラットフォーム：Windows 10/11 x64（主な検証環境）、Linux x64、macOS 14 以降の Apple Silicon（Preview：実機ではまだ検証していません。Intel Mac は非対応）
 - ライセンス：MIT（各モデルには別のライセンスがあります。「ライセンス」を参照）
 - 現在のバージョン：0.3.1（[更新内容](docs/release-notes/v0.3.1.md)）
 
@@ -68,7 +68,8 @@ kikitori が自動で検出して適用します。下の表は、どの構成�
 | NVIDIA 4 GB 未満 | base | small | qwen3.5:4b |
 | NVIDIA GPU なし、RAM ≥ 16 GB、5 コア以上 | base（CPU） | small（CPU） | qwen3.5:4b |
 | NVIDIA GPU なし、RAM が少ないか 4 コア以下 | tiny（CPU） | base（CPU） | qwen3.5:4b |
-| Mac（Apple Silicon） | base（CPU） | small（CPU） | ユニファイドメモリの容量次第（16 GB なら qwen3.5:9b） |
+| Mac（Apple Silicon）8 GB | tiny（CPU） | base（CPU） | 翻訳は別のパソコンに任せるか原文のみ表示を推奨（qwen3.5:4b も動きますが、動画再生中はスワップが多発します） |
+| Mac（Apple Silicon）16 GB 以上 | base（CPU） | small（CPU） | qwen3.5:9b |
 
 - 精度 int8_float16 と float16 の認識品質は実測で同等（有意差なし）で、VRAM 使用量がおよそ半分になるだけです。翻訳モデルと GPU を共有する場合、kikitori は翻訳モデルを一段大きくすることを優先します。
 - 音声認識モデルのダウンロードサイズ：large-v3-turbo 1.62 GB、large-v3 3.09 GB、small 487 MB、base 148 MB、tiny 78 MB。翻訳モデル：qwen3.5:9b 約 6.6 GB、qwen3.5:4b 約 3.3 GB。
@@ -81,6 +82,7 @@ kikitori が自動で検出して適用します。下の表は、どの構成�
 ## はじめに
 
 1. [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) からインストーラーをダウンロードします（各プラットフォームのインストール時の注意は Release ページに記載：未署名による SmartScreen／Gatekeeper の警告、Linux の fuse3 とフォント）。
+   - macOS：まず kikitori を「アプリケーション」にドラッグし、そこから開いてください（そうしないと自動アップデートが失敗します）。初回起動時、macOS 15 以降では kikitori を検証できないと表示されます。「完了」を選び、「システム設定 → プライバシーとセキュリティ」で「このまま開く」をクリックしてください。Mac の音声認識は CPU のみで動きます。初回の利用後、kikitori が実測した速度を表示します。
 2. 翻訳を使う場合は [Ollama](https://ollama.com/download) をインストールし、バックグラウンドで動かしておきます。kikitori が Ollama を検出できないときは「Ollama をインストール」または「原文のみ表示」を案内します。
 3. kikitori を起動します。初回起動時にハードウェアに応じた推奨構成が自動で適用されます。
 4. 設定ページの「言語」で、聞き取る言語と字幕の言語を選びます。選んだ時点では推奨構成とダウンロードサイズが表示されるだけで、**すぐにはダウンロードしません**。
@@ -124,12 +126,12 @@ OBS で「テキスト (GDI+)」ソースを追加し、「ファイルからの
 
 | Windows／Linux | macOS | 動作 |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | 字幕ウィンドウのクリック透過を切り替え |
-| Ctrl+Alt+J | ⌘+Option+J | 「翻訳を表示」を切り替え |
-| Ctrl+Alt+U | ⌘+Option+U | 字幕ウィンドウ（と OBS 用テキストファイル）を消去。字幕履歴には影響なし |
-| Ctrl+Alt+P | ⌘+Option+P | 字幕ウィンドウを一時停止／再開。字幕履歴は通常どおり記録 |
-| Ctrl+Alt+H | ⌘+Option+H | 字幕ウィンドウに直近 10 文を一時的に表示 |
-| Ctrl+Alt+R | ⌘+Option+R | 通訳中、字幕ウィンドウに相手の言語で「もう一度言ってください」を表示 |
+| Ctrl+Alt+K | ⌃+Option+K | 字幕ウィンドウのクリック透過を切り替え |
+| Ctrl+Alt+J | ⌃+Option+J | 「翻訳を表示」を切り替え |
+| Ctrl+Alt+U | ⌃+Option+U | 字幕ウィンドウ（と OBS 用テキストファイル）を消去。字幕履歴には影響なし |
+| Ctrl+Alt+P | ⌃+Option+P | 字幕ウィンドウを一時停止／再開。字幕履歴は通常どおり記録 |
+| Ctrl+Alt+H | ⌃+Option+H | 字幕ウィンドウに直近 10 文を一時的に表示 |
+| Ctrl+Alt+R | ⌃+Option+R | 通訳中、字幕ウィンドウに相手の言語で「もう一度言ってください」を表示 |
 
 他のアプリが使用しているショートカットは、字幕履歴ページに「使えません」と表示されます。他のショートカットには影響しません。Linux の Wayland ではグローバルショートカットをまったく登録できない場合があります。
 

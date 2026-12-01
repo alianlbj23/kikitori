@@ -105,6 +105,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 450,
             "fit": "ok",
             "fit_as_fast": "ok",
+            "speed": None,
         },
         {
             "id": "small",
@@ -112,6 +113,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 650,
             "fit": "over",
             "fit_as_fast": "over",
+            "speed": None,
         },
         {
             "id": "large-v3",
@@ -119,6 +121,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 2140,
             "fit": "tight",
             "fit_as_fast": None,
+            "speed": None,
         },
     ],
     "translation_model": "qwen3.5:4b",

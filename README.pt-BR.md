@@ -10,7 +10,7 @@ O reconhecimento de fala (Whisper) e a tradução (Ollama local) rodam no seu pr
 O cenário principal é **assistir a lives de VTubers japoneses** (com BGM, efeitos sonoros de jogos e gírias de live); as recomendações de modelos e os parâmetros foram ajustados com base nas medições deste projeto.
 Qualquer outra combinação entre os 20 idiomas também funciona.
 
-- Plataformas: Windows 10/11 x64 (principal plataforma validada), Linux x64. O macOS (Apple Silicon) ainda não foi testado em um Mac de verdade, então por enquanto não há instalador para macOS.
+- Plataformas: Windows 10/11 x64 (principal plataforma validada), Linux x64, macOS 14 ou posterior em Apple Silicon (Preview: ainda não verificado em um Mac de verdade; Macs Intel não são suportados)
 - Licença: MIT (os modelos têm licenças próprias; veja "Licenças")
 - Versão atual: 0.3.1 ([novidades](docs/release-notes/v0.3.1.md))
 
@@ -68,7 +68,8 @@ O kikitori detecta e aplica automaticamente; a tabela abaixo só mostra o que vo
 | NVIDIA com menos de 4 GB | base | small | qwen3.5:4b |
 | Sem GPU NVIDIA, RAM ≥ 16 GB, 5 núcleos ou mais | base (CPU) | small (CPU) | qwen3.5:4b |
 | Sem GPU NVIDIA, menos RAM ou até 4 núcleos | tiny (CPU) | base (CPU) | qwen3.5:4b |
-| Mac (Apple Silicon) | base (CPU) | small (CPU) | Conforme o tamanho da memória unificada (16 GB: qwen3.5:9b) |
+| Mac (Apple Silicon), 8 GB | tiny (CPU) | base (CPU) | Melhor em outro computador, ou só originais (qwen3.5:4b roda, mas o Mac usa muito swap enquanto um vídeo toca) |
+| Mac (Apple Silicon), 16 GB ou mais | base (CPU) | small (CPU) | qwen3.5:9b |
 
 - Nas medições, as precisões int8_float16 e float16 tiveram a mesma qualidade de reconhecimento (diferença não significativa), mas int8_float16 usa cerca de metade da memória de vídeo. Quando o reconhecimento divide a placa de vídeo com o modelo de tradução, o kikitori dá prioridade para o modelo de tradução poder ser um nível maior.
 - Tamanho do download dos modelos de reconhecimento: large-v3-turbo 1.62 GB, large-v3 3.09 GB, small 487 MB, base 148 MB, tiny 78 MB. Modelos de tradução: qwen3.5:9b cerca de 6.6 GB, qwen3.5:4b cerca de 3.3 GB.
@@ -81,6 +82,7 @@ O kikitori detecta e aplica automaticamente; a tabela abaixo só mostra o que vo
 ## Como começar
 
 1. Baixe o instalador no [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) (as dicas de instalação de cada plataforma estão na página da release: avisos do SmartScreen/Gatekeeper por falta de assinatura, fuse3 e fontes no Linux).
+   - macOS: arraste primeiro o kikitori para Aplicativos e abra-o de lá (senão as atualizações automáticas falham). Na primeira abertura, o macOS 15 ou posterior diz que não conseguiu verificar o kikitori: feche o aviso e clique em “Abrir Mesmo Assim” (Open Anyway) em Ajustes do Sistema → Privacidade e Segurança. No Mac, o reconhecimento de voz usa só a CPU; o kikitori mostra a velocidade medida depois da primeira sessão.
 2. Para traduzir, instale o [Ollama](https://ollama.com/download) e deixe-o rodando em segundo plano. Se o kikitori não o encontrar, ele oferece "Instalar o Ollama" ou "Mostrar só o original".
 3. Abra o kikitori. Na primeira execução, a combinação recomendada para o seu hardware é aplicada automaticamente.
 4. Em "Idiomas", nas Configurações, escolha o idioma de escuta e o idioma das legendas. Depois da escolha, só aparecem a combinação recomendada e o tamanho do download; **nada é baixado na hora**.
@@ -124,12 +126,12 @@ Nenhuma porta de rede é aberta, por isso não há a opção de usar uma fonte "
 
 | Windows / Linux | macOS | Ação |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | Alterna o clique através da janela de legendas |
-| Ctrl+Alt+J | ⌘+Option+J | Alterna "Mostrar tradução" |
-| Ctrl+Alt+U | ⌘+Option+U | Limpa a janela de legendas (e o arquivo de texto do OBS); a transcrição não é afetada |
-| Ctrl+Alt+P | ⌘+Option+P | Pausa/retoma a janela de legendas; a transcrição continua normalmente |
-| Ctrl+Alt+H | ⌘+Option+H | Mostra por um momento as últimas 10 frases na janela de legendas |
-| Ctrl+Alt+R | ⌘+Option+R | Na interpretação, mostra "Pode repetir, por favor?" no idioma da outra pessoa na janela de legendas |
+| Ctrl+Alt+K | ⌃+Option+K | Alterna o clique através da janela de legendas |
+| Ctrl+Alt+J | ⌃+Option+J | Alterna "Mostrar tradução" |
+| Ctrl+Alt+U | ⌃+Option+U | Limpa a janela de legendas (e o arquivo de texto do OBS); a transcrição não é afetada |
+| Ctrl+Alt+P | ⌃+Option+P | Pausa/retoma a janela de legendas; a transcrição continua normalmente |
+| Ctrl+Alt+H | ⌃+Option+H | Mostra por um momento as últimas 10 frases na janela de legendas |
+| Ctrl+Alt+R | ⌃+Option+R | Na interpretação, mostra "Pode repetir, por favor?" no idioma da outra pessoa na janela de legendas |
 
 Atalhos ocupados por outros programas aparecem na página Transcrição como indisponíveis, sem afetar os outros atalhos. No Linux com Wayland, pode não ser possível registrar nenhum atalho global.
 
