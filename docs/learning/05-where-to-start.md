@@ -193,7 +193,7 @@ npm run menu      # 選 4：fake_engine.py
 ```
 
 1. 按「開始」，字幕視窗會自動出現。觀察：草稿較淡、譯文白色；定稿出現時譯文轉成黃色。
-2. 按 Ctrl+Alt+K（macOS ⌘+Option+K）切換滑鼠穿透，確認穿透時框線消失、點擊會落到後面的視窗。再試 Ctrl+Alt+J（切換顯示翻譯：原文變成主要字幕）與 Ctrl+Alt+U（清除字幕視窗，字幕紀錄不受影響）。
+2. 按 Ctrl+Alt+K（macOS ⌃⌥K）切換滑鼠穿透，確認穿透時框線消失、點擊會落到後面的視窗。再試 Ctrl+Alt+J（切換顯示翻譯：原文變成主要字幕）與 Ctrl+Alt+U（清除字幕視窗，字幕紀錄不受影響）。
 3. 到設定頁最上方切換介面語言，確認主視窗與字幕視窗的文字都換掉。
 4. 重開選單選 5（故障注入），等 25 秒看狀態列從「引擎意外結束，正在重新啟動」回到正常。
 5. 對照程式：字幕規則在 `app/src/lib/subtitles.ts`，重啟退避在 `app/src-tauri/src/engine.rs` 的 `RestartTracker`，快速鍵在 `app/src-tauri/src/lib.rs`，介面文字在 `app/src/locales/`。

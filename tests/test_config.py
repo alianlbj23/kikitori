@@ -497,6 +497,30 @@ class ValidationTest(unittest.TestCase):
                     Settings.from_dict(_with("speakers", value))
                 self.assertIn(path, str(ctx.exception))
 
+    def test_shortcuts_default_on_round_trip_and_missing(self) -> None:
+        # 全域快速鍵開關（ui.md「全域快速鍵」）：預設開；沒有 shortcuts 的舊檔照樣讀得進來
+        s = Settings()
+        self.assertTrue(s.shortcuts.enabled)
+        self.assertEqual(s.to_dict()["shortcuts"], {"enabled": True})
+        data = s.to_dict()
+        del data["shortcuts"]
+        self.assertEqual(Settings.from_dict(data), s)
+        off = s.merged({"shortcuts": {"enabled": False}})
+        self.assertFalse(off.shortcuts.enabled)
+        self.assertEqual(Settings.from_dict(off.to_dict()), off)
+
+    def test_shortcuts_validation(self) -> None:
+        for value, path in (
+            ({"enabled": "no"}, "shortcuts.enabled"),
+            ({"enabled": 0}, "shortcuts.enabled"),
+            ({"keys": "Ctrl+K"}, "shortcuts.keys"),
+            ([], "shortcuts"),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(SettingsError) as ctx:
+                    Settings.from_dict(_with("shortcuts", value))
+                self.assertIn(path, str(ctx.exception))
+
     def test_glossary_entry_language_is_normalized(self) -> None:
         data = _with(
             "translation.glossary",

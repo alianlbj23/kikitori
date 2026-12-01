@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Tauri merges this file into the generated Info.plist of kikitori.app (it looks for
+  Info.plist next to tauri.conf.json). Only privacy usage descriptions live here.
+
+  The engine is a child process of kikitori.app, so macOS (TCC) attributes its microphone,
+  system audio and local network access to kikitori.app. Without a usage description macOS
+  terminates the process that asks instead of showing the permission prompt.
+  NSAudioCaptureUsageDescription covers Core Audio system-audio capture (macOS 14.2+); system
+  sound currently goes through ScreenCaptureKit ("Screen & System Audio Recording", which has
+  no usage-description key), so it is there for when the engine uses audio taps.
+  English only for now (no InfoPlist.strings); see docs/specs/capture.md.
+-->
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>kikitori listens to your microphone to show live subtitles and translations in interpreter mode. Audio stays on this computer unless you use a compute host.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>kikitori listens to the sound your Mac is playing (for example a video) to show live subtitles and translations. Only audio is captured.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>kikitori connects to a compute host or translation server on your local network when you set one up.</string>
+</dict>
+</plist>

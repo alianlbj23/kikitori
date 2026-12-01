@@ -457,6 +457,7 @@ HOST_INFO: dict[str, Any] = {
             "need_mb": 450,
             "fit": "ok",
             "fit_as_fast": "tight",
+            "speed": None,
         }
     ],
     "translation_model": "qwen3.5:4b",

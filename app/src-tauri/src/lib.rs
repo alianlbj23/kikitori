@@ -166,6 +166,29 @@ fn run_shortcut(app: &AppHandle, action: ShortcutAction) {
     }
 }
 
+/// Applies settings `shortcuts.enabled` (the main window calls
+/// `shortcuts_set_enabled` after reading the settings and when the user flips the
+/// switch). Off unregisters every shortcut this app holds, so another app may use
+/// the combinations; on registers them again. Registering is skipped when nothing
+/// changed: the plugin refuses a second registration of the same keys.
+/// Calls are serialized (`SHORTCUTS_APPLY`) so two quick toggles cannot
+/// interleave into "enabled" with nothing registered.
+pub(crate) fn set_shortcuts_enabled(app: &AppHandle, enabled: bool) {
+    let _apply = SHORTCUTS_APPLY.lock().unwrap_or_else(|p| p.into_inner());
+    let overlay = app.state::<OverlayState>();
+    if !overlay.set_shortcuts_enabled(enabled) {
+        return;
+    }
+    if enabled {
+        register_shortcuts(app);
+    } else if let Err(e) = app.global_shortcut().unregister_all() {
+        log::error!("cannot unregister the global shortcuts: {e}");
+    }
+}
+
+/// Held while the global shortcuts are being turned on or off.
+static SHORTCUTS_APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn register_shortcuts(app: &AppHandle) {
     for action in ShortcutAction::ALL {
         let keys = action.keys();
@@ -207,8 +230,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        // Only opens the NVIDIA CUDA EULA page: the URL scope lives in
-        // capabilities/main.json, so the webview cannot open anything else.
+        // Only opens the URLs listed in capabilities/main.json (NVIDIA CUDA EULA,
+        // Ollama download, three macOS privacy panes); nothing else.
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(OverlayState::default())
@@ -286,6 +309,7 @@ pub fn run() {
             commands::overlay_set_status,
             commands::overlay_notice,
             commands::overlay_reset_position,
+            commands::shortcuts_set_enabled,
             updater::update_check,
             updater::update_install,
         ])

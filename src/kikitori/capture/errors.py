@@ -18,7 +18,31 @@ class DeviceNotFoundError(CaptureError):
 
 
 class PermissionDeniedError(CaptureError):
-    """作業系統拒絕存取（麥克風或螢幕錄製權限）。"""
+    """作業系統拒絕存取（麥克風或螢幕錄製權限）；分不出是哪一種時用這個類別。"""
+
+
+class ScreenRecordingPermissionError(PermissionDeniedError):
+    """macOS「螢幕與系統錄音」權限被拒（ScreenCaptureKit 擷取系統聲音需要它）。"""
+
+
+class MicrophonePermissionError(PermissionDeniedError):
+    """作業系統拒絕使用麥克風（macOS「麥克風」權限、Windows 的麥克風隱私設定）。"""
+
+
+MACOS_PRIVACY_SETTINGS_URLS: dict[str, str] = {
+    "microphone": (
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+    ),
+    "screen_recording": (
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    ),
+    "local_network": (
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
+    ),
+}
+"""macOS「系統設定 → 隱私權與安全性」各頁的網址；介面依錯誤碼開啟（`docs/specs/capture.md`）。
+
+app 的 opener 只允許這三個（`app/src-tauri/capabilities/main.json`，測試檢查兩邊一致）。"""
 
 
 class DeviceLostError(CaptureError):

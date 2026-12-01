@@ -26,7 +26,7 @@
 |---|---|---|
 | Windows | PyAudioWPatch 的 WASAPI loopback（`_wasapi_backend.py`） | 裝置原生格式，例如 48 kHz 立體聲 |
 | Linux | soundcard 套件，PulseAudio／PipeWire 的 monitor source（`_soundcard_backend.py`） | 48 kHz |
-| macOS 13+ | ScreenCaptureKit（`_screencapturekit_backend.py`） | 48 kHz、系統先降成單聲道 |
+| macOS 14+（app 最低版本；ScreenCaptureKit API 13 起） | ScreenCaptureKit（`_screencapturekit_backend.py`） | 48 kHz、系統先降成單聲道 |
 
 接著在 `resample.py` 的 `AudioConverter` 做三件事：
 

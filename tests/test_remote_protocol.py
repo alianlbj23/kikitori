@@ -435,6 +435,17 @@ HOST: dict[str, Any] = {
             "need_mb": 2140,
             "fit": "ok",
             "fit_as_fast": "tight",
+            "speed": {
+                "measured": True,
+                "device": "cuda",
+                "compute_type": "int8_float16",
+                "speed_fit": "ok",
+                "rtf": 0.12,
+                "final_busy": 0.31,
+                "sessions": 4,
+                "measured_at": "2026-12-02T08:00:00+00:00",
+                "estimated_cpu_latency_ms": None,
+            },
         },
         {
             "id": "small",
@@ -442,6 +453,7 @@ HOST: dict[str, Any] = {
             "need_mb": 650,
             "fit": None,
             "fit_as_fast": None,
+            "speed": None,
         },
     ],
     "translation_model": "qwen3.5:9b",
@@ -489,6 +501,63 @@ class HostInfoTest(unittest.TestCase):
         assert isinstance(parsed, dict)
         self.assertEqual([m["fit_as_fast"] for m in parsed["models"]], [None, None])
         self.assertEqual(parsed["models"][0]["fit"], "ok")
+
+    def test_speed_without_measurement_and_from_older_hosts(self) -> None:
+        # hardware.md「速度校正」：沒量過時 measured false、speed_fit null；舊版 B 沒有 speed
+        unmeasured = {
+            "measured": False,
+            "device": "cpu",
+            "compute_type": "int8",
+            "speed_fit": None,
+            "rtf": None,
+            "final_busy": None,
+            "sessions": 0,
+            "measured_at": None,
+            "estimated_cpu_latency_ms": 1360,
+        }
+        host = copy.deepcopy(HOST)
+        host["models"][1]["speed"] = unmeasured
+        self.assertEqual(self.parse(host), host)
+        old = copy.deepcopy(HOST)
+        for model in old["models"]:
+            del model["speed"]
+        parsed = self.parse(old)
+        assert isinstance(parsed, dict)
+        self.assertEqual([m["speed"] for m in parsed["models"]], [None, None])
+
+    def test_a_bad_speed_is_dropped_alone(self) -> None:
+        # 速度只是參考：不合格時只丟那個模型的 speed，辨識模型與記憶體的 fit 照常顯示
+        good = HOST["models"][0]["speed"]
+        for change in (
+            {"measured": "yes"},
+            {"device": "tpu"},
+            {"compute_type": "<b>"},
+            {"speed_fit": "great"},
+            {"rtf": -1},
+            {"rtf": 1001},
+            {"rtf": "fast"},
+            {"final_busy": 1.5},
+            {"sessions": -1},
+            {"sessions": True},
+            {"measured_at": "x" * 65},
+            {"estimated_cpu_latency_ms": -3},
+            # 沒有實測卻宣稱順暢：不可信
+            {"measured": False},
+        ):
+            with self.subTest(change=change):
+                host = copy.deepcopy(HOST)
+                host["models"][0]["speed"] = {**good, **change}
+                with self.assertLogs("kikitori.remote.protocol", "WARNING"):
+                    parsed = self.parse(host)
+                assert isinstance(parsed, dict)
+                self.assertIsNone(parsed["models"][0]["speed"])
+                self.assertEqual(parsed["models"][0]["fit"], "ok")
+        host = copy.deepcopy(HOST)
+        host["models"][0]["speed"] = "fast"
+        with self.assertLogs("kikitori.remote.protocol", "WARNING"):
+            parsed = self.parse(host)
+        assert isinstance(parsed, dict)
+        self.assertIsNone(parsed["models"][0]["speed"])
 
     def test_bad_translation_fields_are_dropped_alone(self) -> None:
         # 翻譯欄位不標示任何辨識模型：只丟那一欄，辨識的部分照常顯示（與 A 的 TS 相同）

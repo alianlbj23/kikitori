@@ -245,6 +245,19 @@ class SpeakerSettings:
     count: int | None = None
 
 
+@dataclass(frozen=True)
+class ShortcutSettings:
+    """全域快速鍵（`docs/specs/ui.md`「全域快速鍵」）。
+
+    Attributes:
+        enabled: False 時 app 不註冊任何全域快速鍵（讓給別的程式，或 macOS 的 ⌃⌥ 與
+            VoiceOver 衝突時）。引擎只保存；套用由主視窗呼叫 Tauri 的
+            `shortcuts_set_enabled`。
+    """
+
+    enabled: bool = True
+
+
 COMPUTE_MODES: tuple[str, ...] = ("local", "remote")
 COMPUTE_PORT_RANGE = (1024, 65535)
 # 監聽埠＋1 是配對埠，所以監聽埠最大 65534
@@ -317,6 +330,7 @@ class Settings:
     furigana: FuriganaSettings = field(default_factory=FuriganaSettings)
     speakers: SpeakerSettings = field(default_factory=SpeakerSettings)
     compute: ComputeSettings = field(default_factory=ComputeSettings)
+    shortcuts: ShortcutSettings = field(default_factory=ShortcutSettings)
     subtitle: dict[str, Any] = field(default_factory=dict)
     ui: dict[str, Any] = field(default_factory=dict)
 
@@ -392,6 +406,7 @@ class Settings:
                 "listen_host": self.compute.listen_host,
                 "listen_port": self.compute.listen_port,
             },
+            "shortcuts": {"enabled": self.shortcuts.enabled},
             "subtitle": copy.deepcopy(self.subtitle),
             "ui": copy.deepcopy(self.ui),
         }
@@ -895,6 +910,15 @@ def _parse_speakers(data: Mapping[str, Any]) -> SpeakerSettings:
     )
 
 
+def _parse_shortcuts(data: Mapping[str, Any]) -> ShortcutSettings:
+    """`shortcuts`：缺少時用預設值（開）。新段落有預設值，不升 schema。"""
+    default = ShortcutSettings()
+    section = _section(data, "shortcuts", ("enabled",))
+    return ShortcutSettings(
+        enabled=_boolean(section.get("enabled", default.enabled), "shortcuts.enabled")
+    )
+
+
 def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
     """`compute`：缺少時用預設值（本機、不接受連線）。新段落有預設值，不升 schema。"""
     default = ComputeSettings()
@@ -1090,6 +1114,7 @@ _TOP_LEVEL = (
     "furigana",
     "speakers",
     "compute",
+    "shortcuts",
     "subtitle",
     "ui",
 )
@@ -1112,6 +1137,7 @@ def _parse(data: Mapping[str, Any]) -> Settings:
         furigana=_parse_furigana(data),
         speakers=_parse_speakers(data),
         compute=_parse_compute(data),
+        shortcuts=_parse_shortcuts(data),
         subtitle=_parse_opaque(data, "subtitle"),
         ui=_parse_opaque(data, "ui"),
     )

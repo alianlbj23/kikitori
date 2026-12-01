@@ -276,13 +276,18 @@
 
 | 快速鍵 | 動作 | 處理 |
 |---|---|---|
-| Ctrl+Alt+K（macOS ⌘+Option+K） | 切換滑鼠穿透 | Rust 直接切換 |
-| Ctrl+Alt+J（macOS ⌘+Option+J） | 切換「顯示翻譯」 | Rust 送 `shortcut://action`（`"toggle_translation"`）給主視窗，主視窗用與開關相同的流程（引擎未就緒或切換中時忽略） |
-| Ctrl+Alt+U（macOS ⌘+Option+U） | 清除字幕 | Rust 清空 OBS 文字檔並廣播 `overlay://clear`，字幕視窗清空畫面；字幕紀錄不受影響 |
-| Ctrl+Alt+R（macOS ⌘+Option+R） | 請對方再說一次（v0.3 G3） | Rust 送 `shortcut://action`（`"say_again"`）給主視窗；只有口譯 session 執行中時，主視窗以 `overlay_notice {text, lang}` 讓字幕視窗用**對方的語言**顯示固定的「可以請你再說一次嗎？」5 秒（`src/locales/phrases/say-again.ts`，20 種語言，不呼叫翻譯）；不記進字幕紀錄 |
-| Ctrl+Alt+P（macOS ⌘+Option+P） | 暫停字幕（G6） | Rust 送 `overlay://action`（`"pause_subtitles"`）給字幕視窗：凍結目前畫面並顯示「已暫停」小標，再按一次恢復並立刻跳到最新；引擎、字幕紀錄、OBS 照常 |
-| Ctrl+Alt+H（macOS ⌘+Option+H） | 顯示最近字幕（G6） | Rust 送 `overlay://action`（`"show_history"`）給字幕視窗：以最近 10 句完整字幕（`lib/recent.ts`）取代畫面上的字幕 8 秒，或到再按一次為止 |
+| Ctrl+Alt+K（macOS ⌃⌥K） | 切換滑鼠穿透 | Rust 直接切換 |
+| Ctrl+Alt+J（macOS ⌃⌥J） | 切換「顯示翻譯」 | Rust 送 `shortcut://action`（`"toggle_translation"`）給主視窗，主視窗用與開關相同的流程（引擎未就緒或切換中時忽略） |
+| Ctrl+Alt+U（macOS ⌃⌥U） | 清除字幕 | Rust 清空 OBS 文字檔並廣播 `overlay://clear`，字幕視窗清空畫面；字幕紀錄不受影響 |
+| Ctrl+Alt+R（macOS ⌃⌥R） | 請對方再說一次（v0.3 G3） | Rust 送 `shortcut://action`（`"say_again"`）給主視窗；只有口譯 session 執行中時，主視窗以 `overlay_notice {text, lang}` 讓字幕視窗用**對方的語言**顯示固定的「可以請你再說一次嗎？」5 秒（`src/locales/phrases/say-again.ts`，20 種語言，不呼叫翻譯）；不記進字幕紀錄 |
+| Ctrl+Alt+P（macOS ⌃⌥P） | 暫停字幕（G6） | Rust 送 `overlay://action`（`"pause_subtitles"`）給字幕視窗：凍結目前畫面並顯示「已暫停」小標，再按一次恢復並立刻跳到最新；引擎、字幕紀錄、OBS 照常 |
+| Ctrl+Alt+H（macOS ⌃⌥H） | 顯示最近字幕（G6） | Rust 送 `overlay://action`（`"show_history"`）給字幕視窗：以最近 10 句完整字幕（`lib/recent.ts`）取代畫面上的字幕 8 秒，或到再按一次為止 |
 
+- **macOS 用 ⌃⌥（Control＋Option）**，Windows／Linux 是 Ctrl+Alt（`overlay.rs` 的 `shortcut!` 巨集，依 `target_os` 在編譯時決定；`keys` 字串照樣給介面：Mac 是 `Control+Alt+K`，其他是 `CommandOrControl+Alt+K`）。不用 ⌘⌥：全域註冊會從所有 App 搶走 ⌘⌥H（系統的「隱藏其他」）與 Chrome 的 ⌘⌥J／⌘⌥U。⌃⌥ 是 VoiceOver 的 VO 鍵，所以要能關掉（下一點）。介面在 Mac 應顯示「⌃⌥K」而不是「Control+Alt+K」（主線 T6）。`global-hotkey` 在 macOS 用 Carbon `RegisterEventHotKey`，不需要輔助使用權限（待實機確認）。
+- **關閉全域快速鍵**（v0.5）：設定 `shortcuts.enabled`（預設 `true`；引擎只保存、驗證布林，`config/settings.py` 的 `ShortcutSettings`）。套用由主視窗呼叫 Tauri 指令 `shortcuts_set_enabled {enabled}`（權限 `allow-shortcuts-set-enabled`，只給主視窗）：`false` 時 `unregister_all()` 放掉這個 App 註冊的全部組合、每個 `registered` 變成 `false`；`true` 時重新註冊（已經是開的就不做事）。回傳並廣播 `OverlaySnapshot`，多一個 `shortcuts_enabled`（啟動時 `true`）。介面契約（主線 WP2 實作開關）：
+  1. 讀到設定後（`settings.get`、引擎重連）呼叫一次 `shortcuts_set_enabled(settings.shortcuts.enabled)`；Rust 在啟動時一律先註冊（還不知道設定），所以設定為關時有一小段時間是開的。
+  2. 使用者切換開關：`settings.set {"shortcuts": {"enabled": x}}` 成功後再呼叫 `shortcuts_set_enabled(x)`。
+  3. `shortcuts_enabled == false` 時字幕紀錄頁的快速鍵說明改成「全域快速鍵已關閉（設定頁可打開）」，不要顯示成「已被其他程式占用」。
 - 都用 `tauri-plugin-global-shortcut` 註冊；任何一個註冊失敗（被其他程式占用）只記 log、在 `OverlaySnapshot.shortcuts` 標 `registered: false`，字幕紀錄頁的說明改為「已被其他程式占用，無法使用」，不影響其他快速鍵。
 - 選 J／U 而不是 T／C：GNOME 的 Ctrl+Alt+T 是開終端機、Ctrl+Alt+L 是鎖定畫面；波蘭文等鍵盤的 AltGr（= Ctrl+Alt）加 C／E／L／S／X 會打出字母。R／P／H 同樣避開波蘭文（A C E L N O S X Z）、德文（Q E M）與法文 AZERTY（E）的 AltGr 字母。
 - 設定頁「字幕」區塊的「重設字幕視窗位置」（G6）：`overlay_reset_position` 把字幕視窗移回主螢幕（找不到時用目前所在的螢幕），預設大小 960×200（乘以縮放比例、不超過螢幕），水平置中、離下緣留螢幕高度的 1/10，並顯示出來；解決視窗留在已拔掉的螢幕上找不回來的問題。
@@ -354,7 +359,7 @@
 - 原文與譯文的 `<span>` 都有 `lang` 與 `dir="auto"`：阿拉伯語由右到左；無空白的語言（ja、zh、th）靠 `overflow-wrap` 換行，泰文用 `break-word`（由瀏覽器找字詞邊界）。
 - 句數：顯示最新 `max_lines` 句（1–3），依閱讀節奏換句與淡出（見「閱讀節奏」）；位置依設定貼齊視窗下緣或上緣。「清除字幕」快速鍵（`overlay://clear`）清空畫面。
 - 移動與縮放：非穿透模式下，滑鼠移上去會出現淡框、上方把手（「拖曳移動」與「隱藏」）、右下角縮放把手；拖曳視窗任何地方可移動（`startDragging`），拖曳右下角可縮放（`startResizeDragging`）。空視窗顯示放置提示。
-- 滑鼠穿透：`set_ignore_cursor_events`。可從主視窗開關或全域快速鍵 **Ctrl+Alt+K**（macOS ⌘+Option+K）切換；穿透時隱藏所有框線與提示。程式啟動時一律為非穿透，避免使用者找不到視窗。
+- 滑鼠穿透：`set_ignore_cursor_events`。可從主視窗開關或全域快速鍵 **Ctrl+Alt+K**（macOS ⌃⌥K）切換；穿透時隱藏所有框線與提示。程式啟動時一律為非穿透，避免使用者找不到視窗。
 - 記住位置與大小：`tauri-plugin-window-state`（位置、大小、最大化；不記可見性）。
 - 字幕視窗只能接收事件、移動／縮放自己、隱藏自己，不能控制引擎（見權限）。
 
@@ -400,7 +405,7 @@
 | `bridge://state` | `{phase: starting|ready|restarting|stopped|failed, detail, restarts, command, source, info}` |
 | `shortcut://action` | 只送給主視窗：`"toggle_translation"`（全域快速鍵） |
 | `overlay://clear` | 「清除字幕」快速鍵；字幕視窗清空畫面（payload `null`） |
-| `overlay://state` | `{style, click_through, visible, shortcut, shortcut_registered, locale, show_translation, shortcuts}`（`shortcuts`：`[{action, keys, registered}]`，三個快速鍵；舊版 Rust 沒有時前端當作空清單）（`locale` 在主視窗送出前是 `null`；`show_translation` 在主視窗送出前是 `true`，舊版 Rust 沒有這個欄位時前端也當作 `true`） |
+| `overlay://state` | `{style, click_through, visible, shortcut, shortcut_registered, locale, show_translation, shortcuts, shortcuts_enabled}`（`shortcuts_enabled`：設定 `shortcuts.enabled` 最後一次套用的值，啟動時 `true`；舊版 Rust 沒有時前端當作 `true`）（`shortcuts`：`[{action, keys, registered}]`，三個快速鍵；舊版 Rust 沒有時前端當作空清單）（`locale` 在主視窗送出前是 `null`；`show_translation` 在主視窗送出前是 `true`，舊版 Rust 沒有這個欄位時前端也當作 `true`） |
 
 前端（`src/lib/validate.ts`）再驗證一次所有事件與指令結果；不合格的 payload 記錄後丟棄。指令錯誤統一為 `{kind: engine|timeout|disconnected|invalid_input, …}`，由 `describeError` 轉成介面語言的說明。
 
@@ -491,7 +496,7 @@ npm run tauri dev
 - **透明視窗**：Windows（WebView2）已確認。macOS 需要 `macOSPrivateApi: true`（已開，代表不能上架 Mac App Store）。Linux（WebKitGTK）需要合成器（compositor）：X11 容器實測（Xvfb、WebKitGTK 2.52）沒有合成器時字幕視窗是黑底不透明、會蓋住後面的視窗；開了 picom（xrender）就真的透明。Wayland 待實機確認。
 - **置頂**：macOS 全螢幕播放的影片位於獨立 Space，可能蓋過字幕視窗（已設 `visibleOnAllWorkspaces`，仍需實測）；Wayland 不允許應用程式自行置頂，GNOME 上可能無效。
 - **滑鼠穿透**：Windows／macOS 由系統支援；Linux X11 可用，Wayland 依合成器而定。
-- **全域快速鍵**：X11 容器實測 Ctrl+Alt+K（xdotool 送出）可切換滑鼠穿透；同一個按鍵已被其他程式（例如另一個 kikitori）佔用時 UI 正確改提示用開關。Wayland 下 `global-hotkey` 可能無法註冊；macOS 可能要求輔助使用權限。
+- **全域快速鍵**：X11 容器實測 Ctrl+Alt+K（xdotool 送出）可切換滑鼠穿透；同一個按鍵已被其他程式（例如另一個 kikitori）佔用時 UI 正確改提示用開關。Wayland 下 `global-hotkey` 可能無法註冊。macOS 改用 ⌃⌥，`global-hotkey` 用 Carbon `RegisterEventHotKey`，照理不需要輔助使用權限；是否與 VoiceOver 或其他 App 衝突待實機確認（可在設定關掉全域快速鍵）。
 - **無邊框縮放**：右下角把手用 `startResizeDragging`；Linux 部分視窗管理員不支援。
 - **字型**：macOS／Linux 會改用蘋方、Hiragino、Noto CJK。沒有任何 CJK 字型的 Linux（例如精簡安裝只有 DejaVu）整個介面會變成豆腐方塊（容器實測），所以 deb 以 Recommends 建議 `fonts-noto-cjk`；AppImage 不帶字型，靠系統安裝。
 - **表單控制項**：WebKitGTK 以原生外觀畫 `<select>`、不套用 CSS 背景色；深色底上的選單要設 `color-scheme: dark`（側欄的聲音來源選單就是這樣修的）。

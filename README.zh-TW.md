@@ -8,7 +8,7 @@ kikitori 聽你電腦正在播放的聲音（或麥克風），即時辨識成�
 主要情境是**看日語 VTuber 直播**（有 BGM、遊戲音效、直播用語），模型推薦與參數都依本專案的實測調整過；
 20 種語言之間的其他組合也能用。
 
-- 平台：Windows 10/11 x64（主要驗證平台）、Linux x64。macOS（Apple Silicon）還沒有在實機上測試，暫時不提供安裝檔。
+- 平台：Windows 10/11 x64（主要驗證平台）、Linux x64、macOS 14 以上 Apple Silicon（Preview：尚未在實機驗證；不支援 Intel Mac）
 - 授權：MIT（各模型另有授權，見「授權」）
 - 目前版本：0.3.1（[更新內容](docs/release-notes/v0.3.1.md)）
 
@@ -66,7 +66,8 @@ kikitori 會自動偵測並套用，下表只是讓你知道會拿到什麼。�
 | NVIDIA 不到 4 GB | base | small | qwen3.5:4b |
 | 沒有 NVIDIA GPU，RAM ≥ 16 GB、5 核以上 | base（CPU） | small（CPU） | qwen3.5:4b |
 | 沒有 NVIDIA GPU，RAM 較少或 4 核以下 | tiny（CPU） | base（CPU） | qwen3.5:4b |
-| Mac（Apple Silicon） | base（CPU） | small（CPU） | 依統一記憶體大小（16 GB 為 qwen3.5:9b） |
+| Mac（Apple Silicon）8 GB | tiny（CPU） | base（CPU） | 建議交給另一台電腦翻譯或只顯示原文（qwen3.5:4b 可以執行，但播放影片時會大量使用虛擬記憶體） |
+| Mac（Apple Silicon）16 GB 以上 | base（CPU） | small（CPU） | qwen3.5:9b |
 
 - 精度 int8_float16 與 float16 的辨識品質實測相同（差異不顯著），只是顯示記憶體約減半；與翻譯模型共用顯示卡時，kikitori 優先讓翻譯模型用大一級的。
 - 辨識模型下載量：large-v3-turbo 1.62 GB、large-v3 3.09 GB、small 487 MB、base 148 MB、tiny 78 MB。翻譯模型：qwen3.5:9b 約 6.6 GB、qwen3.5:4b 約 3.3 GB。
@@ -79,6 +80,7 @@ kikitori 會自動偵測並套用，下表只是讓你知道會拿到什麼。�
 ## 開始使用
 
 1. 從 [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) 下載安裝檔（各平台的安裝提示寫在 Release 頁面：未簽章的 SmartScreen／Gatekeeper 警告、Linux 的 fuse3 與字型）。
+   - macOS：先把 kikitori 拖到「應用程式」再從那裡開（否則自動更新會失敗）。第一次開啟時 macOS 15 以上會說無法驗證 kikitori：選「完成」，再到「系統設定 → 隱私權與安全性」按「強制打開」。Mac 的語音辨識只用 CPU；第一次使用後 kikitori 會顯示實測的速度。
 2. 要翻譯的話，安裝 [Ollama](https://ollama.com/download) 並讓它在背景執行。kikitori 偵測不到時會提示「安裝 Ollama」或改用「只顯示原文」。
 3. 開啟 kikitori。第一次啟動會依硬體自動套用推薦組合。
 4. 在設定頁的「語言」選收聽語言與字幕語言。選擇後只會顯示推薦組合與下載大小，**不會立刻下載**。
@@ -122,12 +124,12 @@ kikitori 把字幕視窗目前的句子覆寫到 `文件/kikitori/obs/subtitle.t
 
 | Windows／Linux | macOS | 動作 |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | 切換字幕視窗的滑鼠穿透 |
-| Ctrl+Alt+J | ⌘+Option+J | 切換「顯示翻譯」 |
-| Ctrl+Alt+U | ⌘+Option+U | 清除字幕視窗（與 OBS 文字檔）；字幕紀錄不受影響 |
-| Ctrl+Alt+P | ⌘+Option+P | 暫停／恢復字幕視窗；字幕紀錄照常 |
-| Ctrl+Alt+H | ⌘+Option+H | 在字幕視窗暫時顯示最近 10 句 |
-| Ctrl+Alt+R | ⌘+Option+R | 口譯時在字幕視窗用對方的語言顯示「請再說一次」 |
+| Ctrl+Alt+K | ⌃+Option+K | 切換字幕視窗的滑鼠穿透 |
+| Ctrl+Alt+J | ⌃+Option+J | 切換「顯示翻譯」 |
+| Ctrl+Alt+U | ⌃+Option+U | 清除字幕視窗（與 OBS 文字檔）；字幕紀錄不受影響 |
+| Ctrl+Alt+P | ⌃+Option+P | 暫停／恢復字幕視窗；字幕紀錄照常 |
+| Ctrl+Alt+H | ⌃+Option+H | 在字幕視窗暫時顯示最近 10 句 |
+| Ctrl+Alt+R | ⌃+Option+R | 口譯時在字幕視窗用對方的語言顯示「請再說一次」 |
 
 被其他程式占用的快速鍵會在字幕紀錄頁標示「無法使用」，不影響其他快速鍵。Linux Wayland 可能完全無法註冊全域快速鍵。
 

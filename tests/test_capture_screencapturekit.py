@@ -15,6 +15,7 @@ from kikitori.capture.errors import (
     CaptureError,
     DeviceLostError,
     PermissionDeniedError,
+    ScreenRecordingPermissionError,
 )
 
 AUDIO = 1
@@ -108,6 +109,7 @@ class DecodeTest(unittest.TestCase):
 class ErrorMappingTest(unittest.TestCase):
     def test_user_declined_is_permission_denied(self) -> None:
         err = backend.map_ns_error(-3801, "The user declined TCCs")
+        self.assertIsInstance(err, ScreenRecordingPermissionError)
         self.assertIsInstance(err, PermissionDeniedError)
         self.assertIn("Screen Recording", str(err))
 

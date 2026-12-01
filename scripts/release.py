@@ -59,12 +59,12 @@ LATEST_NOTES_MAX_CHARS = 4_000
 Mode = Literal["publish", "dry-run", "skip"]
 Platform = Literal["windows", "linux", "macos"]
 PLATFORMS: tuple[Platform, ...] = ("windows", "linux", "macos")
-RELEASED_PLATFORMS: tuple[Platform, ...] = ("windows", "linux")
+RELEASED_PLATFORMS: tuple[Platform, ...] = ("windows", "linux", "macos")
 """發布到 Release 頁面、附件與 `latest.json` 的平台。
 
-macOS 沒有在實機上驗證過，2026-11-09 起暫停發布（使用者決定）：它的建置、`collect` 與冒煙測試
-程式都保留，`ci`（test.yml／app.yml）照常在 macOS 上檢查；恢復時把 "macos" 加回這裡，並在
-`.github/workflows/release.yml` 的 build matrix 加回 macos。"""
+macOS 曾在 2026-11-09 暫停發布（沒有在實機上驗證過）；v0.5 起恢復，但 Release 說明與 README
+標「Preview：尚未在實機驗證」（`release_notes()` 的 macOS 一節）。要再暫停時把 "macos" 從這裡
+拿掉，並在 `.github/workflows/release.yml` 的 build matrix 拿掉 macos。"""
 
 
 class ReleaseError(RuntimeError):
@@ -589,12 +589,14 @@ def release_notes(product: str, version: str, tag: str, root: Path = ROOT) -> st
     tips = [
         '- **Windows**: the installer has no Authenticode signature, so SmartScreen shows "Windows protected your PC". Choose "More info → Run anyway".',
     ]
+    mac_section = ""
     if "macos" in RELEASED_PLATFORMS:
         dmg = _asset_name_ending("macos", ".dmg", product, version)
-        rows.append(f"| macOS Apple Silicon | `{dmg}` |")
+        rows.append(f"| macOS 14+ Apple Silicon (Preview) | `{dmg}` |")
         tips.append(
-            f'- **macOS**: there is no Apple Developer ID signature or notarization (only an ad-hoc signature), so Gatekeeper blocks the first launch. Drag {product} into Applications and open it once, then go to "System Settings → Privacy & Security", find {product} near the bottom and click "Open Anyway" (since macOS 15, right-click "Open" no longer skips the check). Advanced users can instead run `xattr -dr com.apple.quarantine /Applications/{product}.app`. Later automatic updates do not show this warning again.'
+            f'- **macOS**: drag {product} into the Applications folder first and open it from there (opened straight from the DMG or Downloads, macOS runs it from a read-only temporary location and automatic updates fail). There is no Apple Developer ID signature or notarization (only an ad-hoc signature), so Gatekeeper blocks the first launch: since macOS 15 the dialog says Apple could not verify {product} and only offers "Done" or "Move to Trash". Choose "Done", then go to "System Settings → Privacy & Security", find {product} near the bottom and click "Open Anyway" (right-click "Open" no longer skips the check). Advanced users can instead run `xattr -dr com.apple.quarantine /Applications/{product}.app`. Later automatic updates do not show this warning again.'
         )
+        mac_section = _MACOS_PREVIEW.format(product=product)
     tips += [
         f'- **Linux AppImage**: first run `chmod +x {appimage}`. libfuse2 is not needed, but `/dev/fuse` and `fusermount` are (Debian/Ubuntu package `fuse3`, usually installed on desktops). If you see "Cannot mount AppImage, please check your FUSE setup.", install `fuse3`, or run it without mounting: `./{appimage} --appimage-extract-and-run` (it extracts itself on every launch, so it starts more slowly).',
         f"- **Linux deb**: `sudo apt install ./{deb}`.",
@@ -611,6 +613,22 @@ An installed {product} checks for updates automatically when it starts (`latest.
 ## Installing
 
 {tip_lines}
+{mac_section}"""
+
+
+_MACOS_PREVIEW = """
+## macOS (Preview)
+
+The macOS version has not been verified on a real Mac yet: it is built and tested only on GitHub's macOS machines. Please report anything that does not work.
+
+- Needs macOS 14 Sonoma or later on Apple Silicon (M1 or later). Intel Macs are not supported.
+- On a Mac, speech recognition runs on the CPU (there is no NVIDIA GPU); translation with Ollama uses the Mac's GPU. {product} measures the real speed during your first session and shows it on the Models page; until then it only judges by memory.
+- System sound needs the "Screen & System Audio Recording" permission (only audio is recorded) and interpreter mode needs "Microphone". If a permission is on but there is no sound after an update, turn it off and on again.
+
+| Mac memory | Live subtitles | Final subtitles | Translation |
+|---|---|---|---|
+| 8 GB | tiny | base | Better on another computer (compute host or translation server), or show the original text only; qwen3.5:4b runs but the Mac starts swapping while a video plays |
+| 16 GB or more | base | small | qwen3.5:9b on this Mac |
 """
 
 

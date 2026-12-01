@@ -258,6 +258,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
     }
   },
   "pipeline": {"partial_interval_ms": 700, "no_speech_threshold": 0.6, "context_lines": 3, "asr_prompt_context": true},
+  "shortcuts": {"enabled": true},
   "subtitle": {},
   "ui": {}
 }
@@ -293,6 +294,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `pipeline.no_speech_threshold` | 數字，[0, 1] |
 | `pipeline.context_lines` | 整數，[0, 10] |
 | `pipeline.asr_prompt_context` | 布林 |
+| `shortcuts` | 物件，只能有 `enabled`（布林，預設 **true**）：是否註冊全域快速鍵（`ui.md`「全域快速鍵」）。引擎只保存；主視窗讀到後呼叫 Tauri 的 `shortcuts_set_enabled`。缺少時用預設值，**不升 schema** |
 | `subtitle` | 任意 JSON 物件，引擎不解讀、原樣保存給 UI（字型、位置、顏色…）；巢狀 ≤ 5 層、序列化後 ≤ 16 KiB、不得有 NaN／Infinity |
 | `ui` | UI 自己的狀態，限制與 `subtitle` 相同、引擎不解讀。目前只有 `dismissed_recommendations`（「不要再提醒」過的推薦指紋，最多 10 個，見 `settings.preview_recommendation`）。schema 2 之後新增、有預設值 `{}`，**不升 schema**（與 `keep_warm_secs` 相同） |
 
@@ -335,6 +337,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `device_not_found` | 裝置 id 格式錯誤或不存在 |
 | `capture_unavailable` | 這台機器無法擷取（`BackendUnavailableError`） |
 | `capture_error`／`permission_denied`／`device_lost` | `devices.list`／`session.start` 的其他擷取錯誤 |
+| `screen_recording_permission_denied`／`microphone_permission_denied` | 權限被拒且分得出是哪一種（`capture.md`「權限被拒」；macOS 依錯誤碼開對應的系統設定頁） |
 | `unknown_model` | `models.download` 的模型不在清單中（ASR id 或 `gpu-runtime`）；`models.delete` 的模型不是 registry 內的 ASR 模型（含 `gpu-runtime`） |
 | `model_not_downloaded` | `models.delete`：模型沒有下載完成（只有續傳殘留也算沒下載）。也是 `session.start` 的 `status error` code |
 | `model_in_use` | `models.delete`：模型正被使用——執行中或載入中的 session（含已停止、載入執行緒還沒結束的），或同一個 ASR 模型的下載正在進行（下載的登記在送出最後的 `download_progress` `done`／`error` **之前**撤銷，收到 `done` 後立即刪除不會得到這個錯誤） |
@@ -354,8 +357,8 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | 方法 | 參數 | 結果 |
 |---|---|---|
 | `engine.info` | — | `{"name": "kikitori-engine", "version", "protocol_version": 1, "platform": "windows"\|"macos"\|"linux"\|<其他>, "machine", "python_version", "fake": bool}` |
-| `hardware.detect`（背景） | — | `{"hardware": HardwareInfo, "recommendation": ModelCombination}`，形狀見下方與 `hardware.md`；一律重新偵測 |
-| `models.list`（背景） | — | `{"asr": [...], "gpu_runtime": {...}, "translation": {...}}`，見下方 |
+| `hardware.detect`（背景） | — | `{"hardware": HardwareInfo, "recommendation": ModelCombination, "speed": [...]}`，形狀見下方與 `hardware.md`；一律重新偵測。`speed` 是這台的實測速度（`hardware.md`「效能告知與速度校正」） |
+| `models.list`（背景） | — | `{"asr": [...], "gpu_runtime": {...}, "translation": {...}}`，見下方；`asr[*].speed` 是這台會用的裝置與精度上「已實測／尚未實測」 |
 | `models.download` | `{"model": <ASR id>}` 或 `{"model": "gpu-runtime", "accept_license": true}` | `{"model", "started": true}`；在背景下載，進度以 `download_progress` 事件回報 |
 | `models.validate`（背景） | `{"settings"?: 部分設定物件}` | `{"ok": bool, "errors": [訊息], "warnings": [訊息]}`（訊息為 `{code, params, message}`，見 `hardware.md`「訊息碼」） |
 | `models.pull_translation`（背景） | `{"model": 翻譯模型名稱}` | `{"model", "started": true}`；翻譯伺服器是 Ollama 時在背景下載，進度以 `download_progress`（`kind: "translation"`）回報 |
@@ -467,7 +470,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
   開裝置失敗、引擎結束）**之前**停止並 join（送出與停止共用一把鎖），所以結束狀態之後不會再有這個 session 的 `metrics`。例外：送出卡住（stdout
   管線塞滿）超過 `METRICS_JOIN_TIMEOUT = 1.0` 秒時記 warning 後不再等，那一則可能落在結束狀態之後（UI 依 `session_id` 忽略）；pipeline 已結束時執行緒也會
   自己結束（不會遺留）。載入中（`loading`）不送。`latency_ms_median` 為 null 表示還沒有完整字幕。`EngineServer(metrics_interval=…)` 可改間隔（測試用）。
-- `status error` 的 `code`：`model_not_downloaded`、`unknown_model`、`translation_model_missing`（`data: {"models": [...]}`，見 `session.start`）、`device_not_found`、`permission_denied`、`device_lost`、`capture_unavailable`、`capture_error`、`pipeline_error`、`load_error`。session 執行中的錯誤依 `Pipeline.error`：擷取錯誤（`CaptureError` 子類別，例如錄音中拔掉 USB 裝置的 `DeviceLostError`）用與 `session.start` 相同的擷取 code，其他是 `pipeline_error`。明確指定 `asr.device="cuda"` 而同一行程 CUDA 曾失敗時，asr 丟出的 `RuntimeError` 訊息（要求重啟引擎）原樣放在 `load_error` 的 `detail`。
+- `status error` 的 `code`：`model_not_downloaded`、`unknown_model`、`translation_model_missing`（`data: {"models": [...]}`，見 `session.start`）、`device_not_found`、`permission_denied`、`screen_recording_permission_denied`、`microphone_permission_denied`、`device_lost`、`capture_unavailable`、`capture_error`、`pipeline_error`、`load_error`。session 執行中的錯誤依 `Pipeline.error`：擷取錯誤（`CaptureError` 子類別，例如錄音中拔掉 USB 裝置的 `DeviceLostError`）用與 `session.start` 相同的擷取 code，其他是 `pipeline_error`。明確指定 `asr.device="cuda"` 而同一行程 CUDA 曾失敗時，asr 丟出的 `RuntimeError` 訊息（要求重啟引擎）原樣放在 `load_error` 的 `detail`。
 - `download_progress` 節流：每 0.25 秒或每 1% 最多一筆；開始（0）與結束（`done`／`error`）一定送。`kind`（Milestone 13 新增）分辨同名的 ASR 模型與翻譯模型：`asr`（`models.download` 的 ASR 模型）、`gpu_runtime`（`model` 為 `"gpu-runtime"`）、`translation`（`models.pull_translation`）。
 - `log`：`kikitori` logger 的 INFO 以上同時寫 stderr 與 `log` 事件（訊息由各模組產生，翻譯模組已遮蔽金鑰；引擎自己不記錄設定中的環境變數值）。
 - `subtitle`／`status` 帶 `session_id`，UI 可丟掉舊 session 的遲到事件。`state`、`code`、`session_id`、`error` 是相對架構規格的**新增欄位**（只增不改）。

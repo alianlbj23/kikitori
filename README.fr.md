@@ -10,7 +10,7 @@ La reconnaissance vocale (Whisper) et la traduction (Ollama en local) s’exécu
 Le cas d’usage principal est **regarder des lives de VTubers en japonais** (avec BGM, effets sonores de jeux et vocabulaire propre aux lives) ; les modèles recommandés et les paramètres ont été réglés d’après les mesures de ce projet.
 Toute autre combinaison entre les 20 langues fonctionne aussi.
 
-- Plateformes : Windows 10/11 x64 (principale plateforme testée), Linux x64. macOS (Apple Silicon) n’a pas encore été testé sur un vrai Mac : aucun programme d’installation macOS n’est proposé pour le moment.
+- Plateformes : Windows 10/11 x64 (principale plateforme testée), Linux x64, macOS 14 ou ultérieur sur Apple Silicon (Preview : pas encore vérifié sur un vrai Mac ; les Mac Intel ne sont pas pris en charge)
 - Licence : MIT (les modèles ont leurs propres licences, voir « Licence »)
 - Version actuelle : 0.3.1 ([notes de version](docs/release-notes/v0.3.1.md))
 
@@ -68,7 +68,8 @@ kikitori les détecte et les applique automatiquement ; le tableau sert seulemen
 | NVIDIA moins de 4 Go | base | small | qwen3.5:4b |
 | Pas de GPU NVIDIA, RAM ≥ 16 Go, 5 cœurs ou plus | base (CPU) | small (CPU) | qwen3.5:4b |
 | Pas de GPU NVIDIA, moins de RAM ou 4 cœurs ou moins | tiny (CPU) | base (CPU) | qwen3.5:4b |
-| Mac (Apple Silicon) | base (CPU) | small (CPU) | Selon la taille de la mémoire unifiée (qwen3.5:9b avec 16 Go) |
+| Mac (Apple Silicon), 8 Go | tiny (CPU) | base (CPU) | Mieux sur un autre ordinateur, ou originaux seulement (qwen3.5:4b fonctionne, mais le Mac swappe beaucoup pendant la lecture d’une vidéo) |
+| Mac (Apple Silicon), 16 Go ou plus | base (CPU) | small (CPU) | qwen3.5:9b |
 
 - D’après nos mesures, les précisions int8_float16 et float16 donnent la même qualité de reconnaissance (différence non significative), mais int8_float16 utilise environ moitié moins de VRAM ; quand la carte graphique est partagée avec le modèle de traduction, kikitori préfère laisser le modèle de traduction prendre une taille au-dessus.
 - Taille de téléchargement des modèles de reconnaissance : large-v3-turbo 1,62 Go, large-v3 3,09 Go, small 487 Mo, base 148 Mo, tiny 78 Mo. Modèles de traduction : qwen3.5:9b environ 6,6 Go, qwen3.5:4b environ 3,3 Go.
@@ -81,6 +82,7 @@ kikitori les détecte et les applique automatiquement ; le tableau sert seulemen
 ## Prise en main
 
 1. Téléchargez l’installateur depuis [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) (les consignes d’installation de chaque plateforme figurent sur la page de la Release : avertissements SmartScreen/Gatekeeper dus à l’absence de signature, fuse3 et polices sous Linux).
+   - macOS : glissez d’abord kikitori dans Applications et ouvrez-le depuis là (sinon les mises à jour automatiques échouent). Au premier lancement, macOS 15 ou ultérieur indique qu’il n’a pas pu vérifier kikitori : fermez ce message, puis cliquez sur « Ouvrir quand même » (Open Anyway) dans Réglages Système → Confidentialité et sécurité. Sur un Mac, la reconnaissance vocale n’utilise que le processeur ; kikitori affiche la vitesse mesurée après votre première session.
 2. Pour traduire, installez [Ollama](https://ollama.com/download) et laissez-le tourner en arrière-plan. Si kikitori ne le détecte pas, il propose « Installer Ollama » ou « N’afficher que l’original ».
 3. Ouvrez kikitori. Au premier lancement, la combinaison recommandée pour votre matériel est appliquée automatiquement.
 4. Dans « Langues » sur la page Paramètres, choisissez la langue écoutée et la langue des sous-titres. Ce choix affiche seulement la combinaison recommandée et la taille de téléchargement ; **rien n’est téléchargé tout de suite**.
@@ -124,12 +126,12 @@ Aucun port réseau n’est ouvert, il n’y a donc pas de méthode passant par u
 
 | Windows / Linux | macOS | Action |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | Basculer « Laisser passer les clics » pour la fenêtre des sous-titres |
-| Ctrl+Alt+J | ⌘+Option+J | Basculer « Afficher la traduction » |
-| Ctrl+Alt+U | ⌘+Option+U | Effacer la fenêtre des sous-titres (et le fichier texte pour OBS) ; la transcription n’est pas affectée |
-| Ctrl+Alt+P | ⌘+Option+P | Mettre en pause / reprendre la fenêtre des sous-titres ; la transcription continue normalement |
-| Ctrl+Alt+H | ⌘+Option+H | Afficher un instant les 10 dernières phrases dans la fenêtre des sous-titres |
-| Ctrl+Alt+R | ⌘+Option+R | En interprétation, afficher « Pouvez-vous répéter ? » dans la langue de l’interlocuteur dans la fenêtre des sous-titres |
+| Ctrl+Alt+K | ⌃+Option+K | Basculer « Laisser passer les clics » pour la fenêtre des sous-titres |
+| Ctrl+Alt+J | ⌃+Option+J | Basculer « Afficher la traduction » |
+| Ctrl+Alt+U | ⌃+Option+U | Effacer la fenêtre des sous-titres (et le fichier texte pour OBS) ; la transcription n’est pas affectée |
+| Ctrl+Alt+P | ⌃+Option+P | Mettre en pause / reprendre la fenêtre des sous-titres ; la transcription continue normalement |
+| Ctrl+Alt+H | ⌃+Option+H | Afficher un instant les 10 dernières phrases dans la fenêtre des sous-titres |
+| Ctrl+Alt+R | ⌃+Option+R | En interprétation, afficher « Pouvez-vous répéter ? » dans la langue de l’interlocuteur dans la fenêtre des sous-titres |
 
 Un raccourci déjà pris par un autre programme est signalé comme non disponible sur la page Transcription, sans effet sur les autres raccourcis. Sous Linux avec Wayland, il est possible qu’aucun raccourci global ne puisse être enregistré.
 

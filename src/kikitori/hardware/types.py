@@ -28,12 +28,17 @@ AUTO_SOURCE = "auto"
 
 @dataclass(frozen=True)
 class CpuInfo:
-    """CPU 型號與核心數；取不到的欄位為 None。"""
+    """CPU 型號與核心數；取不到的欄位為 None。
+
+    `performance_cores` 只有 Apple Silicon 有（`hw.perflevel0.physicalcpu`，效能核數；
+    其餘是節能核）；其他平台與讀不到時 None。
+    """
 
     model: str | None
     physical_cores: int | None
     logical_cores: int | None
     architecture: str
+    performance_cores: int | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +164,7 @@ class HardwareInfo:
                 "model": self.cpu.model,
                 "physical_cores": self.cpu.physical_cores,
                 "logical_cores": self.cpu.logical_cores,
+                "performance_cores": self.cpu.performance_cores,
                 "architecture": self.cpu.architecture,
             },
             "cpu_count": self.cpu.logical_cores,

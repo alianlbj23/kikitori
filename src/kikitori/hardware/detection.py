@@ -54,7 +54,7 @@ def auto_cpu_threads() -> int:
     """設定 `asr.*_cpu_threads` 為 null（自動）時每個 ASR 模型用的 CPU 執行緒數。
 
     只偵測 CPU（不執行 nvidia-smi、不連網，毫秒等級），規則與 `recommend()` 相同：
-    `min(8, 實體核心 // 2)`；核心數未知時 0（CTranslate2 預設值）。
+    `min(8, 核心 // 2)`（Apple Silicon 只算效能核）；核心數未知時 0（CTranslate2 預設值）。
     """
     name = system.os_name(sys.platform)
     cpu, _ = system.detect_cpu(name, platform.machine())
