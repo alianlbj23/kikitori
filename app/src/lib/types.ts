@@ -11,6 +11,7 @@ import type { UiLocalePreference } from "./i18n";
 import type { EngineMessage } from "./messages";
 import type { ComputeSettings } from "./remote";
 import type { RubySpan } from "./ruby";
+import type { OverlayStatus } from "./session-health";
 
 export type Mode = "media" | "interpret";
 
@@ -241,6 +242,8 @@ export interface OverlaySnapshot {
   shortcuts: ShortcutInfo[];
   /** Names given to the speaker labels this session; index i names voice i + 1 ("" = default). */
   speaker_names: string[];
+  /** The subtitle window's status line (lib/session-health.ts); "none" hides it. */
+  status: OverlayStatus;
 }
 
 export interface DeviceInfo {

@@ -55,6 +55,7 @@ import {
   type UnpairRole,
 } from "./remote";
 import { parseAppliedRecommendation, parseSettingsResult, type SettingsResult } from "./settings";
+import type { OverlayStatus } from "./session-health";
 import {
   asCommandError,
   parseAbout,
@@ -277,6 +278,10 @@ export const api = {
   /** Hands the overlay this session's speaker names (index i names voice i + 1; speaker-labels.md). */
   async overlaySetSpeakerNames(names: string[]): Promise<OverlaySnapshot> {
     return parseOverlaySnapshot(await invoke("overlay_set_speaker_names", { names }));
+  },
+  /** The subtitle window's status line (lib/session-health.ts); Rust keeps it for a reopened window. */
+  async overlaySetStatus(status: OverlayStatus): Promise<OverlaySnapshot> {
+    return parseOverlaySnapshot(await invoke("overlay_set_status", { status }));
   },
   /** Shows `text` (in language `lang`) on the overlay for a few seconds (G3). */
   async overlayNotice(text: string, lang: string): Promise<void> {

@@ -52,7 +52,6 @@ export const ko: Messages = {
   "nav.settings": "설정",
   "engine.restart": "엔진 다시 시작",
   "engine.failedNotice": "엔진을 시작할 수 없습니다: {reason}",
-  "engine.log": "엔진 알림: {message}",
   // ------------------------------------------------------------ engine message codes (hardware.md; params localized in lib/messages.ts)
   "engine.asr_gpu":
     "{gpu_name}(VRAM {vram_mb}MiB): 실시간 자막에 {fast_model}, 최종 번역에 {final_model} 사용({compute_type})",
@@ -767,7 +766,6 @@ export const ko: Messages = {
   "metrics.latencyHelp": "한 문장을 다 말한 뒤 최종 자막이 나올 때까지의 시간(최근 몇 문장의 중앙값)",
   "metrics.backlog": "인식이 따라가지 못하고 있습니다. 여러 문장이 최종 자막을 기다리는 중입니다. '모델' 페이지에서 더 작은 모델로 바꿔 보세요.",
   "metrics.openModels": "모델 페이지로",
-  "metrics.noAudio": "15초 동안 소리가 들어오지 않았습니다. 오디오 소스가 맞는지, 영상이 재생 중인지, 마이크가 음소거되지 않았는지 확인하세요.",
   "metrics.bgm": "배경 음악이나 게임 효과음이 커서 말소리를 덮고 있어 인식이 나빠질 수 있습니다. 가능하면 영상이나 게임의 배경 음량을 줄여 주세요.",
   "asr.diskUse": "디스크 {size} 사용",
   "asr.delete": "삭제",
@@ -1068,7 +1066,6 @@ export const ko: Messages = {
   "modeBar.serve": "처리 호스트 모드: {detail}",
   "modeBar.linkConnected": "연결됨",
   "modeBar.linkReconnecting": "다시 연결 중",
-  "modeBar.linkOffline": "연결 안 됨",
   // ------------------------------------------------------------ shared UI foundations (v0.5 WP0: notices, field status)
   "notice.details": "Details",
   "notice.engineError": "The recognition engine reported an error; subtitles may be affected.",
@@ -1078,4 +1075,27 @@ export const ko: Messages = {
   "fieldStatus.retry": "Retry",
   "fieldStatus.announceSaved": "Saved \"{field}\"",
   "fieldStatus.announceFailed": "\"{field}\" was not saved: {reason}",
+  // ------------------------------------------------------------ start flow, subtitle window status, notices (v0.5 WP1a/1b)
+  "start.starting": "Starting…",
+  "start.stopping": "Stopping…",
+  "start.note.engineStarting": "Starting the recognition engine…",
+  "start.note.engineFailed": "The recognition engine is not running.",
+  "start.note.downloading": "Downloading the models this needs; subtitles start by themselves when it is done.",
+  "start.note.remoteNotConfigured": "Choose which computer does the work first.",
+  "start.note.remoteNotPaired": "This computer is not paired with {host} yet.",
+  "start.action.pair": "Pair",
+  "engine.interrupted": "The subtitle engine stopped unexpectedly and was restarted. Press Start to continue.",
+  "transcript.break": "— Subtitles interrupted —",
+  "overlay.status.loading": "Loading…",
+  "overlay.status.interrupted": "Subtitles stopped (press Start in the main window)",
+  "overlay.status.behind": "Falling behind (load too high)",
+  "noAudio.title": "No sound is coming in",
+  "noAudio.body": "Make sure the video is playing and not muted, and that the right sound source is chosen. This goes away by itself once there is sound.",
+  "noAudio.changeSource": "Change sound source",
+  "modeBar.linkStandby": "Connects when you start",
+  "modeBar.linkConnecting": "Connecting…",
+  "nav.suggestions": {
+    other: "{count} suggestions",
+  },
+  "suggestions.heading": "Suggestions for this computer",
 };

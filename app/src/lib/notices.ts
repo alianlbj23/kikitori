@@ -23,6 +23,7 @@
 
 import { t, tp, type MessageParams, type PluralKey, type StringKey } from "./i18n";
 import type { Timers } from "./session-end";
+import type { NotesBlock } from "./update-notes";
 
 // ---------------------------------------------------------------- texts
 
@@ -132,6 +133,12 @@ export interface NoticeInput {
   readonly actions?: readonly NoticeAction[];
   /** Collapsed "詳細資料" under the text (e.g. the engine's own words, which are not translated). */
   readonly details?: NoticeText;
+  /**
+   * Release notes under an update offer (collapsed 「看看更新了什麼」). The blocks come
+   * from the network and are drawn with text nodes only (lib/update-notes.ts); the
+   * summary is ours and follows the interface language.
+   */
+  readonly notes?: readonly NotesBlock[];
   /** Default: true for `confirm`, false otherwise. Errors never close by themselves. */
   readonly autoDismiss?: boolean;
   /** Pages where this notice is not shown (e.g. the GPU reminder on the models page). */
@@ -245,7 +252,10 @@ export class NoticeStore {
    * Changes the text (or tag) of a shown notice in place: position, buttons and
    * focus stay (progress updates). Returns false when it is gone.
    */
-  update(idOrKey: string, patch: { readonly text?: NoticeText; readonly details?: NoticeText; readonly tag?: string }): boolean {
+  update(
+    idOrKey: string,
+    patch: { readonly text?: NoticeText; readonly details?: NoticeText; readonly tag?: string },
+  ): boolean {
     const current = this.get(idOrKey) ?? this.byKey(idOrKey);
     if (!current) return false;
     const next: Notice = { ...current, ...patch };
@@ -328,12 +338,18 @@ export class NoticeStore {
     this.expiryTimers.delete(id);
   }
 
-  /** Over the limit: drop the oldest confirmations (never errors, never the one just added). */
+  /**
+   * Over the limit: drop the oldest confirmations that would close by themselves
+   * anyway. Never errors, never the one just added, and never a confirmation
+   * that waits for a decision (autoDismiss false: an update offer, "cannot keep
+   * up", "reconnecting"): its owner would not show it again. The bar scrolls
+   * when only those are left.
+   */
   private evict(justAdded: string): void {
     for (;;) {
       const bar = this.items.filter((n) => n.kind !== "suggestion");
       if (bar.length <= this.maxBar) return;
-      const oldest = [...bar].reverse().find((n) => n.kind === "confirm" && n.id !== justAdded);
+      const oldest = [...bar].reverse().find((n) => n.kind === "confirm" && n.autoDismiss && n.id !== justAdded);
       if (!oldest) return;
       this.remove(oldest.id, "evicted");
     }
@@ -382,6 +398,8 @@ export interface NoticeView {
   readonly role: "alert" | null;
   readonly text: string;
   readonly details: string | null;
+  /** Release notes: the collapsed section's label in the current language, and the blocks. */
+  readonly notes: { readonly summary: string; readonly blocks: readonly NotesBlock[] } | null;
   readonly actions: readonly { readonly id: string; readonly label: string }[];
 }
 
@@ -393,6 +411,7 @@ export function noticeView(notice: Notice, tr: Translator = DEFAULT_TRANSLATOR):
     role: notice.kind === "error" ? "alert" : null,
     text: resolveText(notice.text, tr),
     details: notice.details ? resolveText(notice.details, tr) : null,
+    notes: notice.notes?.length ? { summary: tr.t("update.showNotes"), blocks: notice.notes } : null,
     actions: (notice.actions ?? []).map((a) => ({ id: a.id, label: resolveText(a.label, tr) })),
   };
 }
@@ -427,6 +446,7 @@ export const REPORTED_ENGINE_LOGS: readonly RegExp[] = [
   // download_progress carries the failure (and the models page / start panel show it).
   /^download of \S+ failed$/,
   /^download of \S+: protocol output closed$/,
+  /^cannot report the (?:completion|failure) of \S+: protocol output closed$/,
   // The session's status event carries a remote_* code. Logged at warning level today (warnings never
   // reach the bar anyway); listed so raising it to error would not start a duplicate notice.
   /^cannot use the compute host: /,

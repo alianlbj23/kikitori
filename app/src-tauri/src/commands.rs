@@ -18,7 +18,9 @@ use crate::connection::RequestError;
 use crate::engine::{BridgeStatus, EngineBridge, third_party_licenses_dir};
 use crate::obs::{ObsContent, ObsOutput, ObsStatus};
 use crate::output::{self, OutputFolder};
-use crate::overlay::{MAX_LOCALE_LEN, OVERLAY_LABEL, OverlaySnapshot, OverlayState, OverlayStyle};
+use crate::overlay::{
+    MAX_LOCALE_LEN, OVERLAY_LABEL, OverlaySnapshot, OverlayState, OverlayStatus, OverlayStyle,
+};
 
 type CmdResult<T> = Result<T, RequestError>;
 
@@ -1212,6 +1214,20 @@ pub fn overlay_set_show_translation(
 ) -> OverlaySnapshot {
     overlay.set_show_translation(enabled);
     obs.set_show_translation(enabled);
+    broadcast_overlay(&app, &overlay);
+    overlay.snapshot()
+}
+
+/// Sets the subtitle window's status line (loading, stopped, cannot keep up);
+/// the main window decides it from the session and its metrics
+/// (lib/session-health.ts). An unknown value is rejected by deserialization.
+#[tauri::command]
+pub fn overlay_set_status(
+    app: AppHandle,
+    overlay: State<'_, OverlayState>,
+    status: OverlayStatus,
+) -> OverlaySnapshot {
+    overlay.set_status(status);
     broadcast_overlay(&app, &overlay);
     overlay.snapshot()
 }

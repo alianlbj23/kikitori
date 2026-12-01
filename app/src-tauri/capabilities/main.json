@@ -57,6 +57,7 @@
     "allow-overlay-set-locale",
     "allow-overlay-set-speaker-names",
     "allow-overlay-set-show-translation",
+    "allow-overlay-set-status",
     "allow-overlay-notice",
     "allow-overlay-reset-position",
     "allow-update-check",

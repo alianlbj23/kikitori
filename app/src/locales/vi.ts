@@ -50,7 +50,6 @@ export const vi: Messages = {
   "nav.settings": "Cài đặt",
   "engine.restart": "Khởi động lại engine",
   "engine.failedNotice": "Không thể khởi động engine: {reason}",
-  "engine.log": "Thông báo từ engine: {message}",
   // ------------------------------------------------------------ engine message codes (hardware.md; params localized in lib/messages.ts)
   "engine.asr_gpu":
     "{gpu_name} ({vram_mb} MiB VRAM): {fast_model} cho phụ đề trực tiếp, {final_model} cho phụ đề hoàn chỉnh ({compute_type})",
@@ -799,7 +798,6 @@ export const vi: Messages = {
   "metrics.latencyHelp": "Thời gian từ lúc nói xong một câu đến khi có phụ đề hoàn chỉnh (trung vị của vài câu gần nhất)",
   "metrics.backlog": "Nhận dạng không theo kịp: nhiều câu vẫn đang chờ phụ đề hoàn chỉnh. Hãy cân nhắc mô hình nhỏ hơn ở trang Mô hình.",
   "metrics.openModels": "Mở trang Mô hình",
-  "metrics.noAudio": "Đã 15 giây không nhận được âm thanh. Hãy kiểm tra nguồn âm thanh đã chọn đúng, video đang phát hoặc micrô không bị tắt tiếng.",
   "metrics.bgm": "Nhạc nền hoặc âm thanh game đang lấn át giọng nói nên nhận dạng có thể kém đi. Nếu được, hãy giảm âm lượng nền của video hoặc game.",
   "asr.diskUse": "{size} trên đĩa",
   "asr.delete": "Xóa",
@@ -1100,7 +1098,6 @@ export const vi: Messages = {
   "modeBar.serve": "Chế độ máy xử lý: {detail}",
   "modeBar.linkConnected": "Đã kết nối",
   "modeBar.linkReconnecting": "Đang kết nối lại",
-  "modeBar.linkOffline": "Chưa kết nối",
   // ------------------------------------------------------------ shared UI foundations (v0.5 WP0: notices, field status)
   "notice.details": "Details",
   "notice.engineError": "The recognition engine reported an error; subtitles may be affected.",
@@ -1110,4 +1107,27 @@ export const vi: Messages = {
   "fieldStatus.retry": "Retry",
   "fieldStatus.announceSaved": "Saved \"{field}\"",
   "fieldStatus.announceFailed": "\"{field}\" was not saved: {reason}",
+  // ------------------------------------------------------------ start flow, subtitle window status, notices (v0.5 WP1a/1b)
+  "start.starting": "Starting…",
+  "start.stopping": "Stopping…",
+  "start.note.engineStarting": "Starting the recognition engine…",
+  "start.note.engineFailed": "The recognition engine is not running.",
+  "start.note.downloading": "Downloading the models this needs; subtitles start by themselves when it is done.",
+  "start.note.remoteNotConfigured": "Choose which computer does the work first.",
+  "start.note.remoteNotPaired": "This computer is not paired with {host} yet.",
+  "start.action.pair": "Pair",
+  "engine.interrupted": "The subtitle engine stopped unexpectedly and was restarted. Press Start to continue.",
+  "transcript.break": "— Subtitles interrupted —",
+  "overlay.status.loading": "Loading…",
+  "overlay.status.interrupted": "Subtitles stopped (press Start in the main window)",
+  "overlay.status.behind": "Falling behind (load too high)",
+  "noAudio.title": "No sound is coming in",
+  "noAudio.body": "Make sure the video is playing and not muted, and that the right sound source is chosen. This goes away by itself once there is sound.",
+  "noAudio.changeSource": "Change sound source",
+  "modeBar.linkStandby": "Connects when you start",
+  "modeBar.linkConnecting": "Connecting…",
+  "nav.suggestions": {
+    other: "{count} suggestions",
+  },
+  "suggestions.heading": "Suggestions for this computer",
 };

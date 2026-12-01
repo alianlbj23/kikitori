@@ -23,7 +23,7 @@ function input(compute: Partial<ComputeSettings>, over: Partial<ModeBarInput> = 
     compute: { ...DEFAULT_COMPUTE, ...compute },
     host: null,
     rttMs: null,
-    sessionActive: false,
+    session: "idle",
     reconnecting: false,
     serveHeadline: "",
     ...over,
@@ -77,26 +77,30 @@ describe("mode bar", () => {
 
   it("names the compute host's card and the latency while connected", () => {
     const connected = modeBarView(
-      input({ mode: "remote", host: "10.0.0.2" }, { host, rttMs: 3.4, sessionActive: true }),
+      input({ mode: "remote", host: "10.0.0.2" }, { host, rttMs: 3.4, session: "running" }),
     );
     expect(connected.text).toBe("使用運算主機：GTX 1080 Ti・11 GB・延遲 3 ms");
     expect([connected.link, connected.linkText]).toEqual(["connected", "已連線"]);
     // Before connecting: the card (or the address) without a latency.
     const idle = modeBarView(input({ mode: "remote", host: "10.0.0.2" }, { host, rttMs: 3 }));
     expect(idle.text).toBe("使用運算主機：GTX 1080 Ti・11 GB");
-    expect(idle.linkText).toBe("未連線");
+    expect([idle.link, idle.linkText]).toEqual(["standby", "開始時連線"]);
     expect(modeBarView(input({ mode: "remote", host: "10.0.0.2", port: 47200 })).text).toBe(
       "使用運算主機：10.0.0.2:47200",
     );
     expect(modeBarView(input({ mode: "remote" })).text).toBe("使用運算主機：還沒設定");
   });
 
-  it("shows the link state", () => {
-    expect(linkState(false, false)).toBe("offline");
-    expect(linkState(false, true)).toBe("offline");
-    expect(linkState(true, false)).toBe("connected");
-    expect(linkState(true, true)).toBe("reconnecting");
-    const reconnecting = modeBarView(input({ mode: "remote", host: "h" }, { sessionActive: true, reconnecting: true, rttMs: 5 }));
+  it("shows the link state (R7): standby, connecting while loading, connected once running", () => {
+    expect(linkState("idle", false)).toBe("standby");
+    expect(linkState("error", false)).toBe("standby");
+    expect(linkState("idle", true)).toBe("standby");
+    expect(linkState("loading", false)).toBe("connecting");
+    expect(linkState("running", false)).toBe("connected");
+    expect(linkState("running", true)).toBe("reconnecting");
+    const connecting = modeBarView(input({ mode: "remote", host: "h" }, { session: "loading", rttMs: 5 }));
+    expect([connecting.link, connecting.linkText, connecting.text]).toEqual(["connecting", "連線中…", "使用運算主機：h"]);
+    const reconnecting = modeBarView(input({ mode: "remote", host: "h" }, { session: "running", reconnecting: true, rttMs: 5 }));
     expect([reconnecting.link, reconnecting.linkText, reconnecting.text]).toEqual([
       "reconnecting",
       "重新連線中",

@@ -1,0 +1,27 @@
+{
+  "_comment": "Engine `log` events as the engine sends them: level + message from the logging calls named in `source` (engine/io.py EventLogHandler sends record.getMessage(), no traceback). `expect`: where the main window puts them (lib/notice-catalog.ts engineLogNotice). Messages quoted in the UI audit (findings-rail R5, findings-transcript T9, findings-models M2) are marked `seen`.",
+  "lines": [
+    { "level": "error", "message": "download of large-v3-turbo failed", "source": "engine/server.py:1150 logger.exception", "seen": "findings-transcript T9, findings-models M2", "expect": "diagnostics" },
+    { "level": "error", "message": "download of gpu-runtime failed", "source": "engine/server.py:1150 logger.exception", "expect": "diagnostics" },
+    { "level": "error", "message": "download of base: protocol output closed", "source": "engine/server.py:1147", "expect": "diagnostics" },
+    { "level": "error", "message": "cannot report the failure of small: protocol output closed", "source": "engine/server.py:1161", "expect": "diagnostics" },
+    { "level": "warning", "message": "cannot use the compute host: the compute host 192.168.8.236:47200 did not answer (timed out)", "source": "engine/server.py:1408", "seen": "findings-rail R5", "expect": "diagnostics" },
+    { "level": "error", "message": "loading session 3 failed", "source": "engine/server.py:1317 logger.exception", "expect": "diagnostics" },
+    { "level": "error", "message": "starting session 4 failed", "source": "engine/server.py:1369 logger.exception", "expect": "diagnostics" },
+    { "level": "error", "message": "starting remote session 5 failed", "source": "engine/server.py:1424 logger.exception", "expect": "diagnostics" },
+    { "level": "error", "message": "cannot start audio capture: [WinError -2147023728] Element not found", "source": "engine/server.py:1365", "expect": "diagnostics" },
+    { "level": "error", "message": "audio capture failed (CaptureError): the device was unplugged", "source": "capture/threaded.py:168", "expect": "diagnostics" },
+    { "level": "error", "message": "pipeline failed", "source": "pipeline/pipeline.py:868", "expect": "diagnostics" },
+    { "level": "error", "message": "session 2: protocol output closed", "source": "engine/server.py:1375", "expect": "diagnostics" },
+    { "level": "error", "message": "models.download: protocol output closed", "source": "engine/deferred.py:133", "expect": "diagnostics" },
+    { "level": "error", "message": "metrics: protocol output closed", "source": "engine/events.py:286", "expect": "diagnostics" },
+    { "level": "error", "message": "protocol output closed; shutting down", "source": "engine/server.py:355", "expect": "diagnostics" },
+    { "level": "warning", "message": "translation failed: TranslationError: cannot reach the translation server at http://127.0.0.1:11434", "source": "pipeline/pipeline.py:581", "expect": "diagnostics" },
+    { "level": "warning", "message": "keep-warm request to the translation server failed: ConnectError: [WinError 10061] No connection could be made because the target machine actively refused it", "source": "pipeline/keep_warm.py:187", "expect": "diagnostics" },
+    { "level": "error", "message": "cannot save settings: [Errno 28] No space left on device", "source": "engine/server.py:599", "expect": "notify" },
+    { "level": "error", "message": "cannot turn furigana off after deleting it: [Errno 13] Permission denied: 'settings.json'", "source": "engine/server.py:914", "expect": "notify" },
+    { "level": "error", "message": "method models.list failed", "source": "engine/server.py:390 logger.exception", "expect": "notify" },
+    { "level": "error", "message": "cannot read this computer's remote identity: [Errno 2] No such file or directory: 'identity.pem'", "source": "engine/remote_service.py:279", "expect": "notify" },
+    { "level": "info", "message": "loading base (int8, cpu)", "source": "asr/whisper.py", "expect": "diagnostics" }
+  ]
+}

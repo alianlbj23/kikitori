@@ -14,7 +14,10 @@
  * still being heard fades only the part of the original and of the
  * translation that may change (`lib/stable.ts`); its newly appeared characters
  * fade in and the line never gets shorter until its final arrives
- * (`lib/fresh.ts`, docs/specs/v0.3-features.md G2).
+ * (`lib/fresh.ts`, docs/specs/v0.3-features.md G2). A one-line status
+ * (loading, subtitles stopped, falling behind) comes with the snapshot: the
+ * main window decides it (`lib/session-health.ts`), since only it sees the
+ * engine's metrics.
  */
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -45,6 +48,7 @@ import {
   type SubtitleLine,
   type SubtitleState,
 } from "../lib/subtitles";
+import { overlayStatusKey, type OverlayStatus } from "../lib/session-health";
 import { speakerLabels, voiceColor, voiceLabels } from "../lib/speaker";
 import type { OverlayNotice, OverlaySnapshot, OverlayStyle, ShortcutAction, Speaker } from "../lib/types";
 
@@ -57,6 +61,7 @@ const pausedBadge = byId("paused");
 const historyPanel = byId("history");
 const historyLines = byId("history-lines");
 const noticeBox = byId("notice");
+const statusLine = byId("status-line");
 const appWindow = getCurrentWindow();
 /** Matches the CSS fade-out of `.lines.is-fading`. */
 const FADE_MS = 400;
@@ -89,6 +94,8 @@ let historyTimer: number | undefined;
 let noticeTimer: number | undefined;
 /** G7: which utterance first showed each word with furigana (this session). */
 let rubyOwners = new Map<string, number>();
+/** The status line the main window decided (loading, stopped, falling behind). */
+let lineStatus: OverlayStatus = "none";
 
 function applyStyle(next: OverlayStyle): void {
   style = next;
@@ -165,6 +172,7 @@ function resetScreen(next: SubtitleState): void {
 /** Re-labels the overlay and its window title in the current locale. */
 function relabel(): void {
   applyStatic(document);
+  renderStatusLine();
   const title = t("overlay.title");
   document.title = title;
   // 字幕視窗沒有標題列，但標題會出現在工作切換、螢幕閱讀器等地方。
@@ -191,6 +199,21 @@ function applySnapshot(s: OverlaySnapshot): void {
   frame.classList.toggle("is-interactive", !clickThrough);
   applyStyle(s.style);
   if (namesChanged) render();
+  if (s.status !== lineStatus) {
+    lineStatus = s.status;
+    renderStatusLine();
+  }
+}
+
+/**
+ * One line for whoever watches only this window: subtitles are loading, they
+ * stopped (press 開始 in the main window) or cannot keep up. Hidden otherwise.
+ */
+function renderStatusLine(): void {
+  const key = overlayStatusKey(lineStatus);
+  statusLine.hidden = key === null;
+  statusLine.dataset.status = lineStatus;
+  statusLine.textContent = key ? t(key) : "";
 }
 
 /** "You" / "Them" in front of a line whose speaker changed (G3); colour is not the only cue. */

@@ -52,7 +52,6 @@ export const th: Messages = {
   "nav.settings": "การตั้งค่า",
   "engine.restart": "รีสตาร์ทเอนจิน",
   "engine.failedNotice": "ไม่สามารถเริ่มเอนจินได้: {reason}",
-  "engine.log": "ข้อความจากเอนจิน: {message}",
   // ------------------------------------------------------------ engine message codes (hardware.md; params localized in lib/messages.ts)
   "engine.asr_gpu":
     "{gpu_name} ({vram_mb} MiB VRAM): {fast_model} สำหรับคำบรรยายสด และ {final_model} สำหรับคำบรรยายฉบับสมบูรณ์ ({compute_type})",
@@ -796,7 +795,6 @@ export const th: Messages = {
   "metrics.latencyHelp": "เวลาตั้งแต่พูดจบประโยคจนถึงคำบรรยายฉบับสมบูรณ์ (ค่ามัธยฐานของไม่กี่ประโยคล่าสุด)",
   "metrics.backlog": "การรู้จำตามไม่ทัน: มีหลายประโยคที่ยังรอคำบรรยายฉบับสมบูรณ์ ลองเปลี่ยนเป็นโมเดลที่เล็กกว่าในหน้าโมเดล",
   "metrics.openModels": "ไปหน้าโมเดล",
-  "metrics.noAudio": "ไม่มีเสียงเข้ามา 15 วินาทีแล้ว โปรดตรวจสอบว่าเลือกแหล่งเสียงถูกต้อง วิดีโอกำลังเล่นอยู่ หรือไมโครโฟนไม่ได้ปิดเสียง",
   "metrics.bgm": "เพลงประกอบหรือเสียงในเกมดังจนกลบเสียงพูด การรู้จำเสียงอาจแย่ลง ถ้าทำได้ ให้ลดเสียงพื้นหลังของวิดีโอหรือเกม",
   "asr.diskUse": "ใช้พื้นที่ {size}",
   "asr.delete": "ลบ",
@@ -1097,7 +1095,6 @@ export const th: Messages = {
   "modeBar.serve": "โหมดโฮสต์ประมวลผล: {detail}",
   "modeBar.linkConnected": "เชื่อมต่อแล้ว",
   "modeBar.linkReconnecting": "กำลังเชื่อมต่อใหม่",
-  "modeBar.linkOffline": "ไม่ได้เชื่อมต่อ",
   // ------------------------------------------------------------ shared UI foundations (v0.5 WP0: notices, field status)
   "notice.details": "Details",
   "notice.engineError": "The recognition engine reported an error; subtitles may be affected.",
@@ -1107,4 +1104,27 @@ export const th: Messages = {
   "fieldStatus.retry": "Retry",
   "fieldStatus.announceSaved": "Saved \"{field}\"",
   "fieldStatus.announceFailed": "\"{field}\" was not saved: {reason}",
+  // ------------------------------------------------------------ start flow, subtitle window status, notices (v0.5 WP1a/1b)
+  "start.starting": "Starting…",
+  "start.stopping": "Stopping…",
+  "start.note.engineStarting": "Starting the recognition engine…",
+  "start.note.engineFailed": "The recognition engine is not running.",
+  "start.note.downloading": "Downloading the models this needs; subtitles start by themselves when it is done.",
+  "start.note.remoteNotConfigured": "Choose which computer does the work first.",
+  "start.note.remoteNotPaired": "This computer is not paired with {host} yet.",
+  "start.action.pair": "Pair",
+  "engine.interrupted": "The subtitle engine stopped unexpectedly and was restarted. Press Start to continue.",
+  "transcript.break": "— Subtitles interrupted —",
+  "overlay.status.loading": "Loading…",
+  "overlay.status.interrupted": "Subtitles stopped (press Start in the main window)",
+  "overlay.status.behind": "Falling behind (load too high)",
+  "noAudio.title": "No sound is coming in",
+  "noAudio.body": "Make sure the video is playing and not muted, and that the right sound source is chosen. This goes away by itself once there is sound.",
+  "noAudio.changeSource": "Change sound source",
+  "modeBar.linkStandby": "Connects when you start",
+  "modeBar.linkConnecting": "Connecting…",
+  "nav.suggestions": {
+    other: "{count} suggestions",
+  },
+  "suggestions.heading": "Suggestions for this computer",
 };

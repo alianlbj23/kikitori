@@ -251,6 +251,21 @@ pub struct ShortcutInfo {
     pub registered: bool,
 }
 
+/// The subtitle window's one-line status (lib/session-health.ts `OverlayStatus`):
+/// someone watching only that window learns that subtitles are loading, stopped
+/// without the user, or cannot keep up. `None` hides the line. The main window
+/// decides it (it alone sees the engine's metrics) and sends it with
+/// `overlay_set_status`; unknown values are rejected when deserializing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayStatus {
+    #[default]
+    None,
+    Loading,
+    Interrupted,
+    Behind,
+}
+
 /// Snapshot sent to windows (`overlay_get_state` and `overlay://state`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OverlaySnapshot {
@@ -276,6 +291,8 @@ pub struct OverlaySnapshot {
     /// `voice` `i + 1`, and an empty string (or a missing entry) means the
     /// default "Speaker N".
     pub speaker_names: Vec<String>,
+    /// The status line ([`OverlayStatus`]).
+    pub status: OverlayStatus,
 }
 
 #[derive(Debug)]
@@ -288,6 +305,7 @@ struct Inner {
     locale: Option<String>,
     show_translation: bool,
     speaker_names: Vec<String>,
+    status: OverlayStatus,
 }
 
 /// Checks speaker names: at most [`MAX_SPEAKER_NAMES`] of at most
@@ -357,6 +375,7 @@ impl Default for OverlayState {
             // window sends the saved value.
             show_translation: true,
             speaker_names: Vec::new(),
+            status: OverlayStatus::None,
         }))
     }
 }
@@ -385,7 +404,12 @@ impl OverlayState {
                 })
                 .collect(),
             speaker_names: s.speaker_names.clone(),
+            status: s.status,
         })
+    }
+
+    pub fn set_status(&self, status: OverlayStatus) {
+        self.with(|s| s.status = status);
     }
 
     pub fn set_speaker_names(&self, names: Vec<String>) -> Result<(), String> {
@@ -627,6 +651,31 @@ mod tests {
         assert_eq!(json["show_translation"], serde_json::json!(false));
         state.set_show_translation(true);
         assert!(state.snapshot().show_translation);
+    }
+
+    #[test]
+    fn status_starts_hidden_follows_the_main_window_and_rejects_unknown_values() {
+        let state = OverlayState::default();
+        assert_eq!(state.snapshot().status, OverlayStatus::None);
+        let json = serde_json::to_value(state.snapshot()).unwrap();
+        assert_eq!(json["status"], serde_json::json!("none"));
+        state.set_status(OverlayStatus::Interrupted);
+        assert_eq!(state.snapshot().status, OverlayStatus::Interrupted);
+        // Survives the other settings (they are set by different commands).
+        state.set_show_translation(false);
+        state.set_click_through(true);
+        assert_eq!(state.snapshot().status, OverlayStatus::Interrupted);
+        for (text, status) in [
+            ("\"none\"", OverlayStatus::None),
+            ("\"loading\"", OverlayStatus::Loading),
+            ("\"interrupted\"", OverlayStatus::Interrupted),
+            ("\"behind\"", OverlayStatus::Behind),
+        ] {
+            assert_eq!(serde_json::from_str::<OverlayStatus>(text).unwrap(), status);
+        }
+        for bad in ["\"Loading\"", "\"exploded\"", "1", "null", "\"\""] {
+            assert!(serde_json::from_str::<OverlayStatus>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -15,7 +15,10 @@
  * end-of-session auto-save wait (`lib/glossary.ts`, `lib/metrics.ts`,
  * `lib/model-delete.ts`, `lib/session-end.ts`). Remote compute (the rail's
  * "運算位置", both settings sections and the pairing dialog) keeps its rules in
- * `lib/remote.ts`.
+ * `lib/remote.ts`. Notices are data (`lib/notices.ts`, built by
+ * `lib/notice-catalog.ts`) drawn by `main/notice-bar.ts`; whether 開始 can be
+ * pressed, the start race and the subtitle window's status line live in
+ * `lib/start-readiness.ts`, `lib/session-start.ts` and `lib/session-health.ts`.
  */
 
 import { getVersion } from "@tauri-apps/api/app";
@@ -290,9 +293,43 @@ import type {
   Settings,
   ShortcutAction,
 } from "../lib/types";
-import { autoDismiss } from "../lib/auto-dismiss";
+import { busyButton, isAriaDisabled } from "../lib/busy-button";
+import {
+  NOTICE_KEYS,
+  downloadDoneNotice,
+  downloadFailedNotice,
+  engineFailedNotice,
+  engineInterruptedNotice,
+  engineLogNotice,
+  failureNotice,
+  gpuReminderNotice,
+  offerNotice,
+  savedFileNotice,
+  sessionErrorNotice,
+  updateDownloadingNotice,
+  updateFailedNotice,
+  updateInstalledNotice,
+  updateOfferNotice,
+  updateProgressText,
+} from "../lib/notice-catalog";
+import { NoticeStore, msg, raw, type NoticeAction, type NoticeInput, type NoticeText } from "../lib/notices";
+import {
+  interruptedByBridge,
+  interruptedByStatus,
+  overlayStatus,
+  restartedMidSession,
+  type OverlayStatus,
+} from "../lib/session-health";
+import { SessionStatusSeen, runSessionStart } from "../lib/session-start";
 import { SettingsRevision } from "../lib/settings-revision";
-import { updateNotesBlocks, type NotesBlock } from "../lib/update-notes";
+import {
+  startNoteView,
+  startReadiness,
+  type StartNoteAction,
+  type StartReadiness,
+} from "../lib/start-readiness";
+import { updateNotesBlocks } from "../lib/update-notes";
+import { NoticeBar } from "./notice-bar";
 import { asCommandError } from "../lib/validate";
 import { checkForUpdate, type UpdateUi } from "./updater";
 
@@ -435,6 +472,8 @@ interface State {
   serving: ServingState;
   /** The running remote session lost its link and is reconnecting (the mode bar's dot). */
   reconnecting: boolean;
+  /** The last session's subtitles stopped without the user (T4; lib/session-health.ts); cleared by the next start. */
+  interrupted: boolean;
 }
 
 /** The second "yes" a 超出負荷 choice needs (lib/host-models.ts). */
@@ -449,6 +488,8 @@ interface HostInfoState {
   host: HostInfo | null;
   /** `error`: why, in plain words. */
   error: string | null;
+  /** `error`: the engine's code (`remote_not_paired` keeps 開始 waiting for pairing, lib/start-readiness.ts). */
+  code: string | null;
 }
 
 /** One table row; `id` keeps the row's elements when others are added or removed. */
@@ -548,7 +589,8 @@ const state: State = {
   identityReset: "idle",
   rttMs: null,
   load: emptyLoad(),
-  hostInfo: { status: "idle", host: null, error: null },
+  hostInfo: { status: "idle", host: null, error: null, code: null },
+  interrupted: false,
   hostConfirm: null,
   hostModelSaving: false,
   hostModelStatus: null,
@@ -559,10 +601,8 @@ const state: State = {
 
 /** Last engine messages for "複製診斷資訊". */
 const recentLog = new RecentLog();
-const GUIDE_NOTICE = "translation-guide";
-/** An engine warning about the translation server; the guide replaces it when it appears. */
-const TRANSLATION_LOG_NOTICE = "engine-translation-log";
-const EXPORT_NOTICE = "export";
+/** Session state the engine reported, so the reply to session.start does not overwrite it (lib/session-start.ts). */
+const statusSeen = new SessionStatusSeen();
 
 const firstRunGate = new FirstRunGate();
 
@@ -579,6 +619,8 @@ const el = {
   deviceHint: byId("device-hint"),
   start: byId<HTMLButtonElement>("start"),
   startNote: byId("start-note"),
+  startNoteText: byId("start-note-text"),
+  startNoteAction: byId<HTMLButtonElement>("start-note-action"),
   modeBar: byId("mode-bar"),
   modeIcons: Array.from(document.querySelectorAll<SVGElement>(".mode-icon")),
   modeText: byId("mode-text"),
@@ -610,6 +652,9 @@ const el = {
   } as Record<Page, HTMLElement>,
   transcript: byId<HTMLOListElement>("transcript"),
   transcriptEmpty: byId("transcript-empty"),
+  noAudio: byId("no-audio"),
+  noAudioSource: byId<HTMLButtonElement>("no-audio-source"),
+  modelsSuggestions: byId("models-suggestions"),
   overlayVisible: byId<HTMLInputElement>("overlay-visible"),
   overlayClick: byId<HTMLInputElement>("overlay-click-through"),
   showTranslation: byId<HTMLInputElement>("show-translation"),
@@ -796,78 +841,33 @@ function adoptSettings(settings: Settings, revision: number | null): Settings {
 
 // ---------------------------------------------------------------- notices
 
-interface NoticeAction {
-  label: string;
-  run: () => void;
-}
+/**
+ * Every notice of the main window (lib/notices.ts holds them as data, lib/notice-catalog.ts
+ * builds them, main/notice-bar.ts draws the bar, the 「模型」 dot and the models page card).
+ */
+const notices = new NoticeStore();
+const noticeBar = new NoticeBar(
+  notices,
+  {
+    bar: el.notices,
+    navItem: (page) => el.navItems.find((item) => item.dataset.page === page) ?? null,
+    card: (page) => (page === "models" ? el.modelsSuggestions : null),
+    heading: () => el.pages[state.page].querySelector<HTMLElement>("h1"),
+    closeText: () => ({ label: t("notice.close"), aria: t("notice.closeLabel") }),
+    detailsText: () => t("notice.details"),
+  },
+  () => ({ page: state.page, running: sessionActive() }),
+);
 
-interface NoticeOptions {
-  /** A keyed notice replaces the previous one with the same key (see `noticeFor`). */
-  key?: string;
-  /** Runs when the user closes the notice with 關閉. */
-  onClose?: () => void;
-  /** Extra content under the text (the update notes). */
-  detail?: Node;
-  /** A plain confirmation: closes itself after a few seconds (lib/auto-dismiss.ts). */
-  autoDismiss?: boolean;
-}
-
-/** Shows a dismissible message at the top of the content area; returns it. */
-function notify(
-  text: string,
-  tone: "info" | "bad" | "update" = "info",
-  actions: NoticeAction[] = [],
-  options: NoticeOptions = {},
-): HTMLElement {
-  for (const existing of Array.from(el.notices.children)) {
-    if (existing.getAttribute("data-text") === text) existing.remove();
-  }
-  if (options.key) noticeFor(options.key)?.remove();
-  const notice = h("div", { class: "notice", "data-tone": tone, "data-text": text, role: tone === "bad" ? "alert" : "status" });
-  if (options.key) notice.dataset.key = options.key;
-  // The text stays the notice's first <p>: progress updates find it with querySelector("p").
-  const body = options.detail ? h("div", { class: "notice-body" }, h("p", {}, text), options.detail) : h("p", {}, text);
-  const buttons = h("div", { class: "notice-actions" });
-  for (const action of actions) {
-    const b = h("button", { type: "button", class: "ghost" }, action.label);
-    b.addEventListener("click", action.run);
-    buttons.appendChild(b);
-  }
-  const close = h("button", { type: "button", class: "ghost", "aria-label": t("notice.closeLabel") }, t("notice.close"));
-  const timer = options.autoDismiss
-    ? autoDismiss({
-        isBeingRead: () => notice.isConnected && (notice.matches(":hover") || notice.contains(document.activeElement)),
-        dismiss: () => notice.remove(),
-      })
-    : undefined;
-  if (timer) {
-    // A full delay from the moment the reader lets go, not whatever is left of the current check.
-    notice.addEventListener("pointerleave", () => timer.restart());
-    notice.addEventListener("focusout", (e) => {
-      if (!(e.relatedTarget instanceof Node && notice.contains(e.relatedTarget))) timer.restart();
-    });
-  }
-  close.addEventListener("click", () => {
-    timer?.cancel();
-    notice.remove();
-    options.onClose?.();
-  });
-  buttons.appendChild(close);
-  replace(notice, body, buttons);
-  el.notices.prepend(notice);
-  while (el.notices.children.length > 3) el.notices.lastElementChild?.remove();
-  return notice;
-}
-
-/** The keyed notice currently shown, if any. */
-function noticeFor(key: string): HTMLElement | null {
-  return Array.from(el.notices.children).find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.key === key) ?? null;
-}
-
-/** Shows "<context>: <reason>"; `context` is a dictionary key such as `error.start`. */
+/** Shows "<context>: <reason>" as an error; `context` is a dictionary key such as `error.start`. */
 function reportError(context: StringKey, e: unknown, params?: Record<string, string>): void {
-  console.error(context, e);
-  notify(t("common.withReason", { context: t(context, params), reason: describeError(e) }), "bad");
+  console.error(context, describeError(e), e);
+  notices.add(failureNotice(context, () => describeError(e), params));
+}
+
+/** A one-line confirmation that closes by itself. */
+function confirmNotice(text: NoticeText, extra: Partial<NoticeInput> = {}): void {
+  notices.add({ kind: "confirm", text, ...extra });
 }
 
 function engineCode(e: unknown): string | null {
@@ -904,13 +904,58 @@ function setSessionState(next: EngineState, fromEngine: boolean): void {
   else if (fromEngine && !sessionActive()) sessionEnd.engineIdle();
   if (!sessionActive()) {
     // A remote session that ended cannot be reconnecting any more, and its round trip is history.
-    noticeFor(RECONNECT_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.reconnect);
     state.reconnecting = false;
     state.rttMs = null;
     state.load = emptyLoad();
   }
   state.metrics = metricsSessionState(state.metrics, next, state.sessionId);
   renderMetrics();
+  // Some notices wait while subtitles run (lib/notices.ts barNotices).
+  noticeBar.render();
+}
+
+/** 開始／停止 shows 「啟動中…」 or 「停止中…」 and keeps keyboard focus while busy (X-01, lib/busy-button.ts). */
+const startBusy = busyButton(el.start, { onIdle: () => renderStatus() });
+
+/** What 開始 can do now and why not (lib/start-readiness.ts). */
+function currentStartReadiness(): StartReadiness {
+  const c = computeSettings();
+  return startReadiness({
+    bridgePhase: state.bridge?.phase ?? null,
+    sessionActive: sessionActive(),
+    startFlowActive: startFlow.active,
+    compute: c,
+    // Another computer holds this one's GPU (compute-capacity.md 八): starting here would only fail.
+    servingOther: startBlocked(state.serving, state.remote?.server ?? null),
+    hostInfoCode: state.hostInfo.code,
+  });
+}
+
+/** The line under 開始: why it waits and, where it can be fixed here, the button that fixes it (R4/R5/T12). */
+function renderStartNote(readiness: StartReadiness): void {
+  const view = startNoteView(readiness, computeSettings());
+  el.startNote.hidden = view === null;
+  setIfChanged(el.startNoteText, "textContent", view?.text ?? "");
+  el.startNoteAction.hidden = view?.actionLabel == null;
+  setIfChanged(el.startNoteAction, "textContent", view?.actionLabel ?? "");
+  el.startNoteAction.dataset.action = readiness.action ?? "";
+}
+
+function runStartNoteAction(): void {
+  switch (el.startNoteAction.dataset.action as StartNoteAction | "") {
+    case "restart_engine":
+      void restartEngine();
+      break;
+    case "open_remote_settings":
+      void openRemoteSettings();
+      break;
+    case "pair":
+      void startClientPairing();
+      break;
+    case "":
+      break;
+  }
 }
 
 function renderStatus(): void {
@@ -926,13 +971,16 @@ function renderStatus(): void {
   const ready = engineReady();
   // While models are downloaded for a start, the start happens by itself.
   const waiting = startFlow.active;
-  // Another computer holds this one's GPU (compute-capacity.md 八): starting here would only fail.
-  const lent = !sessionActive() && computeRole(computeSettings()) === "serve" && startBlocked(state.serving, state.remote?.server ?? null);
-  el.start.disabled = !ready || state.busy || waiting || lent;
-  el.startNote.hidden = !lent;
-  setIfChanged(el.startNote, "textContent", lent ? t("serve.startBlocked") : "");
-  el.start.dataset.state = state.busy || waiting ? "busy" : sessionActive() ? "running" : "idle";
-  el.start.textContent = sessionActive() ? t("start.stop") : t("start.start");
+  const readiness = currentStartReadiness();
+  // aria-disabled, never disabled: a disabled button drops keyboard focus to <body> (X-01). While busy,
+  // busyButton owns the text and aria-disabled; it calls renderStatus again when it lets go.
+  if (!startBusy.busy) {
+    setIfChanged(el.start, "textContent", sessionActive() ? t("start.stop") : t("start.start"));
+    if (readiness.canPress) el.start.removeAttribute("aria-disabled");
+    else el.start.setAttribute("aria-disabled", "true");
+  }
+  setIfChanged(el.start.dataset, "state", state.busy || waiting ? "busy" : sessionActive() ? "running" : "idle");
+  renderStartNote(readiness);
   for (const button of el.modes) {
     const mode = button.dataset.mode as Mode;
     button.setAttribute("aria-checked", String(mode === state.mode));
@@ -942,6 +990,7 @@ function renderStatus(): void {
   radioGroups.modes?.sync();
   el.device.disabled = sessionActive() || state.busy || !ready;
   renderComputeRail();
+  renderSessionHealth();
 
   const info = state.bridge?.info;
   el.aboutEngine.textContent = info
@@ -951,19 +1000,14 @@ function renderStatus(): void {
 
 // ---------------------------------------------------------------- status bar metrics
 
-const METRICS_NOTICES: Readonly<Record<MetricsWarning, string>> = {
-  backlog: "metrics-backlog",
-  no_audio: "metrics-no-audio",
-  bgm: "metrics-bgm",
-};
-const METRICS_TEXT: Readonly<Record<MetricsWarning, StringKey>> = {
-  backlog: "metrics.backlog",
-  no_audio: "metrics.noAudio",
-  bgm: "metrics.bgm",
+/** Warnings shown as notices; "no sound" is told in the transcript itself (renderNoAudio). */
+const METRICS_NOTICES: Readonly<Record<Exclude<MetricsWarning, "no_audio">, { key: string; text: StringKey }>> = {
+  backlog: { key: "metrics-backlog", text: "metrics.backlog" },
+  bgm: { key: "metrics-bgm", text: "metrics.bgm" },
 };
 /**
- * Warnings whose notice was shown for the current occurrence. A notice pushed
- * out by newer ones (the list keeps three) is not re-added every second.
+ * Warnings whose notice was shown for the current occurrence, so one the user
+ * closed is not added again every second.
  */
 const shownMetricsWarnings = new Set<MetricsWarning>();
 let noAudioTimer: number | undefined;
@@ -1004,30 +1048,116 @@ function renderMetrics(): void {
   );
   setIfChanged(el.latency, "title", t("metrics.latencyHelp"));
 
-  for (const warning of ["backlog", "no_audio", "bgm"] as const) {
-    const key = METRICS_NOTICES[warning];
+  for (const warning of ["backlog", "bgm"] as const) {
+    const { key, text } = METRICS_NOTICES[warning];
     const show = view.warnings.includes(warning);
     if (!show) {
-      noticeFor(key)?.remove();
+      notices.removeByKey(key);
       shownMetricsWarnings.delete(warning);
       continue;
     }
     if (shownMetricsWarnings.has(warning)) continue;
     shownMetricsWarnings.add(warning);
-    const actions: NoticeAction[] =
-      warning === "backlog" ? [{ label: t("metrics.openModels"), run: () => showPage("models") }] : [];
-    notify(t(METRICS_TEXT[warning]), "info", actions, {
+    // A confirmation that waits to be read: it asks for a change, and it is shown while subtitles run.
+    notices.add({
+      kind: "confirm",
       key,
+      autoDismiss: false,
+      text: msg(text),
+      actions: warning === "backlog" ? [{ id: "models", label: msg("metrics.openModels"), run: () => void showPage("models") }] : [],
       onClose: () => {
         state.metrics = dismissMetricsWarning(state.metrics, warning);
       },
     });
   }
+  renderNoAudio(view.warnings.includes("no_audio"));
+  renderSessionHealth();
 
   window.clearTimeout(noAudioTimer);
   const due = noAudioDueAt(state.metrics, now);
   if (due !== null) noAudioTimer = window.setTimeout(renderMetrics, due - now + 50);
   renderLoad();
+}
+
+// ---------------------------------------------------------------- subtitles that stopped, no sound
+
+/** The subtitle window's status line as last sent, so it is sent only when it changes. */
+let sentOverlayStatus: OverlayStatus | null = null;
+/** Counts overlay_set_status calls: only the newest answer may update `state.overlay`. */
+let overlayStatusRequests = 0;
+
+/**
+ * The subtitle window's one-line status (loading, stopped, cannot keep up;
+ * lib/session-health.ts), pushed through Rust because only this window sees
+ * the engine's metrics.
+ */
+function renderSessionHealth(): void {
+  const status = overlayStatus({
+    sessionState: state.sessionState,
+    interrupted: state.interrupted,
+    behind: state.sessionState === "running" && state.metrics.backlogHigh,
+  });
+  if (status === sentOverlayStatus) return;
+  sentOverlayStatus = status;
+  void pushOverlayStatus(status);
+}
+
+async function pushOverlayStatus(status: OverlayStatus): Promise<void> {
+  const request = ++overlayStatusRequests;
+  try {
+    const snapshot = await api.overlaySetStatus(status);
+    if (request === overlayStatusRequests) state.overlay = snapshot;
+  } catch (e) {
+    // Only the subtitle window's status line is lost; a notice for it would repeat with every change.
+    console.error("overlay_set_status failed:", describeError(e), e);
+    recentLog.push("error", `overlay_set_status(${status}) failed: ${describeError(e)}`);
+    // Sent again by the next render (metrics arrive every second while subtitles run).
+    if (request === overlayStatusRequests) sentOverlayStatus = null;
+  }
+}
+
+/**
+ * Subtitles stopped without the user pressing 停止 (lib/session-health.ts): the
+ * transcript gets a 「— 字幕中斷 —」 row and the subtitle window says so; when
+ * the engine restarted itself (T4), an error notice offers 開始.
+ */
+function markInterrupted(restarted: boolean): void {
+  state.interrupted = true;
+  if (restarted) notices.add(engineInterruptedNotice(() => void startAgain()));
+  renderTranscript();
+  renderSessionHealth();
+}
+
+/** A new session starts: the previous interruption is history. */
+function forgetInterruption(): void {
+  notices.removeByKey(NOTICE_KEYS.engineInterrupted);
+  if (!state.interrupted) return;
+  state.interrupted = false;
+  renderTranscript();
+  renderSessionHealth();
+}
+
+/** 「開始」 in the T4 notice: starts when it can, otherwise shows 開始 and the line saying why it waits. */
+async function startAgain(): Promise<void> {
+  if (sessionActive() || isAriaDisabled(el.start)) {
+    el.start.focus();
+    return;
+  }
+  await toggleSession();
+}
+
+/** 「沒有聽到聲音」 in the transcript (lib/metrics.ts no_audio); it goes away by itself once there is sound. */
+function renderNoAudio(show: boolean): void {
+  el.noAudio.hidden = !show;
+}
+
+/**
+ * 「換聲音來源」: the source is read when a session starts, so a running one
+ * (silent anyway) is stopped first; then the menu has focus.
+ */
+async function changeSoundSource(): Promise<void> {
+  if (sessionActive()) await toggleSession();
+  if (!el.device.disabled) el.device.focus();
 }
 
 function renderModeNotes(): void {
@@ -1103,9 +1233,11 @@ async function setDevice(deviceId: string | null): Promise<void> {
 async function toggleSession(): Promise<void> {
   if (state.busy) return;
   state.busy = true;
+  const stopping = sessionActive();
+  startBusy.start(t(stopping ? "start.stopping" : "start.starting"));
   renderStatus();
   try {
-    if (sessionActive()) {
+    if (stopping) {
       await api.sessionStop();
       setSessionState("idle", false);
     } else {
@@ -1122,10 +1254,12 @@ async function toggleSession(): Promise<void> {
       await startSession();
     }
   } catch (e) {
-    if (sessionActive()) reportError("error.stop", e);
+    if (stopping) reportError("error.stop", e);
     else reportStartError(e);
   } finally {
     state.busy = false;
+    // Re-renders through onIdle once the spinner has had its minimum time.
+    startBusy.stop();
     renderStatus();
   }
 }
@@ -1136,7 +1270,11 @@ async function toggleSession(): Promise<void> {
  */
 function reportStartError(e: unknown): void {
   if (engineCode(e) === "session_active" && state.remote?.server.peer) {
-    notify(t("remote.busyServing"), "bad", [{ label: t("compute.openServeSettings"), run: () => void openServeSettings() }]);
+    notices.add({
+      kind: "error",
+      text: msg("remote.busyServing"),
+      actions: [{ id: "serve-settings", label: msg("compute.openServeSettings"), run: () => void openServeSettings() }],
+    });
     return;
   }
   reportError("error.start", e);
@@ -1187,15 +1325,24 @@ async function startSession(): Promise<void> {
   const deviceId = el.device.value === "" ? null : el.device.value;
   // A previous session still waiting for its last final is saved before its log is reset.
   sessionEnd.flush();
-  const sessionId = await api.sessionStart(state.mode, deviceId);
-  state.sessionId = sessionId;
-  state.subtitles = emptySubtitles(sessionId);
-  state.exportLog = emptySubtitles(sessionId);
-  state.sessionStartedAt = new Date();
-  state.sessionMode = state.mode;
-  // Speaker labels are numbered afresh each session, so last session's names would be wrong.
-  if (state.speakerNames.length) void setSpeakerNames([]);
-  setSessionState("loading", false);
+  await runSessionStart({
+    request: () => api.sessionStart(state.mode, deviceId),
+    seen: statusSeen,
+    adopt: (sessionId, loading) => {
+      state.sessionId = sessionId;
+      // Subtitles of this session may have arrived before the reply (lib/session-start.ts): keep them.
+      if (state.subtitles.sessionId !== sessionId) state.subtitles = emptySubtitles(sessionId);
+      if (state.exportLog.sessionId !== sessionId) state.exportLog = emptySubtitles(sessionId);
+      state.sessionStartedAt = new Date();
+      state.sessionMode = state.mode;
+      forgetInterruption();
+      // Speaker labels are numbered afresh each session, so last session's names would be wrong.
+      if (state.speakerNames.length) void setSpeakerNames([]);
+      // Only when the engine has not reported this session yet: its `running` may already be here.
+      if (loading) setSessionState("loading", false);
+    },
+  });
+  renderStatus();
   renderTranscript();
   if (state.overlay && !state.overlay.visible) {
     await setOverlayVisible(true);
@@ -1269,6 +1416,8 @@ function renderStartDownloads(): void {
 // ---------------------------------------------------------------- transcript
 
 const lineElements = new Map<number, HTMLLIElement>();
+/** 「— 字幕中斷 —」 after the last line of a session that stopped without the user (T4). */
+const transcriptBreak = h("li", { class: "utt-break" });
 
 function showsTranslation(): boolean {
   return state.settings?.translation.enabled ?? true;
@@ -1387,6 +1536,11 @@ function renderTranscript(): void {
       lineElements.delete(id);
     }
   }
+  // T4: subtitles stopped without the user; the row stays at the end until the next session.
+  if (state.interrupted && state.subtitles.lines.length > 0) {
+    setIfChanged(transcriptBreak, "textContent", t("transcript.break"));
+    if (el.transcript.lastElementChild !== transcriptBreak) el.transcript.appendChild(transcriptBreak);
+  } else transcriptBreak.remove();
   // In the serve role the 運算主機 panel takes the empty hint's place.
   el.transcriptEmpty.hidden = state.subtitles.lines.length > 0 || computeRole(computeSettings()) === "serve";
   if (nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -1449,10 +1603,9 @@ async function saveTranscript(snap: TranscriptSnapshot, format: ExportFormat, co
   return api.transcriptSave(name, exportTranscript(snap.lines, format, content, nameOf));
 }
 
-function notifySaved(text: string): void {
-  notify(text, "info", [{ label: t("export.openFolder"), run: () => void openOutputFolder("transcripts") }], {
-    key: EXPORT_NOTICE,
-  });
+/** T14: a confirmation that closes by itself and names only the file (the folder is one click away). */
+function notifySaved(what: "export.saved" | "export.savedAuto" | "glossary.exported", path: string): void {
+  notices.add(savedFileNotice(what, path, () => void openOutputFolder("transcripts")));
 }
 
 async function exportAs(format: ExportFormat): Promise<void> {
@@ -1461,7 +1614,7 @@ async function exportAs(format: ExportFormat): Promise<void> {
   try {
     const path = await saveTranscript(transcriptSnapshot(), format, exportContent());
     el.exportMenu.open = false;
-    notifySaved(t("export.saved", { path }));
+    notifySaved("export.saved", path);
   } catch (e) {
     reportError("error.export", e);
   } finally {
@@ -1479,7 +1632,7 @@ async function autoSaveTranscript(): Promise<void> {
   try {
     const srt = await saveTranscript(snap, "srt", "both");
     await saveTranscript(snap, "txt", "both");
-    notifySaved(t("export.savedAuto", { path: srt }));
+    notifySaved("export.savedAuto", srt);
   } catch (e) {
     reportError("error.autoSave", e);
   }
@@ -1830,13 +1983,17 @@ function onFuriganaDownload(p: DownloadProgressEvent): void {
   const next = afterFuriganaDownload(p, state.furiganaPendingEnable);
   if (p.state !== "downloading") state.furiganaPendingEnable = false;
   if (next === "failed") {
-    notify(t("furigana.downloadFailed", { error: p.error ?? t("common.unknownReason") }), "bad");
+    notices.add({
+      kind: "error",
+      text: msg("furigana.downloadFailed", { error: p.error ? { lazy: () => downloadErrorText(p.error) } : msg("common.unknownReason") }),
+      details: p.error ? raw(p.error) : undefined,
+    });
   }
   if (p.state === "done") {
     void refreshModels().then(async () => {
       if (next !== "enable") return;
       await setFurigana(true);
-      if (state.settings?.furigana.enabled) notify(t("furigana.ready"), "info", [], { autoDismiss: true });
+      if (state.settings?.furigana.enabled) confirmNotice(msg("furigana.ready"));
     });
   }
   renderFurigana();
@@ -1849,7 +2006,8 @@ async function deleteFuriganaDictionary(): Promise<void> {
   renderFuriganaBlock();
   try {
     const result = await api.modelsDelete(FURIGANA_DICTIONARY_ID);
-    notify(t("furigana.deleted", { size: formatBytes(result.freed_bytes) }), "info", [], { autoDismiss: true });
+    // M2/M15: the block on the models page says it too.
+    confirmNotice(msg("furigana.deleted", { size: formatBytes(result.freed_bytes) }), { hideOnPages: ["models"] });
   } catch (e) {
     reportError("error.deleteFurigana", e);
   } finally {
@@ -2085,13 +2243,17 @@ function onSpeakerDownload(p: DownloadProgressEvent): void {
   const next = afterSpeakerDownload(p, pending);
   if (p.state !== "downloading") state.speakersPending = null;
   if (next === "failed") {
-    notify(t("speakers.downloadFailed", { error: p.error ?? t("common.unknownReason") }), "bad");
+    notices.add({
+      kind: "error",
+      text: msg("speakers.downloadFailed", { error: p.error ? { lazy: () => downloadErrorText(p.error) } : msg("common.unknownReason") }),
+      details: p.error ? raw(p.error) : undefined,
+    });
   }
   if (p.state === "done") {
     void refreshModels().then(async () => {
       if (next !== "save" || pending === null) return;
       await saveSpeakers(pending);
-      if (state.settings?.speakers.enabled) notify(t("speakers.ready"), "info", [], { autoDismiss: true });
+      if (state.settings?.speakers.enabled) confirmNotice(msg("speakers.ready"));
     });
   }
   renderSpeakers();
@@ -2104,7 +2266,7 @@ async function deleteSpeakerModel(): Promise<void> {
   renderSpeakerBlock();
   try {
     const result = await api.modelsDelete(SPEAKER_MODEL_ID);
-    notify(t("speakers.deleted", { size: formatBytes(result.freed_bytes) }), "info", [], { autoDismiss: true });
+    confirmNotice(msg("speakers.deleted", { size: formatBytes(result.freed_bytes) }), { hideOnPages: ["models"] });
     // The engine turned speaker labels off with the model; read the saved settings back.
     const current = await api.settingsGet();
     adoptSettings(current.settings, current.revision);
@@ -2264,11 +2426,12 @@ async function applyRecommendation(button: HTMLButtonElement | null): Promise<vo
     const result = await api.applyRecommendation();
     showAppliedSettings(result, true);
     const r = result.recommendation;
-    notify(
-      t(sessionActive() ? "rec.appliedWhileRunning" : "rec.applied", {
+    const device = r.fast_asr.device;
+    confirmNotice(
+      msg(sessionActive() ? "rec.appliedWhileRunning" : "rec.applied", {
         fast: r.fast_asr.model,
         final: r.final_asr.model,
-        device: deviceLabel(r.fast_asr.device),
+        device: { lazy: () => deviceLabel(device) },
       }),
     );
     await offerMissingModels();
@@ -2299,17 +2462,13 @@ function showAppliedSettings(result: AppliedRecommendation, force: boolean): voi
 
 // ---------------------------------------------------------------- automatic recommendation
 
-const FIRST_RUN_NOTICE = "first-run";
-const OFFER_NOTICE = "recommendation-offer";
-const GPU_NOTICE = "gpu-reminder";
-const MISSING_NOTICE = "missing-models";
 const previews = new Latest();
 
 /** Saved settings changed: hide the offer and ignore previews still in flight. */
 function forgetPreview(): void {
   previews.invalidate();
   state.preview = null;
-  noticeFor(OFFER_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.offer);
 }
 
 /**
@@ -2319,7 +2478,7 @@ function forgetPreview(): void {
  */
 async function firstRunFlow(): Promise<void> {
   state.firstRunActive = true;
-  const reviewAction = { label: t("firstRun.review"), run: () => showPage("models") };
+  const reviewAction = { id: "review", label: msg("firstRun.review"), run: () => void showPage("models") };
   try {
     const outcome = await runFirstRun(
       {
@@ -2334,13 +2493,14 @@ async function firstRunFlow(): Promise<void> {
       case "applied":
         state.hardware = outcome.report;
         showAppliedSettings(outcome.applied, false);
-        notify(outcome.notice, "info", [reviewAction], { key: FIRST_RUN_NOTICE });
+        // lib/recommend.ts builds this sentence; WP1d replaces it with the ready-to-start checklist.
+        notices.add({ kind: "confirm", key: NOTICE_KEYS.firstRun, autoDismiss: false, text: raw(outcome.notice), actions: [reviewAction] });
         await offerMissingModels();
         break;
       case "kept_defaults":
         if (outcome.report) state.hardware = outcome.report;
         renderHardware();
-        notify(outcome.notice, "bad", [reviewAction], { key: FIRST_RUN_NOTICE });
+        notices.add({ kind: "error", key: NOTICE_KEYS.firstRun, text: raw(outcome.notice), actions: [reviewAction] });
         // A timed-out apply may still have been written: show what is saved.
         await reloadSettings();
         break;
@@ -2402,18 +2562,17 @@ function renderGpuReminder(): void {
     closed: state.gpuReminderClosed,
   });
   if (!show) {
-    noticeFor(GPU_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.gpuReminder);
     return;
   }
-  if (noticeFor(GPU_NOTICE)) return;
-  notify(
-    t("gpuReminder.text"),
-    "update",
-    [
-      { label: t("gpuReminder.open"), run: () => void openGpuRuntime() },
-      { label: t("offer.dismiss"), run: () => void dismissGpuReminder() },
-    ],
-    { key: GPU_NOTICE, onClose: () => (state.gpuReminderClosed = true) },
+  if (notices.byKey(NOTICE_KEYS.gpuReminder)) return;
+  // A suggestion: the 「模型」 dot and the models page card show it, never the notice bar (PLAN 修訂・提醒).
+  notices.add(
+    gpuReminderNotice(
+      () => void openGpuRuntime(),
+      () => void dismissGpuReminder(),
+      () => (state.gpuReminderClosed = true),
+    ),
   );
 }
 
@@ -2421,7 +2580,7 @@ function renderGpuReminder(): void {
 async function openGpuRuntime(): Promise<void> {
   const loaded = showPage("models");
   const reveal = () => {
-    // Centred: the notices stay pinned over the top of the page.
+    // Centred: the block and its consent box are seen together, not cut at the top edge.
     el.gpuRuntime.scrollIntoView({ block: "center" });
     el.gpuRuntime.querySelector<HTMLInputElement>("#gpu-eula-consent")?.focus({ preventScroll: true });
   };
@@ -2434,7 +2593,7 @@ async function openGpuRuntime(): Promise<void> {
 /** "不要再提醒": saved in the settings' opaque `ui` object, so it holds across launches. */
 async function dismissGpuReminder(): Promise<void> {
   state.gpuReminderClosed = true;
-  noticeFor(GPU_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.gpuReminder);
   try {
     const { settings, revision } = await api.settingsSet({ ui: { gpu_reminder_dismissed: true } });
     adoptSettings(settings, revision);
@@ -2449,26 +2608,25 @@ function renderOffer(): void {
   const dismissed = state.settings?.ui.dismissed_recommendations ?? [];
   const remote = !needsLocalModels(computeSettings());
   if (!preview || !shouldOfferRecommendation(preview, dismissed, remote) || state.closedOffers.has(preview.fingerprint)) {
-    noticeFor(OFFER_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.offer);
     return;
   }
   // Already showing this one: leave it where it is.
-  if (noticeFor(OFFER_NOTICE)?.dataset.fingerprint === preview.fingerprint) return;
-  const notice = notify(
-    offerText(preview),
-    "update",
-    [
-      { label: t("offer.apply"), run: () => void applyRecommendation(null) },
-      { label: t("offer.dismiss"), run: () => void dismissOffer(preview.fingerprint) },
-    ],
-    { key: OFFER_NOTICE, onClose: () => state.closedOffers.add(preview.fingerprint) },
+  if (notices.byKey(NOTICE_KEYS.offer)?.tag === preview.fingerprint) return;
+  notices.add(
+    offerNotice(
+      preview.fingerprint,
+      () => offerText(preview),
+      () => void applyRecommendation(null),
+      () => void dismissOffer(preview.fingerprint),
+      () => state.closedOffers.add(preview.fingerprint),
+    ),
   );
-  notice.dataset.fingerprint = preview.fingerprint;
 }
 
 /** "不要再提醒": remembered per recommendation in the settings' opaque `ui` object. */
 async function dismissOffer(fingerprint: string): Promise<void> {
-  noticeFor(OFFER_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.offer);
   state.closedOffers.add(fingerprint);
   const current = state.settings?.ui.dismissed_recommendations ?? [];
   try {
@@ -2501,7 +2659,7 @@ async function offerMissingModels(): Promise<boolean> {
   const missing = missingModels(state.settings.asr, state.models.asr);
   state.missing = missing.length ? missing : null;
   // An earlier prompt may be about models no longer chosen.
-  if (!state.missing) noticeFor(MISSING_NOTICE)?.remove();
+  if (!state.missing) notices.removeByKey(NOTICE_KEYS.missing);
   renderMissingNotice();
   return missing.length > 0;
 }
@@ -2535,29 +2693,31 @@ function renderMissingNotice(): void {
   missingInStartPanel = inPanel;
   if (mode !== "notice") {
     // One progress display is enough: the start panel's (lib/recommend.ts missingNoticeMode).
-    noticeFor(MISSING_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.missing);
     if (mode === "forget") state.missing = null;
     return;
   }
-  const shown = noticeFor(MISSING_NOTICE);
-  if (shown?.dataset.state === view.state) {
-    // Progress updates only change the text; keep the buttons (and focus) in place.
-    const p = shown.querySelector("p");
-    if (p) p.textContent = view.text;
-    // notify() matches duplicates by data-text; keep it in step with the text.
-    shown.dataset.text = view.text;
+  // lib/recommend.ts builds the text in the current language; onLocaleChanged runs this again.
+  if (notices.byKey(NOTICE_KEYS.missing)?.tag === view.state) {
+    // Progress updates only change the text; the buttons (and focus) stay in place.
+    notices.update(NOTICE_KEYS.missing, { text: raw(view.text) });
     return;
   }
   const actions: NoticeAction[] = [];
-  if (view.state === "offer") actions.push({ label: t("missing.download"), run: downloadMissingModels });
-  if (view.state === "failed") actions.push({ label: t("common.redownload"), run: downloadMissingModels });
-  const notice = notify(view.text, view.state === "failed" ? "bad" : "update", actions, {
-    key: MISSING_NOTICE,
+  if (view.state === "offer") actions.push({ id: "download", label: msg("missing.download"), run: downloadMissingModels });
+  if (view.state === "failed") actions.push({ id: "redownload", label: msg("common.redownload"), run: downloadMissingModels });
+  notices.add({
+    kind: view.state === "failed" ? "error" : "confirm",
+    key: NOTICE_KEYS.missing,
+    tag: view.state,
+    // Asking for a download or showing its progress waits to be read; only "ready" closes by itself.
+    autoDismiss: view.state === "done",
+    text: raw(view.text),
+    actions,
     onClose: () => {
       state.missing = null;
     },
   });
-  notice.dataset.state = view.state;
   if (view.state === "done") state.missing = null;
 }
 
@@ -2675,7 +2835,7 @@ async function downloadGpuRuntime(): Promise<void> {
     const code = engineCode(e);
     if (code === "download_in_progress") {
       // Already running (e.g. started before a page reload); progress events follow.
-      notify(describeError(e));
+      confirmNotice({ lazy: () => describeError(e) });
       return;
     }
     state.downloads.delete(id);
@@ -2691,11 +2851,14 @@ function onGpuRuntimeInstalled(): void {
     (d) => d.state === "downloading" && d.model !== GPU_RUNTIME_ID,
   ).length;
   if (afterGpuRuntimeInstalled(sessionActive(), others) === "restart") {
-    notify(t("gpu.installedRestarting"));
+    confirmNotice(msg("gpu.installedRestarting"));
     void restartEngine();
     return;
   }
-  notify(t("gpu.installedBusy"), "update", [{ label: t("engine.restart"), run: () => void restartEngine() }]);
+  confirmNotice(msg("gpu.installedBusy"), {
+    autoDismiss: false,
+    actions: [{ id: "restart", label: msg("engine.restart"), run: () => void restartEngine() }],
+  });
   void loadModels();
 }
 
@@ -2757,7 +2920,8 @@ async function deleteModel(model: AsrModel): Promise<void> {
   renderModels();
   try {
     const result = await api.modelsDelete(model.id);
-    notify(t("asr.deleted", { model: result.model, size: formatBytes(result.freed_bytes) }), "info", [], { autoDismiss: true });
+    // M2/M15: the model's row says it too.
+    confirmNotice(msg("asr.deleted", { model: result.model, size: formatBytes(result.freed_bytes) }), { hideOnPages: ["models"] });
   } catch (e) {
     // model_not_downloaded / model_in_use / unknown_model have their own sentences;
     // the reload below shows the list as the engine sees it now.
@@ -2929,11 +3093,11 @@ function renderTranslationGuide(): void {
   el.guide.hidden = guide === null;
   if (!guide) {
     state.guideShown = false;
-    noticeFor(GUIDE_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.guide);
     return;
   }
   // The guide says the same in the interface language; the engine's raw text stays in diagnostics.
-  noticeFor(TRANSLATION_LOG_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.engineTranslationLog);
   const text = t(guide.offerInstall ? "guide.local" : "guide.remote", { url: guide.url });
   el.guideText.textContent = text;
   el.guideInstall.hidden = !guide.offerInstall;
@@ -2941,11 +3105,17 @@ function renderTranslationGuide(): void {
   el.guideOriginal.disabled = !engineReady() || state.translationBusy;
   if (state.guideShown) return;
   state.guideShown = true;
-  const actions = [
-    ...(guide.offerInstall ? [{ label: t("guide.install"), run: () => void openOllamaDownload() }] : []),
-    { label: t("guide.originalOnly"), run: () => void changeShowTranslation(false) },
+  const actions: NoticeAction[] = [
+    ...(guide.offerInstall ? [{ id: "install", label: msg("guide.install"), run: () => void openOllamaDownload() }] : []),
+    { id: "original-only", label: msg("guide.originalOnly"), run: () => void changeShowTranslation(false) },
   ];
-  notify(text, "info", actions, { key: GUIDE_NOTICE });
+  // Translation cannot work until this is solved: an error, so it is neither pushed out nor closed by itself.
+  notices.add({
+    kind: "error",
+    key: NOTICE_KEYS.guide,
+    text: msg(guide.offerInstall ? "guide.local" : "guide.remote", { url: guide.url }),
+    actions,
+  });
 }
 
 async function openOllamaDownload(): Promise<void> {
@@ -2995,7 +3165,7 @@ async function downloadModel(id: string): Promise<void> {
     await api.modelsDownload(id);
   } catch (e) {
     if (engineCode(e) === "download_in_progress") {
-      notify(describeError(e));
+      confirmNotice({ lazy: () => describeError(e) });
       return;
     }
     state.downloads.delete(id);
@@ -3654,9 +3824,7 @@ async function exportGlossary(): Promise<void> {
   el.glossaryExport.disabled = true;
   try {
     const path = await api.transcriptSave(glossaryFileName(new Date()), glossaryToCsv(glossaryEntries()));
-    notify(t("glossary.exported", { path }), "info", [{ label: t("export.openFolder"), run: () => void openOutputFolder("transcripts") }], {
-      key: EXPORT_NOTICE,
-    });
+    notifySaved("glossary.exported", path);
   } catch (e) {
     reportError("error.exportGlossary", e);
   } finally {
@@ -3932,7 +4100,7 @@ async function submitLanguages(): Promise<void> {
 // ---------------------------------------------------------------- remote compute (lib/remote.ts)
 
 /** "與運算主機的連線中斷，重新連線中" while a remote session reconnects. */
-const RECONNECT_NOTICE = "remote-reconnecting";
+
 /** Answers of `remote.status`; one that arrives after a newer answer is dropped. */
 const remoteReads = new Latest();
 
@@ -3942,7 +4110,7 @@ function computeSettings(): ComputeSettings {
 
 function forgetMissingModels(): void {
   state.missing = null;
-  noticeFor(MISSING_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.missing);
 }
 
 /** The rail's 運算位置: the choice, the compute host and its round trip. */
@@ -4079,6 +4247,8 @@ async function syncComputeSettings(): Promise<void> {
 
 /** Everything that depends on where recognition runs. */
 function afterComputeChange(): void {
+  // R9: a compute-host error belongs to "用另一台電腦處理"; after switching away it no longer applies.
+  if (computeRole(computeSettings()) !== "remote") notices.removeByKey(NOTICE_KEYS.remoteError);
   renderRemote();
   // Missing local models, this computer's translation server and its hardware offers only matter when computing here.
   if (!needsLocalModels(computeSettings())) forgetMissingModels();
@@ -4091,28 +4261,29 @@ function afterComputeChange(): void {
 function onReconnectStatus(next: EngineState, reconnecting: boolean | null): void {
   const action = reconnectNotice(next, reconnecting);
   if (action !== "keep") state.reconnecting = action === "show";
-  if (action === "clear") noticeFor(RECONNECT_NOTICE)?.remove();
-  else if (action === "show" && !noticeFor(RECONNECT_NOTICE)) {
-    notify(t("remote.reconnecting"), "info", [], { key: RECONNECT_NOTICE });
+  if (action === "clear") notices.removeByKey(NOTICE_KEYS.reconnect);
+  else if (action === "show" && !notices.byKey(NOTICE_KEYS.reconnect)) {
+    // Stays while it lasts; the mode bar's dot says it too.
+    confirmNotice(msg("remote.reconnecting"), { key: NOTICE_KEYS.reconnect, autoDismiss: false });
   }
   renderModeBar();
 }
 
 /** A session error, with "改用這台電腦處理" / "設定運算主機" when the compute host is the problem. */
 function notifyStatusError(code: string | null, detail: string | null): void {
-  let notice: HTMLElement | null = null;
   const actions: NoticeAction[] = remoteErrorActions(code).map((action) =>
     action === "use_local"
       ? {
-          label: t("remote.useLocal"),
-          run: () => {
-            notice?.remove();
-            void setComputeRole("local");
-          },
+          id: "use-local",
+          label: msg("remote.useLocal"),
+          // Switching roles clears the compute-host error (afterComputeChange, R9).
+          run: () => void setComputeRole("local"),
         }
-      : { label: t("compute.openSettings"), run: () => void openRemoteSettings() },
+      : { id: "settings", label: msg("compute.openSettings"), run: () => void openRemoteSettings() },
   );
-  notice = notify(describeStatusError(code, detail), "bad", actions);
+  notices.add(sessionErrorNotice(code, { lazy: () => describeStatusError(code, detail) }, actions));
+  // A compute host that says "not paired" may have been re-paired elsewhere: ask again (start-readiness).
+  if (code === "remote_not_paired") void refreshHostInfo();
 }
 
 async function openRemoteSettings(): Promise<void> {
@@ -4290,7 +4461,7 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
     adoptSettings(settings, revision);
     // Another compute host: the report of the previous one says nothing about it.
     hostReads.invalidate();
-    state.hostInfo = { status: "idle", host: null, error: null };
+    state.hostInfo = { status: "idle", host: null, error: null, code: null };
     state.hostConfirm = null;
     state.hostDownloads = new Map();
     void refreshHostInfo();
@@ -4361,7 +4532,7 @@ function renderRemoteSection(): void {
 const hostReads = new Latest();
 /** What each host-info container last drew, so a re-render with the same inputs (every second) is skipped. */
 const hostInfoDrawn = new WeakMap<HTMLElement, string>();
-const HOST_CHANGED_NOTICE = "host-changed";
+
 
 /**
  * Asks the compute host what it can run (one probe; it does not take its GPU).
@@ -4372,19 +4543,21 @@ const HOST_CHANGED_NOTICE = "host-changed";
 async function refreshHostInfo(): Promise<void> {
   if (!engineReady() || computeSettings().host === "") return;
   const token = hostReads.next();
-  state.hostInfo = { ...state.hostInfo, status: "loading", error: null };
+  state.hostInfo = { ...state.hostInfo, status: "loading", error: null, code: null };
   renderHostInfo();
   let next: HostInfoState;
   try {
-    next = { status: "ready", host: await api.remoteHostInfo(), error: null };
+    next = { status: "ready", host: await api.remoteHostInfo(), error: null, code: null };
   } catch (e) {
-    console.error("remote_host_info failed:", e);
+    console.error("remote_host_info failed:", describeError(e), e);
     // A report from before the failure may no longer be true (the compute host changed or went away).
-    next = { status: "error", host: null, error: hostInfoErrorText(engineCode(e), describeError(e)) };
+    const code = engineCode(e);
+    next = { status: "error", host: null, error: hostInfoErrorText(code, describeError(e)), code };
   }
   if (!hostReads.isCurrent(token)) return;
   state.hostInfo = next;
-  renderHostInfo();
+  // Not only the host lines: 開始 waits while the compute host says this computer is not paired.
+  renderStatus();
 }
 
 /** The rail's compute host line and model menu, the settings section's copy, the models page and the mode bar. */
@@ -4715,18 +4888,12 @@ async function applyHostModel(kind: ModelKind, slot: ModelSlot, id: string): Pro
     const host = await api.remoteHostSetModels(setModelArgs(kind, slot, id));
     // Its answer is newer than any report still on the way.
     hostReads.invalidate();
-    if (host) state.hostInfo = { status: "ready", host, error: null };
+    if (host) state.hostInfo = { status: "ready", host, error: null, code: null };
     else reread = true;
     state.hostModelStatus = t("hostModels.applied");
   } catch (e) {
     console.error("remote_host_set_models failed:", e);
-    notify(
-      t("common.withReason", {
-        context: t("error.setHostModels"),
-        reason: hostManageErrorText(engineCode(e), describeError(e)),
-      }),
-      "bad",
-    );
+    notices.add(failureNotice("error.setHostModels", () => hostManageErrorText(engineCode(e), describeError(e))));
     state.hostModelStatus = null;
   } finally {
     state.hostModelSaving = false;
@@ -4762,13 +4929,7 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
     const next = new Map(state.hostDownloads);
     next.delete(id);
     state.hostDownloads = next;
-    notify(
-      t("common.withReason", {
-        context: t("error.hostDownload"),
-        reason: hostManageErrorText(engineCode(e), describeError(e)),
-      }),
-      "bad",
-    );
+    notices.add(failureNotice("error.hostDownload", () => hostManageErrorText(engineCode(e), describeError(e))));
     renderHostInfo();
   }
 }
@@ -4777,7 +4938,7 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
 function onHostDownload(ev: HostDownloadProgress): void {
   state.hostDownloads = applyHostDownload(state.hostDownloads, ev);
   if (ev.state === "done") {
-    notify(t("hostModels.downloadDone", { model: ev.model }), "info", [], { autoDismiss: true });
+    confirmNotice(msg("hostModels.downloadDone", { model: ev.model }));
     void refreshHostInfo();
   }
   renderHostInfo();
@@ -4787,7 +4948,8 @@ function onHostDownload(ev: HostDownloadProgress): void {
 
 /** `host_changed`: another computer changed this one's models; say who and what, then show the new settings. */
 async function onHostChanged(ev: HostChangedEvent): Promise<void> {
-  notify(hostChangedText(state.settings, ev), "info", [], { key: HOST_CHANGED_NOTICE });
+  const before = state.settings;
+  confirmNotice({ lazy: () => hostChangedText(before, ev) }, { key: NOTICE_KEYS.hostChanged });
   await reloadSettings();
   renderServe();
 }
@@ -4853,7 +5015,7 @@ function renderModeBar(): void {
     compute: c,
     host: state.hostInfo.host,
     rttMs: state.rttMs,
-    sessionActive: sessionActive(),
+    session: state.sessionState,
     reconnecting: state.reconnecting,
     serveHeadline: computeRole(c) === "serve" ? servePanel().headline : "",
   });
@@ -5046,9 +5208,9 @@ async function resetIdentity(): Promise<void> {
   renderServeSection();
   try {
     adoptRemote(await api.remoteIdentityReset());
-    notify(t("serve.identityResetDone"), "info", [], { autoDismiss: true });
+    confirmNotice(msg("serve.identityResetDone"));
   } catch (e) {
-    if (engineCode(e) === "session_active") notify(t("serve.identityResetBusy"), "bad");
+    if (engineCode(e) === "session_active") notices.add({ kind: "error", text: msg("serve.identityResetBusy") });
     else reportError("error.identityReset", e);
   } finally {
     state.identityReset = "idle";
@@ -5397,9 +5559,10 @@ async function pushOverlayLocale(): Promise<void> {
   }
 }
 
-/** Redraws every text from state in the new language; notices already shown keep theirs. */
+/** Redraws every text from state in the new language, notices included (X-04). */
 function onLocaleChanged(): void {
   applyStatic(document);
+  noticeBar.redraw();
   renderUiLocaleOptions();
   if (state.check.state === "unavailable" && !engineReady()) {
     state.check = { state: "unavailable", message: t("check.engineNotReady") };
@@ -5435,6 +5598,8 @@ function onLocaleChanged(): void {
 function showPage(page: Page): Promise<void> {
   state.page = page;
   for (const [name, section] of Object.entries(el.pages)) section.hidden = name !== page;
+  // Some notices are not shown on every page (a download's own row says it on the models page).
+  noticeBar.render();
   for (const item of el.navItems) {
     if (item.dataset.page === page) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -5486,7 +5651,10 @@ async function loadEngineData(): Promise<void> {
     const { settings, path, warnings, isNew: fresh, revision } = await api.settingsGet();
     isNew = fresh;
     if (warnings.length) {
-      notify(tp("notice.settingsFieldsUnreadable", warnings.length, { fields: joinList(warnings) }), "bad");
+      notices.add({
+        kind: "error",
+        text: { plural: "notice.settingsFieldsUnreadable", count: warnings.length, params: { fields: { lazy: () => joinList(warnings) } } },
+      });
     }
     adoptSettings(settings, revision);
     await syncUiLocale(settings.ui.locale);
@@ -5529,10 +5697,14 @@ async function loadEngineData(): Promise<void> {
 
 function onBridge(status: BridgeStatus): void {
   const wasReady = engineReady();
+  const wasActive = sessionActive();
   state.bridge = status;
   if (status.phase !== "ready") {
     // A restarted engine has no session and no downloads in flight.
     setSessionState("idle", true);
+    // …and numbers its sessions from 1 again: the old id would make its status events look late.
+    state.sessionId = null;
+    statusSeen.reset();
     for (const [id, d] of state.downloads) if (d.state === "downloading") state.downloads.delete(id);
     if (state.furiganaDownload?.state === "downloading") state.furiganaDownload = null;
     state.furiganaPendingEnable = false;
@@ -5556,11 +5728,14 @@ function onBridge(status: BridgeStatus): void {
     scheduleLanguagePreview(0);
   }
   if (status.phase === "ready" && !wasReady) void loadEngineData();
+  if (status.phase === "ready") notices.removeByKey(NOTICE_KEYS.engineFailed);
+  // T4: the subtitles of a running session stopped with the engine (lib/session-health.ts).
+  if (interruptedByBridge(wasActive, status.phase)) markInterrupted(restartedMidSession(wasActive, status.phase));
   if (status.phase === "failed") {
     recentLog.push("bridge", `engine failed: ${status.detail ?? "unknown"}`);
-    notify(t("engine.failedNotice", { reason: status.detail ?? t("common.unknownCause") }), "bad", [
-      { label: t("engine.restart"), run: () => void restartEngine() },
-    ]);
+    // The failed engine has its own notice (重新啟動引擎); 開始 would not work now.
+    notices.removeByKey(NOTICE_KEYS.engineInterrupted);
+    notices.add(engineFailedNotice(status.detail, () => void restartEngine()));
   }
 }
 
@@ -5578,60 +5753,27 @@ async function restartEngine(): Promise<void> {
 // ---------------------------------------------------------------- updates
 
 /**
- * The release notes as a collapsed "see what's new" section, or null when there
- * are none. Built with text nodes only: the notes come from the network.
+ * The update offer and its progress, all under one notice key (lib/notice-catalog.ts).
+ * The release notes are kept as blocks, so a language switch redraws the notice around them.
  */
-function updateNotesDetail(notes: string | null, version: string): HTMLElement | null {
-  const blocks = updateNotesBlocks(notes, version);
-  if (!blocks.length) return null;
-  const render = (b: NotesBlock): HTMLElement =>
-    b.kind === "heading"
-      ? h("p", { class: "update-notes-heading" }, b.text)
-      : b.kind === "list"
-        ? h("ul", {}, ...b.items.map((item) => h("li", {}, item)))
-        : h("p", {}, b.text);
-  return h(
-    "details",
-    { class: "update-notes" },
-    h("summary", {}, t("update.showNotes")),
-    h("div", { class: "update-notes-body", tabindex: 0 }, ...blocks.map(render)),
-  );
-}
-
 function updateUi(): UpdateUi {
-  let notice: HTMLElement | null = null;
   return {
     offer(version, notes, install) {
-      const detail = updateNotesDetail(notes, version) ?? undefined;
-      notice = notify(
-        t("update.available", { version }),
-        "update",
-        [
-          {
-            label: t("update.install"),
-            run: () => {
-              notice?.remove();
-              notice = notify(t("update.downloading"), "update");
-              void install();
-            },
-          },
-        ],
-        { detail },
+      notices.add(
+        updateOfferNotice(version, updateNotesBlocks(notes, version), () => {
+          notices.add(updateDownloadingNotice());
+          void install();
+        }),
       );
     },
     progress(pct) {
-      const p = notice?.querySelector("p");
-      if (p) p.textContent = pct === null ? t("update.downloading") : t("update.progress", { percent: pct });
+      notices.update(NOTICE_KEYS.update, { text: updateProgressText(pct) });
     },
     installed(version, restart) {
-      notice?.remove();
-      notice = notify(t("update.installed", { version }), "update", [
-        { label: t("update.restartNow"), run: () => void restart() },
-      ]);
+      notices.add(updateInstalledNotice(version, () => void restart()));
     },
     failed(message) {
-      notice?.remove();
-      notice = notify(message, "bad");
+      notices.add(updateFailedNotice(message));
       el.updateStatus.textContent = message;
     },
   };
@@ -5653,26 +5795,16 @@ async function manualUpdateCheck(): Promise<void> {
 
 // ---------------------------------------------------------------- wiring
 
-/**
- * The notices stick to the top of the scrolling content and would cover whatever
- * focus or scrolling brings to the top (the settings form's first row). Their
- * height becomes the scroller's scroll padding (`--notices-h` in main.css).
- */
-function keepContentBelowNotices(): void {
-  const scroller = el.notices.closest<HTMLElement>(".content");
-  if (!scroller) return;
-  new ResizeObserver(() => {
-    const height = el.notices.childElementCount > 0 ? el.notices.getBoundingClientRect().height : 0;
-    scroller.style.setProperty("--notices-h", `${Math.ceil(height)}px`);
-  }).observe(el.notices);
-}
-
 function wire(): void {
-  keepContentBelowNotices();
   wireRemote();
   radioGroups.modes = wireRadioGroup(el.modes, { onSelect: (button) => void setMode(button.dataset.mode as Mode) });
   el.device.addEventListener("change", () => void setDevice(el.device.value === "" ? null : el.device.value));
-  el.start.addEventListener("click", () => void toggleSession());
+  // aria-disabled keeps focus on the button (X-01), so the click itself has to be ignored while it says so.
+  el.start.addEventListener("click", () => {
+    if (!isAriaDisabled(el.start)) void toggleSession();
+  });
+  el.startNoteAction.addEventListener("click", runStartNoteAction);
+  el.noAudioSource.addEventListener("click", () => void changeSoundSource());
   el.restart.addEventListener("click", () => void restartEngine());
   for (const item of el.navItems) {
     item.addEventListener("click", () => showPage(item.dataset.page as Page));
@@ -5826,8 +5958,11 @@ async function subscribe(): Promise<void> {
     events.bridge(onBridge),
     events.status((s) => {
       if (s.session_id !== null && state.sessionId !== null && s.session_id < state.sessionId) return;
+      statusSeen.note(s.session_id);
       if (s.session_id !== null) state.sessionId = s.session_id;
+      const previous = state.sessionState;
       setSessionState(s.state, true);
+      if (interruptedByStatus(previous, s.state)) markInterrupted(false);
       if (s.state === "error") recentLog.push("status", `${s.code ?? "error"}: ${s.detail ?? ""}`);
       onReconnectStatus(s.state, s.reconnecting);
       if (s.state === "error" && s.code === "translation_model_missing" && s.missing_translation_models.length) {
@@ -5838,7 +5973,7 @@ async function subscribe(): Promise<void> {
       } else if (s.state === "error" && s.code === "model_not_downloaded") {
         // Download exactly the missing models and start again; fall back to the generic message.
         void downloadMissingThenStart().then((found) => {
-          if (!found) notify(describeStatusError(s.code, s.detail), "bad");
+          if (!found) notices.add(sessionErrorNotice(s.code, { lazy: () => describeStatusError(s.code, s.detail) }));
         });
       } else if (s.state === "error") {
         notifyStatusError(s.code, s.detail);
@@ -5880,30 +6015,27 @@ async function subscribe(): Promise<void> {
           // "still needed" while the list is being reloaded.
           const listed = state.models?.asr.find((m) => m.id === p.model);
           if (listed) listed.downloaded = true;
-          if (!quiet) notify(t("download.done", { model: p.model }), "info", [], { autoDismiss: true });
+          if (!quiet) notices.add(downloadDoneNotice(p.model));
           void loadModels();
         }
       } else if (p.state === "error" && !quiet) {
-        const what = p.model === GPU_RUNTIME_ID ? t("gpu.name") : p.model;
-        notify(t("download.failed", { what, error: downloadErrorText(p.error) }), "bad");
+        const what = p.model === GPU_RUNTIME_ID ? msg("gpu.name") : raw(p.model);
+        const error = p.error;
+        notices.add(downloadFailedNotice(what, error, () => downloadErrorText(error)));
       }
       if (state.page === "models") renderModels();
       renderMissingNotice();
     }),
     events.log((l) => {
       if (l.level !== "debug") recentLog.push(l.level, l.message);
-      if (l.level === "warning" || l.level === "error") {
-        console.warn(`engine ${l.level}: ${l.message}`);
-        const translationLog = isTranslationServerLog(l.message);
-        // A translation-server failure the localized guide already explains is not repeated as raw engine text.
-        if (translationLog && currentGuide() !== null) return;
-        notify(
-          t("engine.log", { message: l.message }),
-          l.level === "error" ? "bad" : "info",
-          [],
-          translationLog ? { key: TRANSLATION_LOG_NOTICE } : {},
-        );
-      }
+      if (l.level === "warning" || l.level === "error") console.warn(`engine ${l.level}: ${l.message}`);
+      // Only unknown errors reach the bar: warnings and errors already reported by a status code or
+      // download_progress stay in the diagnostics log (M2/T9, lib/notices.ts classifyEngineLog).
+      const notice = engineLogNotice(l.level, l.message, {
+        isTranslationServerLog: isTranslationServerLog(l.message),
+        guideShown: currentGuide() !== null,
+      });
+      if (notice) notices.add(notice);
     }),
     events.metrics(onMetrics),
     events.overlay((o) => {
@@ -5965,5 +6097,5 @@ async function init(): Promise<void> {
 
 init().catch((e: unknown) => {
   console.error("main window failed to initialise", e);
-  notify(t("notice.initFailed", { reason: describeError(e) }), "bad");
+  notices.add({ kind: "error", text: msg("notice.initFailed", { reason: { lazy: () => describeError(e) } }) });
 });

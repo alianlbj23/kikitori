@@ -151,6 +151,20 @@ describe("NoticeStore", () => {
     expect(texts(store)).toEqual(["e4", "e3", "e2", "e1"]);
   });
 
+  it("never pushes out a confirmation that waits for a decision", () => {
+    const store = new NoticeStore({ maxBarNotices: 2 });
+    const update = store.add(confirm("update ready", { autoDismiss: false }));
+    const behind = store.add(confirm("cannot keep up", { autoDismiss: false }));
+    const saved = store.add(confirm("saved"));
+    expect(store.get(update)).not.toBeNull();
+    expect(store.get(behind)).not.toBeNull();
+    expect(store.get(saved)).not.toBeNull();
+    // The next self-closing one pushes out the older self-closing one only.
+    store.add(confirm("saved again"));
+    expect(store.get(saved)).toBeNull();
+    expect(store.get(update)).not.toBeNull();
+  });
+
   it("keeps the confirmation just added even when only errors could make room", () => {
     const store = new NoticeStore({ maxBarNotices: 2 });
     store.add(error("e1"));
@@ -315,8 +329,16 @@ describe("noticeView", () => {
       role: "alert",
       text: "notice.engineError",
       details: "Traceback: boom",
+      notes: null,
       actions: [{ id: "restart", label: "engine.restart" }],
     });
+  });
+
+  it("keeps release notes as blocks under a label in the current language", () => {
+    const store = new NoticeStore();
+    const blocks = [{ kind: "paragraph", text: "Faster start" }] as const;
+    const id = store.add({ kind: "confirm", text: msg("update.available", { version: "0.5.0" }), notes: blocks });
+    expect(noticeView(store.get(id)!, FAKE).notes).toEqual({ summary: "update.showNotes", blocks });
   });
 
   it("leaves other kinds to the bar's polite live region", () => {

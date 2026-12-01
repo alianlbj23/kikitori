@@ -405,6 +405,17 @@ body {
   display: none;
 }
 
+/* The status line sits top-left, away from the pause badge (top-right). */
+.status-line {
+  right: auto;
+  left: 10px;
+  max-width: calc(100% - 20px);
+}
+
+.status-line[data-status="interrupted"] {
+  background: rgb(150 30 50 / 0.9);
+}
+
 .badge[hidden],
 .notice[hidden],
 .history[hidden] {

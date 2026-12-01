@@ -49,6 +49,7 @@ import type {
 } from "./types";
 import { parseEngineMessages } from "./messages";
 import { validRuby, type RubySpan } from "./ruby";
+import { parseOverlayStatus } from "./session-health";
 
 export class ValidationError extends Error {
   constructor(path: string, problem: string) {
@@ -477,6 +478,8 @@ export function parseOverlaySnapshot(v: unknown): OverlaySnapshot {
     show_translation: o.show_translation !== false,
     shortcuts: parseShortcuts(o.shortcuts, `${p}.shortcuts`),
     speaker_names: parseSpeakerNames(o.speaker_names),
+    // Older Rust builds have no status line: hidden.
+    status: parseOverlayStatus(o.status),
   };
 }
 

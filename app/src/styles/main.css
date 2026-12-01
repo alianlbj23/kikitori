@@ -349,12 +349,19 @@ body {
 
 /* ---------- Content ---------- */
 
+/* The notice bar above, the scrolling page below: notices never cover the page and never scroll away. */
+.main-area {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
 .content {
   overflow-y: auto;
   padding: 30px 40px 48px;
   position: relative;
-  /* Focus and scrolling stop below the sticky notices (height set by main.ts). */
-  scroll-padding-top: calc(var(--notices-h, 0px) + 12px);
+  min-width: 0;
 }
 
 .page {
@@ -576,19 +583,27 @@ input[type="range"] {
 
 /* ---------- Notices ---------- */
 
+/* At most about a third of the window: more notices scroll inside the bar instead of pushing the page away. */
 .notices {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: grid;
   gap: 8px;
-  margin: -12px 0 12px;
+  max-height: 34vh;
+  overflow-y: auto;
+  padding: 12px 40px 0;
+  max-width: calc(920px + 80px);
 }
 
+.notices:empty {
+  display: none;
+}
+
+/* Text and buttons share a row while there is room; long words (German, Russian) wrap the buttons below
+   the text instead of pushing 「關閉」 out of the window (X-02/T5). */
 .notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 14px;
   border-radius: var(--radius-s);
   background: var(--paper);
@@ -596,32 +611,54 @@ input[type="range"] {
   box-shadow: 0 6px 18px rgb(24 32 58 / 0.08);
 }
 
-.notice[data-tone="bad"] {
+.notice[data-kind="error"] {
   border-left-color: var(--beni);
   background: var(--beni-soft);
 }
 
-.notice[data-tone="update"] {
-  border-left-color: var(--kihada);
-}
-
 .notice p {
   margin: 0;
-  flex: 1;
+}
+
+.notice-body {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .notice-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  margin-left: auto;
+  max-width: 100%;
 }
 
-.notice-body {
-  flex: 1;
-  min-width: 0;
+.notice-actions .ghost {
+  white-space: normal;
+}
+
+.notice-details {
+  margin-top: 4px;
+  font-size: var(--t-sm);
+}
+
+.notice-details summary {
+  cursor: pointer;
+  color: var(--nezumi);
+  width: max-content;
+  max-width: 100%;
+  padding-block: 2px;
+}
+
+.notice-details-text {
+  margin-top: 4px;
+  color: var(--nezumi);
+  white-space: pre-wrap;
 }
 
 /* Release notes in the update notice: collapsed by default, scrolls instead of
-   pushing the page down (the notices stick to the top of the content). */
+   pushing the page down. */
 .update-notes {
   margin-top: 6px;
   font-size: var(--t-sm);
@@ -888,6 +925,70 @@ input[type="range"] {
   padding: 48px 0;
   max-width: 46ch;
   color: var(--nezumi);
+}
+
+/* T4: where subtitles stopped without the user. */
+.utt-break {
+  padding: 10px 0;
+  text-align: center;
+  color: var(--nezumi);
+  letter-spacing: 0.04em;
+}
+
+/* 「沒有聽到聲音」 (lib/metrics.ts no_audio): under the latest line, where the eye is while waiting. */
+.no-audio {
+  margin: 16px 0;
+  padding: 12px 16px;
+  max-width: 60ch;
+  border-left: 4px solid var(--kihada);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+}
+
+.no-audio p {
+  margin: 0 0 8px;
+}
+
+.no-audio-title {
+  font-weight: 700;
+}
+
+/* Suggestions on the models page (main/notice-bar.ts); WP3 gives the card its final layout. */
+.suggestions {
+  margin: 18px 0 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-m);
+  border-left: 4px solid var(--kihada);
+  background: var(--paper);
+}
+
+.suggestion-list {
+  display: grid;
+  gap: 10px;
+}
+
+.suggestions .notice {
+  box-shadow: none;
+  padding: 0;
+  border-left: 0;
+  background: transparent;
+}
+
+/* The 「模型」 item's count of suggestions; its label says it in words (aria-label). */
+.nav-dot {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.4em;
+  height: 1.4em;
+  margin-left: 8px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--kihada);
+  color: var(--kihada-ink);
+  font-size: var(--t-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .empty-title {
@@ -1324,6 +1425,10 @@ textarea {
 @media (max-width: 980px) {
   .content {
     padding: 24px 24px 40px;
+  }
+
+  .notices {
+    padding: 12px 24px 0;
   }
 
   .field-row {
@@ -1959,7 +2064,8 @@ body[data-mode="serve"] .mode-bar {
   font-variant-numeric: tabular-nums;
 }
 
-/* The client link: filled (connected), ring (reconnecting), dashed ring (not connected); the word says it too. */
+/* The client link: filled (connected), pulsing ring (connecting, reconnecting), dashed ring (standby: connects
+   on Start, R7); the word says it too. */
 .mode-link {
   display: inline-flex;
   align-items: center;
@@ -1979,11 +2085,12 @@ body[data-mode="serve"] .mode-bar {
   background: currentColor;
 }
 
+.mode-link[data-link="connecting"] .mode-link-dot,
 .mode-link[data-link="reconnecting"] .mode-link-dot {
   animation: mode-link-pulse 1.2s ease-in-out infinite;
 }
 
-.mode-link[data-link="offline"] .mode-link-dot {
+.mode-link[data-link="standby"] .mode-link-dot {
   border-style: dashed;
   opacity: 0.8;
 }
@@ -2018,6 +2125,11 @@ body[data-mode="serve"] .start:focus-visible {
 .start-note {
   margin: -8px 0 0;
   color: var(--on-ai);
+}
+
+.start-note .link-button {
+  display: inline;
+  margin-left: 4px;
 }
 
 /* ---------- This computer as a compute host (compute-capacity.md 八, lib/serve.ts) ---------- */

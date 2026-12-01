@@ -29,7 +29,7 @@
         <path d="M8 6.5h.01M8 17.5h.01M12 6.5h4M12 17.5h4" />
       </svg>
       <span class="mode-text" id="mode-text"></span>
-      <span class="mode-link" id="mode-link" data-link="offline" hidden><span class="mode-link-dot" aria-hidden="true"></span><span id="mode-link-text"></span></span>
+      <span class="mode-link" id="mode-link" data-link="standby" hidden><span class="mode-link-dot" aria-hidden="true"></span><span id="mode-link-text"></span></span>
     </header>
     <div class="app">
       <aside class="rail">
@@ -112,8 +112,11 @@
         </details>
 
         <button type="button" id="start" class="start" data-state="idle" aria-describedby="start-note"></button>
-        <!-- Serving another computer: why Start waits (compute-capacity.md 八). -->
-        <p class="rail-hint start-note" id="start-note" hidden></p>
+        <!-- Why Start waits and, where it can be fixed here, the fix (lib/start-readiness.ts; R4/R5/T12). -->
+        <div class="rail-hint start-note" id="start-note" hidden>
+          <span id="start-note-text"></span>
+          <button type="button" class="link-button" id="start-note-action" hidden></button>
+        </div>
 
         <nav class="nav" data-i18n-aria-label="nav.label">
           <button type="button" class="nav-item" data-page="transcript" aria-current="page" data-i18n="nav.transcript"></button>
@@ -121,8 +124,9 @@
           <button type="button" class="nav-item" data-page="settings" data-i18n="nav.settings"></button>
         </nav>
 
-        <footer class="engine" aria-live="polite">
-          <p class="engine-status"><span class="dot" id="status-dot" data-tone="busy"></span><span id="status-label"></span></p>
+        <!-- Only the state line is live: the meter and latency below change every second (X-10). -->
+        <footer class="engine">
+          <p class="engine-status" aria-live="polite"><span class="dot" id="status-dot" data-tone="busy"></span><span id="status-label"></span></p>
           <p class="engine-detail" id="status-detail" hidden></p>
           <!-- Input level and median latency while a session runs (lib/metrics.ts). -->
           <div class="metrics" id="metrics" hidden>
@@ -133,8 +137,11 @@
         </footer>
       </aside>
 
-      <main class="content">
-        <div class="notices" id="notices" aria-live="assertive"></div>
+      <!-- The notice bar sits above the scrolling content, so it neither covers the page nor scrolls away
+           (main/notice-bar.ts). The bar is the polite live region; only errors add role=alert (X-10). -->
+      <main class="main-area">
+        <div class="notices" id="notices" aria-live="polite"></div>
+        <div class="content">
 
         <!-- Models missing for the chosen languages are downloaded when Start is pressed (lib/start-downloads.ts). -->
         <section class="start-downloads" id="start-downloads" aria-labelledby="startdl-heading" hidden>
@@ -150,7 +157,7 @@
         <section class="page" id="page-transcript" aria-labelledby="transcript-heading">
           <header class="page-head">
             <div>
-              <h1 id="transcript-heading" data-i18n="transcript.title"></h1>
+              <h1 id="transcript-heading" data-i18n="transcript.title" tabindex="-1"></h1>
               <p class="page-lede" data-i18n="transcript.lede"></p>
             </div>
             <div class="page-tools">
@@ -210,6 +217,12 @@
             </div>
           </section>
           <ol class="transcript" id="transcript" aria-live="off"></ol>
+          <!-- Nothing heard for a while after Start (lib/metrics.ts no_audio); gone once there is sound. -->
+          <section class="no-audio" id="no-audio" role="status" aria-labelledby="no-audio-title" hidden>
+            <p class="no-audio-title" id="no-audio-title" data-i18n="noAudio.title"></p>
+            <p data-i18n="noAudio.body"></p>
+            <button type="button" class="ghost" id="no-audio-source" data-i18n="noAudio.changeSource"></button>
+          </section>
           <!-- Speaker labels (docs/specs/speaker-labels.md): moved into the row whose chip was clicked. -->
           <form class="voice-rename" id="voice-rename" hidden>
             <input id="voice-rename-input" maxlength="40" autocomplete="off" spellcheck="false" data-i18n-aria-label="speaker.renameLabel" />
@@ -223,13 +236,19 @@
         <section class="page" id="page-models" aria-labelledby="models-heading" hidden>
           <header class="page-head">
             <div>
-              <h1 id="models-heading" data-i18n="models.title"></h1>
+              <h1 id="models-heading" data-i18n="models.title" tabindex="-1"></h1>
               <p class="page-lede local-only" data-i18n="models.lede"></p>
             </div>
             <div class="page-tools local-only">
               <button type="button" class="ghost" id="models-refresh" data-i18n="models.refresh"></button>
             </div>
           </header>
+          <!-- Suggestions (a better combination, the GPU component) are not notices: the 「模型」 navigation dot
+               counts them and they are listed here (main/notice-bar.ts). WP3 gives this card its final layout. -->
+          <section class="suggestions" id="models-suggestions" aria-labelledby="suggestions-heading" hidden>
+            <h2 id="suggestions-heading" data-i18n="suggestions.heading"></h2>
+            <div class="suggestion-list"></div>
+          </section>
           <!-- Remote compute (docs/specs/compute-capacity.md 七, lib/host-models.ts): the compute host has the models, so
                the page manages those instead; this computer's own model blocks (.local-only) are hidden. Filled by main.ts. -->
           <section class="block host-models" id="models-host" aria-labelledby="models-host-heading" hidden>
@@ -378,7 +397,7 @@
         <section class="page" id="page-settings" aria-labelledby="settings-heading" hidden>
           <header class="page-head">
             <div>
-              <h1 id="settings-heading" data-i18n="settings.title"></h1>
+              <h1 id="settings-heading" data-i18n="settings.title" tabindex="-1"></h1>
               <p class="page-lede" id="settings-path"></p>
             </div>
           </header>
@@ -771,6 +790,7 @@
             <textarea class="diagnostics-text" id="diagnostics-text" rows="12" readonly spellcheck="false" hidden></textarea>
           </section>
         </section>
+        </div>
       </main>
     </div>
 

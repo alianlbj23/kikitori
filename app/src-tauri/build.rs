@@ -49,6 +49,7 @@ fn main() {
             "overlay_set_locale",
             "overlay_set_speaker_names",
             "overlay_set_show_translation",
+            "overlay_set_status",
             "overlay_notice",
             "overlay_reset_position",
             "update_check",

@@ -68,10 +68,11 @@ describe("metrics state", () => {
     expect(metricsView(s, 3000).warnings).toEqual([]);
   });
 
-  it("hints at missing audio after 15 s below -60 dBFS", () => {
-    const quiet = Array.from({ length: 15 }, () => m(-80));
+  it("hints at missing audio after about 10 s below -60 dBFS (merged with the transcript's hint)", () => {
+    expect(NO_AUDIO_MS).toBe(10_000);
+    const quiet = Array.from({ length: 10 }, () => m(-80));
     let { state: s, now } = feed(running(), quiet);
-    expect(now).toBe(14_000);
+    expect(now).toBe(9_000);
     expect(metricsView(s, now).warnings).toEqual([]);
     expect(noAudioDueAt(s, now)).toBe(NO_AUDIO_MS);
     // Due even when no further reading arrives.
@@ -120,7 +121,7 @@ describe("metrics state", () => {
 
   it("stops the no-audio clock when the session stops running", () => {
     const { state } = feed(running(), Array.from({ length: 16 }, () => m(-90)));
-    expect(metricsView(state, 15_000).warnings).toEqual(["no_audio"]);
+    expect(metricsView(state, NO_AUDIO_MS).warnings).toEqual(["no_audio"]);
     const stopped = metricsSessionState(state, "loading", 1);
     expect(metricsView(stopped, 30_000).warnings).toEqual([]);
     expect(noAudioDueAt(stopped, 0)).toBeNull();

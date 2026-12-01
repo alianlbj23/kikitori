@@ -22,6 +22,7 @@ const snapshot = (show: boolean): OverlaySnapshot => ({
   shortcut: "CommandOrControl+Alt+K",
   shortcut_registered: true,
   shortcuts: [],
+  status: "none",
   locale: null,
   show_translation: show,
   speaker_names: [],

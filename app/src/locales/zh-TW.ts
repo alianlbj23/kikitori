@@ -54,7 +54,6 @@ export const zhTW = {
   "nav.settings": "設定",
   "engine.restart": "重新啟動引擎",
   "engine.failedNotice": "引擎無法啟動：{reason}",
-  "engine.log": "引擎提醒：{message}",
   // ------------------------------------------------------------ 引擎訊息碼（hardware.md「訊息碼」；參數由 lib/messages.ts 在地化）
   // 推薦：ASR（reasons）
   "engine.asr_gpu": "{gpu_name}（顯示記憶體 {vram_mb} MiB）：即時字幕用 {fast_model}，完整翻譯用 {final_model}（{compute_type}）",
@@ -745,7 +744,6 @@ export const zhTW = {
   "metrics.latencyHelp": "從說完一句到出現完整字幕的時間（最近幾句的中位數）",
   "metrics.backlog": "辨識跟不上：好幾句還在等完整字幕。建議到「模型」頁改用較小的模型。",
   "metrics.openModels": "前往模型頁",
-  "metrics.noAudio": "已經 15 秒沒有收到聲音。請確認聲音來源選對了、影片正在播放，或麥克風沒有靜音。",
   "metrics.bgm": "背景音樂或遊戲音效很大聲，蓋過了說話的聲音，辨識可能變差。可以的話把影片或遊戲的背景音量調小。",
   "asr.diskUse": "佔用 {size}",
   "asr.delete": "刪除",
@@ -1046,7 +1044,6 @@ export const zhTW = {
   "modeBar.serve": "運算主機模式：{detail}",
   "modeBar.linkConnected": "已連線",
   "modeBar.linkReconnecting": "重新連線中",
-  "modeBar.linkOffline": "未連線",
   // ------------------------------------------------------------ shared UI foundations (v0.5 WP0: notices, field status)
   "notice.details": "詳細資料",
   "notice.engineError": "辨識引擎回報了一個錯誤，字幕可能受到影響。",
@@ -1056,4 +1053,27 @@ export const zhTW = {
   "fieldStatus.retry": "重試",
   "fieldStatus.announceSaved": "已儲存「{field}」",
   "fieldStatus.announceFailed": "沒有存到「{field}」：{reason}",
+  // ------------------------------------------------------------ start flow, subtitle window status, notices (v0.5 WP1a/1b)
+  "start.starting": "啟動中…",
+  "start.stopping": "停止中…",
+  "start.note.engineStarting": "正在啟動辨識引擎…",
+  "start.note.engineFailed": "辨識引擎沒有啟動。",
+  "start.note.downloading": "正在下載需要的模型，下載完會自動開始。",
+  "start.note.remoteNotConfigured": "還沒設定要用哪一台電腦處理。",
+  "start.note.remoteNotPaired": "這台還沒和 {host} 配對。",
+  "start.action.pair": "配對",
+  "engine.interrupted": "字幕引擎意外停止，已自動重新啟動。按「開始」繼續。",
+  "transcript.break": "— 字幕中斷 —",
+  "overlay.status.loading": "載入中…",
+  "overlay.status.interrupted": "字幕中斷（回主視窗按「開始」）",
+  "overlay.status.behind": "跟不上（負荷過高）",
+  "noAudio.title": "沒有聽到聲音",
+  "noAudio.body": "確認影片正在播放、沒有靜音，也確認聲音來源選對了。聽到聲音後這則說明會自己消失。",
+  "noAudio.changeSource": "換聲音來源",
+  "modeBar.linkStandby": "開始時連線",
+  "modeBar.linkConnecting": "連線中…",
+  "nav.suggestions": {
+    other: "{count} 則建議",
+  } satisfies PluralMessage,
+  "suggestions.heading": "給這台電腦的建議",
 } as const satisfies Record<string, string | PluralMessage>;

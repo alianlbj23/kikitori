@@ -283,6 +283,7 @@ pub fn run() {
             commands::overlay_set_locale,
             commands::overlay_set_speaker_names,
             commands::overlay_set_show_translation,
+            commands::overlay_set_status,
             commands::overlay_notice,
             commands::overlay_reset_position,
             updater::update_check,

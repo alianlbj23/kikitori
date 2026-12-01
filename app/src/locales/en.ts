@@ -50,7 +50,6 @@ export const en: Messages = {
   "nav.settings": "Settings",
   "engine.restart": "Restart engine",
   "engine.failedNotice": "The engine could not start: {reason}",
-  "engine.log": "Engine notice: {message}",
   // ------------------------------------------------------------ engine message codes (hardware.md; params localized in lib/messages.ts)
   "engine.asr_gpu":
     "{gpu_name} ({vram_mb} MiB VRAM): {fast_model} for live subtitles, {final_model} for final subtitles ({compute_type})",
@@ -786,7 +785,6 @@ export const en: Messages = {
   "metrics.latencyHelp": "Time from the end of a sentence to its final subtitle (median of the last few sentences)",
   "metrics.backlog": "Recognition can't keep up: several sentences are still waiting for final subtitles. Consider a smaller model on the Models page.",
   "metrics.openModels": "Open Models",
-  "metrics.noAudio": "No sound for 15 seconds. Check that the right audio source is selected, the video is playing, or the microphone is not muted.",
   "metrics.bgm": "Background music or game sounds are loud enough to cover the speech, so recognition may get worse. If you can, turn down the background volume of the video or game.",
   "asr.diskUse": "{size} on disk",
   "asr.delete": "Delete",
@@ -1088,7 +1086,6 @@ export const en: Messages = {
   "modeBar.serve": "Compute host mode: {detail}",
   "modeBar.linkConnected": "Connected",
   "modeBar.linkReconnecting": "Reconnecting",
-  "modeBar.linkOffline": "Not connected",
   // ------------------------------------------------------------ shared UI foundations (v0.5 WP0: notices, field status)
   "notice.details": "Details",
   "notice.engineError": "The recognition engine reported an error; subtitles may be affected.",
@@ -1098,4 +1095,28 @@ export const en: Messages = {
   "fieldStatus.retry": "Retry",
   "fieldStatus.announceSaved": "Saved \"{field}\"",
   "fieldStatus.announceFailed": "\"{field}\" was not saved: {reason}",
+  // ------------------------------------------------------------ start flow, subtitle window status, notices (v0.5 WP1a/1b)
+  "start.starting": "Starting…",
+  "start.stopping": "Stopping…",
+  "start.note.engineStarting": "Starting the recognition engine…",
+  "start.note.engineFailed": "The recognition engine is not running.",
+  "start.note.downloading": "Downloading the models this needs; subtitles start by themselves when it is done.",
+  "start.note.remoteNotConfigured": "Choose which computer does the work first.",
+  "start.note.remoteNotPaired": "This computer is not paired with {host} yet.",
+  "start.action.pair": "Pair",
+  "engine.interrupted": "The subtitle engine stopped unexpectedly and was restarted. Press Start to continue.",
+  "transcript.break": "— Subtitles interrupted —",
+  "overlay.status.loading": "Loading…",
+  "overlay.status.interrupted": "Subtitles stopped (press Start in the main window)",
+  "overlay.status.behind": "Falling behind (load too high)",
+  "noAudio.title": "No sound is coming in",
+  "noAudio.body": "Make sure the video is playing and not muted, and that the right sound source is chosen. This goes away by itself once there is sound.",
+  "noAudio.changeSource": "Change sound source",
+  "modeBar.linkStandby": "Connects when you start",
+  "modeBar.linkConnecting": "Connecting…",
+  "nav.suggestions": {
+    one: "{count} suggestion",
+    other: "{count} suggestions",
+  },
+  "suggestions.heading": "Suggestions for this computer",
 };
