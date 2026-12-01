@@ -79,6 +79,21 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(off.source_language, "auto")
         self.assertFalse(off.translation_enabled)
 
+    def test_pipeline_config_translation_switches(self) -> None:
+        on = {"multi_turn": True, "partial_prefill": True}
+        local = factory.pipeline_config(Settings().merged({"translation": on}), "media")
+        self.assertTrue(local.multi_turn_translation)
+        self.assertTrue(local.partial_prefill)
+        # prefill 靠 Ollama renderer 的行為：遠端（OpenAI 等）不支援，一律不送
+        remote = factory.pipeline_config(
+            Settings().merged(
+                {"translation": {**on, "base_url": "https://api.example.com/v1"}}
+            ),
+            "media",
+        )
+        self.assertTrue(remote.multi_turn_translation)
+        self.assertFalse(remote.partial_prefill)
+
     def test_create_transcriber_passes_forced_language(self) -> None:
         with mock.patch("kikitori.asr.load_transcriber") as load:
             factory.create_transcriber(
@@ -164,6 +179,24 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(fast_inner.config.max_retries, 0)
         self.assertLess(fast_inner.config.read_timeout, final_inner.config.read_timeout)
         self.assertEqual(final_inner.config.model, Settings().translation.final_model)
+
+    def test_local_translators_ask_ollama_to_keep_the_model(self) -> None:
+        # T1：本機服務的每個請求都帶 keep_alive，長時間沒對白也不會被卸載
+        fast, final = factory.create_translators(Settings())
+        for translator in (fast, final):
+            inner = translator.inner
+            assert isinstance(inner, OpenAICompatibleTranslator)
+            self.assertEqual(inner.config.keep_alive, factory.LOCAL_KEEP_ALIVE)
+
+    def test_remote_translators_do_not_send_keep_alive(self) -> None:
+        # 遠端（可能是 OpenAI 等嚴格驗證欄位的付費 API）不送 Ollama 的擴充欄位
+        settings = Settings().merged(
+            {"translation": {"base_url": "https://api.example.com/v1"}}
+        )
+        for translator in factory.create_translators(settings):
+            inner = translator.inner
+            assert isinstance(inner, OpenAICompatibleTranslator)
+            self.assertIsNone(inner.config.keep_alive)
 
     def test_translators_share_the_glossary_from_settings(self) -> None:
         settings = Settings().merged(
@@ -462,6 +495,48 @@ class BuildComponentsAsrTest(unittest.TestCase):
         factory.build_components(settings, "media")
         self.assertEqual(self.load.call_count, 2)
         self.assertEqual(peak, 1)
+
+    def test_mps_loads_one_after_the_other_with_auto_threads(self) -> None:
+        # R1：MPS 失敗時退回 CPU，並讓同一行程之後的載入直接用 CPU（同 auto 的理由依序載入）；
+        # 退回 CPU 時要有合理的執行緒數，所以不像 CUDA 那樣用 0
+        lock = threading.Lock()
+        active = peak = 0
+
+        def load(*args: Any, **kwargs: Any) -> mock.Mock:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+            return mock.Mock()
+
+        self.load.side_effect = load
+        settings = Settings().merged(
+            {"asr": {"fast_model": "base", "final_model": "small", "device": "mps"}}
+        )
+        factory.build_components(settings, "media")
+        self.assertEqual(peak, 1)
+        for call in self.load.call_args_list:
+            self.assertEqual(call.kwargs["device"], "mps")
+            self.assertEqual(call.kwargs["cpu_threads"], 4)
+
+    def test_mps_default_precision_is_float16(self) -> None:
+        settings = Settings().merged(
+            {
+                "asr": {
+                    "fast_model": "small",
+                    "final_model": "small",
+                    "device": "mps",
+                    "fast_compute_type": None,
+                    "final_compute_type": "float16",
+                }
+            }
+        )
+        factory.build_components(settings, "media")
+        self.load.assert_called_once()
+        self.assertEqual(self.load.call_args.kwargs["workers"], 2)
 
     def test_failed_load_waits_for_the_other_and_returns_it_to_the_pool(self) -> None:
         # 完整模型先失敗時即時模型還在載入（CTranslate2 的建構不能中斷）：要等它載完、
@@ -1091,6 +1166,8 @@ class KeepWarmTest(unittest.TestCase):
             all(c.read_timeout == factory.WARM_UP_READ_TIMEOUT for c in configs)
         )
         self.assertTrue(all(c.max_retries == 0 for c in configs))
+        # 預熱就把保留時間設好：之後即使沒有對白，模型也留在顯示記憶體
+        self.assertTrue(all(c.keep_alive == factory.LOCAL_KEEP_ALIVE for c in configs))
 
         def failing(config: TranslatorConfig) -> _RecordingTranslator:
             return _RecordingTranslator(config, log, fail=True)

@@ -14,7 +14,7 @@
 
 ## 決策：直接使用 CTranslate2，不使用 faster-whisper 套件
 
-**引擎**：[CTranslate2](https://github.com/OpenNMT/CTranslate2) 4.8.5（MIT）的 `ctranslate2.models.Whisper`，搭配 CTranslate2 格式的 Whisper 權重（MIT）。
+**引擎**：[CTranslate2](https://github.com/OpenNMT/CTranslate2) 4.9.1（MIT；2026-12 由 4.8.5 升級，見「CTranslate2 4.9.1 升級」）的 `ctranslate2.models.Whisper`，搭配 CTranslate2 格式的 Whisper 權重（MIT）。
 log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) v1.2.1（MIT，保留出處註明）；分詞器、模型下載自行實作。
 
 **為什麼不直接用 faster-whisper（原本的首選）**：
@@ -26,13 +26,13 @@ log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](ht
 | `faster-whisper` 與 `tokenizers` 都依賴 `huggingface-hub`，後者帶入 `tqdm`（**MPL-2.0 AND MIT**，不在允許清單） | PyPI metadata；[tqdm LICENCE](https://github.com/tqdm/tqdm/blob/master/LICENCE) |
 | 我們不需要它的音訊解碼（capture 已給 16 kHz int16）、也不需要時間戳記與長音訊切段 | 本規格前提 1、2 |
 
-改用 CTranslate2 後，新增的執行期依賴只有 `ctranslate2==4.8.5`（它只依賴 `numpy` 與已在 lock 中的 `pyyaml`）。
+改用 CTranslate2 後，新增的執行期依賴只有 `ctranslate2`（現為 `==4.9.1`）（它只依賴 `numpy` 與已在 lock 中的 `pyyaml`）。
 
 ### 依賴與授權
 
 | 項目 | 版本 | 授權 | 備註 |
 |---|---|---|---|
-| `ctranslate2` | 4.8.5 | MIT | 見下方「wheel 內附的二進位元件」 |
+| `ctranslate2` | 4.9.1 | MIT | 見下方「wheel 內附的二進位元件」 |
 | `pyyaml`（ctranslate2 的依賴） | 6.0.3 | MIT | 已在 lock 中 |
 | `numpy` | 2.5.4 | BSD-3-Clause | 已是專案依賴 |
 | Whisper 權重（tiny／base／small／medium／large-v3／large-v3-turbo） | — | MIT | [openai/whisper README](https://github.com/openai/whisper#license)：「code and model weights are released under the MIT License」 |
@@ -51,21 +51,30 @@ log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](ht
 
 ### CUDA（NVIDIA GPU）
 
-- CTranslate2 4.8.5 的 Windows／Linux wheel 以 **CUDA 12.8** 建置（`CUDA_ARCH_LIST="Common"`、`CUDA_DYNAMIC_LOADING=ON`、`WITH_CUDNN=OFF`），執行時才動態載入 cuBLAS。
+- CTranslate2 4.8.5 的 Windows／Linux wheel 以 **CUDA 12.8** 建置（4.9.1 的 CUDA 12 wheel 另加 Blackwell targets；同一份 cuBLAS 12.8.4.1 在 RTX 5070 上實測可用）（`CUDA_ARCH_LIST="Common"`、`CUDA_DYNAMIC_LOADING=ON`、`WITH_CUDNN=OFF`），執行時才動態載入 cuBLAS。
 - **需要額外的函式庫只有 cuBLAS 12**：Windows `cublas64_12.dll`、`cublasLt64_12.dll`；Linux `libcublas.so.12`、`libcublasLt.so.12`。Whisper 不需要 cuDNN。
 - 本機實測（RTX 5070，Blackwell，compute capability 12.0，驅動 621.01）：只把 `nvidia-cublas-cu12==12.8.4.1` wheel 內的兩個 DLL 加進 `PATH`，`float16`、`int8_float16`、`int8` 都能推論；沒有 cuBLAS 時錯誤為 `RuntimeError: Library cublas64_12.dll is not found or cannot be loaded`。
 - cuBLAS 屬 NVIDIA 專有授權（CUDA EULA 附件 A 允許隨應用程式再散布），**不列為專案依賴**。如何取得（使用者自行安裝 CUDA Toolkit 12.x、或 app 經使用者同意後下載 `nvidia-cublas-cu12` wheel 取出 DLL）留給 `hardware` 里程碑決定；本模組提供 `cuda_library_dirs` 參數讓呼叫端把 DLL 所在目錄加進搜尋路徑。
 - `device="auto"` 時：有 CUDA 裝置就先試 CUDA 並做一次暖機推論（encode + 一步 greedy）；載入 cuBLAS 失敗就記錄 warning 並退回 CPU。明確指定 `device="cuda"` 時失敗直接丟錯。
 - **同一行程內 CUDA 初始化失敗後不再嘗試**：本機實測失敗後再以 CUDA 載入時暖機會卡住不返回，所以 `load_transcriber()` 記住第一次失敗，之後 `auto` 一律用 CPU、`cuda` 丟 `RuntimeError` 要求重啟引擎。`cuda_library_dirs` 找不到 cuBLAS（還沒碰到 CUDA）不算失敗。
 - **CUDA 預設精度 `float16`**：RTX 5070 上 float16 在每個模型都比 int8_float16 快（例如 large-v3 271 vs 405 ms），int8_float16 只省約一半 VRAM；VRAM 不足時由 `hardware` 改指定 `int8_float16`。CPU 預設 `int8`。
-- macOS 沒有 CUDA／Metal 後端，一律走 CPU（Apple Silicon 用 Accelerate）。
+- macOS 沒有 CUDA；預設走 CPU（Apple Silicon 用 Accelerate）。Apple Metal 見下一節。
+
+### Apple Metal（`device="mps"`，實驗性，R1，2026-12）
+
+- CTranslate2 4.9.0 起 macOS arm64 的 PyPI wheel 內建實驗性的 MPS 後端（[PR #2077](https://github.com/OpenNMT/CTranslate2/pull/2077)、[hardware_support](https://opennmt.net/CTranslate2/hardware_support.html)）：FP32／FP16／BF16，INT8 是實驗性的，要求 `int8`／`int8_float16` 時自動改用 FP16；`device="auto"` 在 Apple Silicon 上仍選 CPU；Metal kernel 第一次執行時才編譯。作者自報 M1 上 CPU FP32 → MPS FP16 快 3.54 倍、LibriSpeech WER 相同。
+- 可用性以 `ctranslate2.get_mps_device_count() > 0` 判斷（`whisper.mps_available()`；4.9 以前沒有這個函式視為不可用）。Windows／Linux 的 wheel 沒有編進 MPS：4.9.1 在本機 Windows 實測 `get_mps_device_count()` 回傳 0、`get_supported_compute_types("mps")` 丟 `ValueError: This CTranslate2 package was not compiled with MPS support`。
+- `load_transcriber(device="mps")`：預設精度 `float16`（`default_compute_type("mps")`），載入後暖機一次；**不用預先量化的衍生快取**（int8 會被改成 FP16）。Metal 不可用、或載入／暖機丟出 `RuntimeError`／`OSError`／`ValueError` 時記 warning、改用 **CPU 的預設精度**（`int8`；使用者指定的精度是給 GPU 的，float16 在 CPU 上會變成很慢的 float32）。與 CUDA 相同，**同一行程失敗過一次就不再試**（`_mps_failure`），但不像明確指定的 `cuda` 那樣丟錯：這是實驗性功能，session 要能照常開始。
+- `device="auto"` 不選 mps，硬體推薦在 Apple Silicon 上仍是 CPU（`base`／`small` int8）；mps 只在使用者手動選擇時使用。
+- pipeline 的 factory：`mps` 與 `auto` 一樣**依序**載入兩個模型（失敗紀錄要讓第二個模型看到）；`cpu_threads` 為 null 時用 `hardware.auto_cpu_threads()`（退回 CPU 時要有合理的執行緒數），null 精度視為 `float16`。
+- **沒有在 Mac 實機上驗證**：延遲、日文 CER、記憶體、與 Ollama MLX 同時跑的情況都未量（見調查報告 M5 的驗證清單）。
 
 ### 替代方案比較
 
 | 方案 | 授權 | 不靠 PyTorch | GPU | 結論 |
 |---|---|---|---|---|
 | faster-whisper 1.2.1 | MIT，但依賴 `av`（wheel 內含 GPL 的 x264／x265）與 `tqdm`（MPL-2.0） | 是 | CUDA（需 cuBLAS） | **不採用**：授權不符 |
-| **CTranslate2 4.8.5 直接呼叫** | MIT（wheel 附 Intel／NVIDIA 可再散布元件） | 是 | CUDA（需 cuBLAS）；本機 RTX 5070 實測可用 | **採用**：與 faster-whisper 同引擎、同權重、同速度 |
+| **CTranslate2 直接呼叫**（4.8.5 起，現為 4.9.1） | MIT（wheel 附 Intel／NVIDIA 可再散布元件） | 是 | CUDA（需 cuBLAS）；本機 RTX 5070 實測可用 | **採用**：與 faster-whisper 同引擎、同權重、同速度 |
 | sherpa-onnx 2.0.1 + Whisper ONNX | Apache-2.0；Whisper ONNX 權重 MIT | 是 | PyPI wheel 為 CPU 版，CUDA 需另裝特製 wheel | 備案：Whisper 解碼只有 greedy、長句較慢；SenseVoice 等模型權重授權不明 |
 | whisper.cpp（pywhispercpp 1.5.1） | MIT | 是 | PyPI wheel 只有 CPU；CUDA／Metal 需自行編譯 | 備案：若之後要 macOS Metal 加速再評估 |
 
@@ -397,7 +406,7 @@ CTranslate2 沒有讀取既有 `model.bin` 的官方 API，所以自己解析；
 
 ### 限制
 
-- 舊的鍵（升級 CTranslate2 或格式版本之後）不自動清掉，佔用的空間顯示在 `disk_bytes`，`models.delete` 會一起刪；要自動清理再另外做。
+- 舊的鍵（升級 CTranslate2 或格式版本之後）在**同一個來源與精度的新衍生檔發布之後**由 `remove_superseded()` 刪掉（2026-12，連同失敗標記；其他精度與不認得的項目不動，失敗只記 warning）；沒有再產生新衍生檔的模型，舊的仍留著，`models.delete` 會一起刪。
 - 第一個 session（以及升級後的第一個 session）仍要即時量化；衍生檔在 session 結束、閒置 15 s 後才產生。
 - 時間上限 300 s 逾時算失敗、不重試：極慢的機器（例如 CPU 上驗證 large-v3）可能永遠用不到衍生檔；沒有實測過那種機器。
 - Windows 上子行程正常結束後若留下子孫（我們的子行程不會），行程樹已查不到、無法清理；只會記 warning。
@@ -405,7 +414,28 @@ CTranslate2 沒有讀取既有 `model.bin` 的官方 API，所以自己解析；
   驗證步驟把關（不一致就標記失敗、繼續用原始檔），沒有實機確認。
 - 格式改版（binary version ≠ 6 或 spec revision 改變）時轉換會失敗並標記，要跟著更新 `derived.py`；這不是 CTranslate2 承諾的介面。
 
-## 幻覺過濾（`filtering.py`）
+## CTranslate2 4.9.1 升級（M1，2026-12）
+
+- `uv add ctranslate2==4.9.1`：uv 只換了 ctranslate2 本身（依賴不變）。4.9.0 新增實驗性 MPS（見「Apple Metal」），4.9.1 讓 Whisper encoder 的
+  `flash_attention` 生效（PyPI wheel 沒開 `WITH_FLASH_ATTN`，用不到）、CUDA 12 wheel 加 Blackwell targets。Windows wheel 內附的二進位
+  元件與 4.8.5 相同（`ctranslate2.dll`、`libiomp5md.dll`、`cudnn64_9.dll`）。
+- **衍生快取**：`model.bin` 格式沒變（binary version 6、`WhisperSpec` revision 3，`derived.py` 的檢查不用改）。鍵含 CTranslate2 版本，所以升級後
+  4.8.5 的衍生檔不再使用，第一個 session 照常從原始檔即時量化，閒置時背景重建；新的發布後舊的自動刪除（`remove_superseded()`）。
+  實測：`RealModelTest`（tiny、CPU int8）逐位元一致；把 base 的快取複製到暫存資料夾後以子行程在 CUDA（int8_float16）重建，驗證通過、
+  4.8.5 的舊資料夾被刪除。
+- **辨識結果與速度**（RTX 5070、Ryzen 7 5700X，vtuber_eval 的 YODAS 乾淨片段，語言固定 ja，模型已暖機，一次一句）：
+
+  | 設定（片段數） | 4.8.5 延遲中位／P90（ms） | 4.9.1 延遲中位／P90（ms） | CER（相同） | 輸出相同的片段 |
+  |---|---|---|---|---|
+  | large-v3-turbo CUDA float16 即時（120） | 148／183 | 144／181 | 20.37% | 120／120 |
+  | large-v3 CUDA int8_float16 完整（120） | 537／1023 | 488／783 | 20.44% | 120／120 |
+  | base CPU int8 即時（60，兩輪交錯） | 470、445／564、517 | 437、445／496、510 | 30.84% | 60／60 |
+  | small CPU int8 完整（60，兩輪交錯） | 1476、1529／1792、1877 | 1477、1589／1756、2032 | 21.7–21.9%（溫度 fallback 會取樣，兩版本內部也不同） | — |
+
+  GPU 上沒有退步（large-v3 完整略快）；CPU 的差異在兩輪之間的雜訊內。small 完整路徑的少數片段因溫度 fallback 取樣而輸出不同
+  （120 段中 2 段，兩版本各自重跑也會不同），不是版本造成的。
+
+
 
 pipeline 對每個 `Transcript` 呼叫 `rejection_reason(transcript, config)`，回傳 `None` 表示保留，否則回傳原因字串（供 log）。規則依序：
 
@@ -426,6 +456,36 @@ pipeline 對每個 `Transcript` 呼叫 `rejection_reason(transcript, config)`，
 - 片語表的限制（見實驗 README）：只檢查過日文（`experiments/asr_benchmark` 的 190 個語音辨識結果、`experiments/translate_benchmark` 的台詞）沒有整句相同；其他語言沒有真實語音素材，測試另以每個語言數句一般句子（含與片語相近的句子）確認不會被濾。部分 hard 片語是直播主也可能真的說的結尾句（「チャンネル登録よろしくお願いします」「다음 영상에서 만나요.」「Merci d'avoir regardé cette vidéo !」），整句相等時會被濾掉——沿用既有清單把片尾套話列為 hard 的判斷，未經母語者審閱；繁體中文片語是人工轉寫、未實測。
 - **large-v3-turbo 的 no_speech 不可用**（`ModelSpec.no_speech_reliable = False`）：實測靜音、噪音也是 0.00，前三條規則對它無效。實測在指定語言（`ja`）或候選語言（`("zh", "ja")`）時，turbo 對非語音輸出「ご視聴ありがとうございました」而被清單擋下；只有完全不指定語言時會輸出「you」「Thank you.」漏網。因此：(1) VAD 是第一道防線；(2) pipeline 用 turbo 當完整模型時應指定語言或候選語言；(3) 建議 pipeline 以即時路徑模型（no_speech 可用）對同一句的結果作為輔助判斷。
 - 所有門檻都在 `FilterConfig`，由設定頁覆寫。
+
+### CPS（每秒字元數）：只記 log，不進過濾（Q3，2026-12）
+
+`filtering.py` 的 `chars_per_second(text, seconds)`（`normalize_for_match()` 後的字元數 ÷ 秒）與
+`cps_outlier(text, seconds, language, bounds=DEFAULT_CPS_BOUNDS)`（回傳 `"cps_low"`／`"cps_high"`／None）。
+目前只有日文的範圍 `JA_CPS_BOUNDS`：低於 0.75 字／s（片段 ≥ 4 s 才判斷）或高於 20 字／s（片段 ≥ 1 s 才判斷）；
+其他語言一律 None（以單字計的語言不能直接套用字元數，也沒有量過）。pipeline 只在**完整結果通過過濾之後**
+呼叫它，超出範圍時記一行 debug（`final <id>: cps_low (<cps> chars/s, <秒> s)`，只記數字、不記原文），字幕照常送出。
+
+依據：Interspeech 2026 的 AGH 研究（英語 Earnings-22）中 CPS 是最強的無參考單一特徵（AUC 68.2），所以先在日文上量。
+用 `experiments/vtuber_eval` 既有的辨識結果（registry 模型 base／small／medium／large-v3-turbo／large-v3 的 15 個設定（不含 kotoba，共 25,578 段）、YODAS 乾淨＋BGM／音效混音、FLEURS、
+ReazonSpeech、動漫、MUSAN 非語音；只看**現行過濾放行**的輸出，秒數用片段長度）自動標註：非語音片段的任何輸出算幻覺，
+語音片段的輸出比參考長 `max(5, 0.5 × 參考字數)` 以上算插入型幻覺，片段 CER ≤ 0.5 算正常、其他算辨識錯誤。
+
+| 類別（不含不提供的 kotoba） | 段數 | CPS 中位 | P1 | P99 | 最大 |
+|---|---|---|---|---|---|
+| 正常 | 21,446 | 4.88 | 1.69 | 8.93 | 11.5 |
+| 辨識錯誤（非幻覺） | 3,175 | 3.34 | 0.25 | 9.20 | 11.5 |
+| 插入型幻覺 | 935 | 6.08 | 2.72 | 10.54 | 13.87 |
+| 非語音上的幻覺 | 22 | 1.17 | 0.17 | 3.17 | 3.17 |
+
+（含 kotoba 時全部 30,446 段；正常 25,220 段 P50 4.82、P99 8.93、最大 11.50，插入型幻覺 1,038 段 P50 6.12。）
+
+- **上限**：任何門檻都抓不到幻覺（> 12 字／s 只有 1 段、> 14 字／s 0 段），日文的重複迴圈已由壓縮比規則擋下，字幕套話的 CPS
+  與正常語速重疊。20 只是寬鬆的觀察上限。
+- **下限**（不含 kotoba）：< 0.75 字／s 且 ≥ 4 s 抓到 9／957 個幻覺（多半是 turbo 在 BGM 上輸出的「ん」「音楽」「次回予告」），
+  同時擋掉 112／24,621 段真實語音的輸出（0.45%；其中 13 段是正確的短句，例如 4.8 s 的「深呼吸」，99 段是只辨識出片段的錯誤結果）；
+  < 1.0 字／s 時誤殺 164 段、抓到的仍是 9 個。誤殺多於抓到，區分力不足，所以**不放進 `rejection_reason()`**、不做成設定。
+- 限制：YODAS 在建立評測集時已排除參考字速 2–14 字／s 以外的段落，正常句的分布偏窄；插入型幻覺的標註依賴 YouTube 字幕，字幕不完整時
+  會被誤標；秒數是片段長度而不是 VAD 的語音秒數。CT2 `Whisper.align()` 的對齊信心（報告 Q3 第二步）沒有做。
 
 ## 即時與完整模型的分工
 

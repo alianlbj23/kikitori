@@ -112,6 +112,38 @@ class BackgroundLeakTest(unittest.TestCase):
         )
 
 
+class HistoryLeakTest(unittest.TestCase):
+    """T3：多輪歷史也是參考資料；模型把上一輪的譯文再輸出一次時要重翻。"""
+
+    HISTORY = (("今日はホラーゲームをやります。", "今天要玩恐怖遊戲。"),)
+
+    def test_repeated_previous_translation_is_suspicious(self) -> None:
+        req = TranslationRequest("怖くないもん！", "ja", "zh-TW", history=self.HISTORY)
+        self.assertTrue(looks_like_context_leak("今天要玩恐怖遊戲。我才不怕呢！", req))
+        self.assertFalse(looks_like_context_leak("我才不怕呢！", req))
+        self.assertTrue(looks_like_context_leak(LONG, req))
+
+    def test_repeating_the_same_line_is_not_a_leak(self) -> None:
+        # 直播常重複同一句（口頭禪、遊戲用語）：譯文與上一輪整句相同是正常的
+        req = TranslationRequest(
+            "今日はホラーゲームをやります。", "ja", "zh-TW", history=self.HISTORY
+        )
+        self.assertFalse(looks_like_context_leak("今天要玩恐怖遊戲。", req))
+
+    def test_retry_drops_history_but_keeps_the_prefix(self) -> None:
+        inner = FakeTranslator(
+            lambda r: "今天要玩恐怖遊戲。我才不怕呢！" if r.history else "我才不怕呢！"
+        )
+        guard = ContextFallbackTranslator(inner)
+        req = TranslationRequest(
+            "怖くないもん！", "ja", "zh-TW", history=self.HISTORY, prefix="我"
+        )
+        self.assertEqual(guard.translate(req), "我才不怕呢！")
+        self.assertEqual([r.history for r in inner.requests], [self.HISTORY, ()])
+        self.assertEqual([r.prefix for r in inner.requests], ["我", "我"])
+        self.assertEqual(list(guard.stream(req))[-1], "我才不怕呢！")
+
+
 class TranslateFallbackTest(unittest.TestCase):
     def test_retranslates_once_without_context(self) -> None:
         inner = FakeTranslator(leaky)

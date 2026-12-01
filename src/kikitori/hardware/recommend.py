@@ -162,11 +162,16 @@ def asr_vram_need_mb(choices: Collection[AsrChoice]) -> int:
 
 
 def asr_ram_need_mb(choices: Collection[AsrChoice]) -> int:
-    """在 CPU 上的 ASR 模型合計 RAM（MiB）。"""
+    """在 CPU 與 Apple Metal 上的 ASR 模型合計 RAM（MiB）。
+
+    Metal 用統一記憶體、以 FP16 執行（int8 請求也改成 FP16），所以算 FP16 權重的大小。
+    """
     return sum(
         MODELS[c.model].approx_cpu_ram_mb
+        if c.device == "cpu"
+        else MODELS[c.model].approx_gpu_vram_mb
         for c in choices
-        if c.device == "cpu" and c.model in MODELS
+        if c.device in ("cpu", "mps") and c.model in MODELS
     )
 
 
@@ -748,7 +753,7 @@ def _parse_asr(
             )
         )
         ok = False
-    if device not in ("auto", "cpu", "cuda"):
+    if device not in ("auto", "cpu", "cuda", "mps"):
         errors.append(message("asr_device_invalid", path=path))
         ok = False
     if compute_type is not None and not isinstance(compute_type, str):
@@ -777,6 +782,8 @@ def _check_asr_device(
     warnings: list[Message],
 ) -> AsrDeviceChoice:
     """檢查裝置與精度；回傳實際會用的裝置（auto 依硬體判斷）。"""
+    if device == "mps":
+        return _check_mps(info, path, compute_type, errors, warnings)
     gpu = primary_gpu(info)
     cuda_ok = (
         gpu is not None and _cuda_problem(info, gpu) is None and info.cublas.available
@@ -834,6 +841,43 @@ def _check_asr_device(
         if model in slow:
             warnings.append(message("asr_model_slow_on_cpu", path=path, model=model))
     return actual
+
+
+def _check_mps(
+    info: HardwareInfo,
+    path: str,
+    compute_type: str | None,
+    errors: list[Message],
+    warnings: list[Message],
+) -> AsrDeviceChoice:
+    """Apple Metal（R1，實驗性）：只有 Apple Silicon 能用，而且還沒在實機上量過。
+
+    執行時 Metal 不能用會退回 CPU（`asr.whisper`），所以在 Apple Silicon 上只給警告；其他
+    平台的 CTranslate2 沒有 MPS，選了一定退回 CPU，當成錯誤讓使用者改選。
+    """
+    if not info.apple_silicon:
+        errors.append(message("asr_mps_not_apple_silicon", path=path))
+        return "mps"
+    warnings.append(message("asr_mps_experimental", path=path))
+    if compute_type is not None:
+        if compute_type not in ALL_COMPUTE_TYPES:
+            errors.append(
+                message(
+                    "asr_compute_type_unknown",
+                    path=path,
+                    compute_type=compute_type[:30],
+                    available=", ".join(sorted(ALL_COMPUTE_TYPES)),
+                )
+            )
+        elif compute_type.startswith("int8"):
+            warnings.append(
+                message(
+                    "asr_mps_compute_type_fallback",
+                    path=path,
+                    compute_type=compute_type,
+                )
+            )
+    return "mps"
 
 
 def _translation_name(
@@ -910,7 +954,7 @@ def validate_combination(
 
     Args:
         data: 與 `ModelCombination.to_dict()` 相同的形狀，至少要有 `fast_asr`、
-            `final_asr`（各含 `model`，選填 `device`＝auto／cpu／cuda、`compute_type`、
+            `final_asr`（各含 `model`，選填 `device`＝auto／cpu／cuda／mps、`compute_type`、
             `cpu_threads`），選填 `translation_fast`、`translation_final`。
         info: `detect()` 的結果。
         downloaded_asr: 已下載的 ASR 模型 id；None 表示不檢查。
@@ -936,7 +980,7 @@ def validate_combination(
         )
         if downloaded_asr is not None and model not in downloaded_asr:
             warnings.append(message("asr_model_not_downloaded", path=key, model=model))
-        default_type = "float16" if actual == "cuda" else "int8"
+        default_type = "int8" if actual == "cpu" else "float16"
         chosen.append(
             (key, AsrChoice(model, actual, compute_type or default_type, threads))
         )

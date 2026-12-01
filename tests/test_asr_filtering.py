@@ -5,8 +5,12 @@ import unittest
 from kikitori.asr.filtering import (
     ANY_LANGUAGE,
     DEFAULT_HALLUCINATIONS,
+    JA_CPS_BOUNDS,
+    CpsBounds,
     FilterConfig,
+    chars_per_second,
     compression_ratio,
+    cps_outlier,
     normalize_for_match,
     rejection_reason,
 )
@@ -255,6 +259,54 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(compression_ratio(""), 0.0)
         self.assertLess(compression_ratio("短い文"), 1.5)
         self.assertGreater(compression_ratio("ha" * 100), 2.4)
+
+
+class CharsPerSecondTest(unittest.TestCase):
+    """Q3：每秒字元數（CPS）只當觀察用特徵（vtuber_eval 實測區分力不足，不進過濾）。"""
+
+    def test_counts_normalized_characters(self) -> None:
+        # 標點、空白不算字；全形英數經 NFKC 後照算
+        self.assertAlmostEqual(chars_per_second("こんにちは、世界！", 2.0), 3.5)
+        self.assertAlmostEqual(chars_per_second("ＯＫ ok", 1.0), 4.0)
+        self.assertEqual(chars_per_second("。。", 3.0), 0.0)
+
+    def test_invalid_seconds(self) -> None:
+        for seconds in (0.0, -1.0, float("nan"), float("inf")):
+            with self.subTest(seconds=seconds), self.assertRaises(ValueError):
+                chars_per_second("はい", seconds)
+
+    def test_japanese_outliers(self) -> None:
+        # 6 秒非語音只輸出一個字（turbo 的「ん」）→ 過低；1 秒塞 25 字 → 過高
+        self.assertEqual(cps_outlier("ん", 6.0, "ja"), "cps_low")
+        self.assertEqual(cps_outlier("あ" * 25, 1.0, "ja"), "cps_high")
+        self.assertIsNone(cps_outlier("今日はいい天気ですね", 2.0, "ja"))
+
+    def test_short_segments_are_not_judged(self) -> None:
+        # 短句的 CPS 雜訊大：低於門檻所需的最短秒數時不判斷
+        self.assertIsNone(cps_outlier("ん", JA_CPS_BOUNDS.min_seconds_low - 0.1, "ja"))
+        self.assertIsNone(
+            cps_outlier("あ" * 30, JA_CPS_BOUNDS.min_seconds_high - 0.1, "ja")
+        )
+
+    def test_unmeasured_languages_are_not_judged(self) -> None:
+        # 門檻只在日文上量過；其他語言（以單字計的語言更不能用字元數）一律不判斷
+        self.assertIsNone(cps_outlier("a", 10.0, "en"))
+        self.assertIsNone(cps_outlier("ん", 6.0, "ko"))
+
+    def test_custom_bounds(self) -> None:
+        bounds = {"en": CpsBounds(min_cps=1.0, max_cps=30.0)}
+        self.assertEqual(cps_outlier("a", 10.0, "en", bounds), "cps_low")
+        self.assertIsNone(cps_outlier("ん", 6.0, "ja", bounds))
+
+    def test_invalid_bounds(self) -> None:
+        for kwargs in (
+            {"min_cps": -1.0},
+            {"min_cps": 5.0, "max_cps": 4.0},
+            {"min_seconds_low": -1.0},
+            {"max_cps": float("nan")},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                CpsBounds(**kwargs)
 
 
 if __name__ == "__main__":

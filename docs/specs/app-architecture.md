@@ -100,6 +100,9 @@ class TranslationRequest:
     source_language: str
     target_language: str  # 預設 "zh-TW"
     context: tuple[str, ...] = ()  # 前幾句原文，提升連貫性
+    background: str = ""  # 本場資訊（v0.3 G5），只供參考
+    history: tuple[tuple[str, str], ...] = ()  # 前幾句的（原文, 譯文），多輪對話（T3）
+    prefix: str = ""  # 譯文已確定的開頭，模型接著生成（assistant prefill，T4）
 
 
 class Translator(Protocol):

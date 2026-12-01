@@ -9,7 +9,7 @@
 
 ## 前提假設
 
-1. 硬體偵測只用標準庫與 `ctypes`（不加 psutil）；GPU 只偵測 NVIDIA（CTranslate2 只支援 CUDA）。Apple Silicon 只判斷是否為 M 系列，ASR 一律 CPU（CTranslate2 在 macOS 沒有 GPU 後端）。
+1. 硬體偵測只用標準庫與 `ctypes`（不加 psutil）；GPU 只偵測 NVIDIA（CTranslate2 只支援 CUDA）。Apple Silicon 只判斷是否為 M 系列，ASR 推薦一律 CPU（CTranslate2 4.9 的 Apple Metal 後端是實驗性的、未在實機量測；使用者可手動選 `mps`，見「組合驗證」與 `asr.md`「Apple Metal」）。
 2. 翻譯 LLM 由使用者自行安裝在 OpenAI 相容伺服器（預設本機 Ollama）；伺服器在本機時，LLM 與 ASR 共用同一張 GPU 的 VRAM。
 3. cuBLAS 12 不隨安裝檔散布；由使用者在 UI 按鈕觸發下載（見「GPU 執行環境」）。
 4. 推薦只是預設值，使用者可在設定頁覆寫；覆寫的組合由 `validate_combination()` 回報錯誤與警告，是否阻擋由 UI 決定。
@@ -229,8 +229,8 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 
 | 類別 | 檢查 |
 |---|---|
-| errors | 不是物件；未知的 ASR id；`device` 不是 auto／cpu／cuda；`compute_type` 不是 CTranslate2 認得的值；`cpu_threads` 不是 0–256 整數；選 cuda 但沒有 NVIDIA GPU、GPU 不支援（平台、驅動、compute capability）或缺 cuBLAS；翻譯模型名稱不是 1–200 字的可列印字串 |
-| warnings | `auto` 時 GPU 不可用而會用 CPU；CPU 上用 float16 等 CPU 不支援的精度（CTranslate2 會自動轉型）；compute capability < 7.0 用 float16／int8_float16；CPU 上用 medium 以上；ASR 模型未下載；即時模型比完整模型大；兩條路徑都是 no_speech 不可用的模型；ASR + 翻譯合計超過「VRAM − 1024」；CPU 上 ASR 超過一半 RAM；翻譯模型不在伺服器上；非商用授權；地區限制（`allow_restricted=False`）；本機伺服器上即時與完整翻譯用不同模型（換模型 1.5–18 s） |
+| errors | 不是物件；未知的 ASR id；`device` 不是 auto／cpu／cuda／mps；選 mps 但不是 Apple Silicon；`compute_type` 不是 CTranslate2 認得的值；`cpu_threads` 不是 0–256 整數；選 cuda 但沒有 NVIDIA GPU、GPU 不支援（平台、驅動、compute capability）或缺 cuBLAS；翻譯模型名稱不是 1–200 字的可列印字串 |
+| warnings | 選 mps（Apple Silicon 上：實驗性、失敗退回 CPU；int8 系列精度會以 float16 執行）；`auto` 時 GPU 不可用而會用 CPU；CPU 上用 float16 等 CPU 不支援的精度（CTranslate2 會自動轉型）；compute capability < 7.0 用 float16／int8_float16；CPU 上用 medium 以上；ASR 模型未下載；即時模型比完整模型大；兩條路徑都是 no_speech 不可用的模型；ASR + 翻譯合計超過「VRAM − 1024」；CPU 上 ASR 超過一半 RAM；翻譯模型不在伺服器上；非商用授權；地區限制（`allow_restricted=False`）；本機伺服器上即時與完整翻譯用不同模型（換模型 1.5–18 s） |
 
 ## 訊息碼
 
@@ -319,10 +319,11 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | `combination_not_object` | — | The model combination must be an object | `models.validate` 的組合不是物件 |
 | `asr_path_not_object` | `path` str | {path} must be an object | `fast_asr`／`final_asr` 不是物件 |
 | `asr_model_unknown` | `path` str, `model` str, `available` str | {path}: unknown speech recognition model {model} (available: {available}) | 未知的 ASR 模型（`available` 為逗號分隔的 id） |
-| `asr_device_invalid` | `path` str | {path}: device must be auto, cpu or cuda | `device` 不是 auto／cpu／cuda |
+| `asr_device_invalid` | `path` str | {path}: device must be auto, cpu, cuda or mps | `device` 不是 auto／cpu／cuda／mps |
 | `asr_compute_type_not_string` | `path` str | {path}: compute_type must be a string or null | `compute_type` 不是字串或 null |
 | `asr_cpu_threads_invalid` | `path` str | {path}: cpu_threads must be an integer from 0 to 256 | `cpu_threads` 不是 0–256 的整數 |
 | `asr_cuda_no_gpu` | `path` str | {path}: CUDA is selected but no NVIDIA GPU was found | 選了 CUDA 但沒有 NVIDIA GPU |
+| `asr_mps_not_apple_silicon` | `path` str | {path}: Apple Metal (mps) is selected but this computer is not a Mac with Apple Silicon | 選了 mps 但不是 Apple Silicon（R1，2026-12） |
 | `asr_cuda_platform_unsupported` | `path` str | {path}: CUDA is selected but CTranslate2 has no CUDA build for this platform (Windows and Linux x86-64 only) | 選了 CUDA 但平台不支援（同 `cuda_platform_unsupported` 加 `path`） |
 | `asr_cuda_driver_too_old` | `path` str, `driver_version` str, `min_driver` int | {path}: CUDA is selected but NVIDIA driver {driver_version} is too old (CUDA 12 needs {min_driver} or newer) | 選了 CUDA 但驅動太舊 |
 | `asr_cuda_compute_capability_unknown` | `path` str | {path}: CUDA is selected but the GPU's compute capability is unknown (the driver may be too old) | 選了 CUDA 但讀不到 compute capability |
@@ -336,6 +337,8 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | code | params | English（`message`） | 意義 |
 |---|---|---|---|
 | `asr_auto_uses_cpu` | `path` str | {path}: auto will use the CPU (the GPU cannot run speech recognition now) | `device=auto` 時實際會用 CPU |
+| `asr_mps_experimental` | `path` str | {path}: Apple Metal (mps) is experimental and has not been measured on a Mac yet; if it fails, speech recognition uses the CPU | 選了 mps（Apple Silicon 上）：實驗性、失敗時退回 CPU |
+| `asr_mps_compute_type_fallback` | `path` str, `compute_type` str | {path}: Apple Metal runs {compute_type} as float16 (int8 is slower on current Apple GPUs) | mps 上選了 int8 系列精度，CTranslate2 改用 float16 |
 | `asr_compute_type_cpu_fallback` | `path` str, `compute_type` str | {path}: the CPU does not support {compute_type}; CTranslate2 will use another type (usually float32, slower) | CPU 不支援這個精度，CTranslate2 自動改用其他精度 |
 | `asr_compute_type_gpu_fallback` | `path` str, `compute_type` str, `compute_capability` str | {path}: compute capability {compute_capability} does not support {compute_type}; CTranslate2 will use float32 or int8_float32 (slower, more VRAM) | GPU 不支援這個精度（compute capability < 7.0） |
 | `asr_model_slow_on_cpu` | `path` str, `model` str | {path}: {model} needs 3.6 s or more per sentence on a CPU; subtitles will lag noticeably | medium 以上在 CPU 每句 3.6 s 以上 |

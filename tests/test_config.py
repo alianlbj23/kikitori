@@ -119,6 +119,11 @@ class ValidationTest(unittest.TestCase):
         self.assertInvalid(_with("target_language", "zh"), "target_language")
         self.assertInvalid(_with("asr.device", "tpu"), "asr.device")
 
+    def test_mps_device_is_accepted(self) -> None:
+        # R1：Apple Metal（實驗性）；能不能用由 hardware 驗證與 asr 載入時判斷
+        s = Settings.from_dict(_with("asr.device", "mps"))
+        self.assertEqual(s.asr.device, "mps")
+
     def test_number_ranges_and_types(self) -> None:
         self.assertInvalid(_with("media.pause_secs", 0.0), "media.pause_secs")
         self.assertInvalid(_with("media.pause_secs", "0.6"), "media.pause_secs")
@@ -229,6 +234,24 @@ class ValidationTest(unittest.TestCase):
             self.assertInvalid(
                 _with("translation.keep_warm_secs", bad), "translation.keep_warm_secs"
             )
+
+    def test_translation_multi_turn_and_prefill_switches(self) -> None:
+        # T3／T4：預設依 translate_eval 的實測（見 docs/specs/translate.md）；缺少時用預設值
+        defaults = Settings()
+        self.assertFalse(defaults.translation.multi_turn)
+        self.assertFalse(defaults.translation.partial_prefill)
+        data = defaults.to_dict()
+        self.assertIn("multi_turn", data["translation"])
+        self.assertIn("partial_prefill", data["translation"])
+        for name in ("multi_turn", "partial_prefill"):
+            s = Settings.from_dict(_with(f"translation.{name}", True))
+            self.assertTrue(getattr(s.translation, name))
+            self.assertTrue(s.to_dict()["translation"][name])
+            self.assertInvalid(
+                _with(f"translation.{name}", "yes"), f"translation.{name}"
+            )
+            del data["translation"][name]
+        self.assertEqual(Settings.from_dict(data), defaults)
 
     def test_keep_warm_secs_missing_uses_default_without_migration(self) -> None:
         # 新欄位有預設值：沒有這個欄位的 schema 2 設定檔照樣讀得進來，不必升 schema。

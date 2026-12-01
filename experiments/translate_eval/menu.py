@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import datasets
+import prefill
 import report
 import run
 import vtuber
@@ -57,6 +58,9 @@ RUN_ORDER = [
     "q9-m16",
     "q9-m16-gloss",
 ]
+# 2026-12：T3 多輪對話（品質評測）與 T4 即時路徑 prefill（模擬）的 A/B
+T3_KEYS = ["q4-m16", "q4-t3", "q9-m16", "q9-t3"]
+T4_KEYS = ["q4-t4-off", "q4-t4-on"]
 SCORE_TIMEOUT = 30 * 60  # 秒；sacrebleu 計分加 bootstrap
 COMET_TIMEOUT = 6 * 60 * 60  # 秒；CPU 上跑 COMET 很慢，第一次還要下載模型
 
@@ -174,6 +178,8 @@ def main() -> None:
         "VTuber 句：顯示並排表格",
         "顯示進度",
         "切換術語表（影響「選一組設定」與「VTuber 句」）",
+        "T3 多輪對話 A/B：q4-m16／q4-t3／q9-m16／q9-t3（依序，一次一個請求）",
+        "T4 即時路徑 prefill 模擬：q4-t4-off／q4-t4-on（zh_speech、en_bsd）＋摘要",
     ]
     sets = list(EVAL_SETS)
     glossary = False
@@ -237,6 +243,15 @@ def main() -> None:
                 show_progress()
             elif picked == 11:
                 glossary = not glossary
+            elif picked == 12 and require_data():
+                # 依序跑（不平行）：延遲才能比較；多輪歷史要依文件順序
+                for key in T3_KEYS:
+                    run.run_quality(SYSTEMS_BY_KEY[key], sets)
+            elif picked == 13 and require_data():
+                for key in T4_KEYS:
+                    prefill.run_prefill(SYSTEMS_BY_KEY[key], sets)
+                for name, row in prefill.summarize(T4_KEYS).items():
+                    print(name, row)
         except (urllib.error.URLError, TimeoutError, OSError, TranslationError) as exc:
             print(f"失敗：{type(exc).__name__}: {exc}")
 

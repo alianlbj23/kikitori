@@ -13,7 +13,7 @@
   greedy 解碼輸出，逐位元相同才發布（暫存資料夾 → rename）；任何錯誤都記 log、寫下失敗標記
   （同一個鍵不再重試）。
 
-`model.bin` 的格式沒有官方讀取 API：讀檔依 CTranslate2 4.8.5 C++ `src/models/model.cc` 的
+`model.bin` 的格式沒有官方讀取 API：讀檔依 CTranslate2 4.8.5 C++（4.9.1 格式相同，2026-12 確認） `src/models/model.cc` 的
 `Model::load()`，寫檔與 Python `ctranslate2/specs/model_spec.py` 的 `ModelSpec._serialize()`
 逐位元組相同（測試以官方函式對照；打包的引擎排除了 `ctranslate2.specs`，所以不能直接呼叫）。
 量化規則依 C++ `Model::set_compute_type()`／`ensure_dtype()` 與 `cpu::quantize_s8()`，
@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 FORMAT_VERSION = 1
 """衍生檔的格式版本；量化或檔案配置的做法改變時遞增，舊的衍生檔就不再被使用。"""
 SUPPORTED_BINARY_VERSION = 6
-"""CTranslate2 4.8.5 的 `model.bin` binary version（`model_spec.CURRENT_BINARY_VERSION`）。"""
+"""CTranslate2 4.8.5～4.9.1 的 `model.bin` binary version（`model_spec.CURRENT_BINARY_VERSION`）。"""
 SUPPORTED_SPECS = {"WhisperSpec": 3}
 """支援的 spec 名稱與 revision（C++ `WhisperModel::current_spec_revision()`）。"""
 DERIVABLE_COMPUTE_TYPES = frozenset(
@@ -88,6 +88,10 @@ _NUMPY_FLOATS: dict[int, type[np.floating[Any]]] = {
     _FLOAT16: np.float16,
 }
 _VERSION_PATTERN = re.compile(r"^[0-9A-Za-z.+_-]{1,32}$")
+_DIRNAME_PATTERN = re.compile(
+    r"^[0-9a-f]{16}-[a-z0-9_]+-ct2-[0-9A-Za-z.+_-]{1,32}-f[0-9]{1,6}$"
+)
+"""`DerivedKey.dirname` 的格式；`remove_superseded()` 只動符合它的項目。"""
 
 
 class ModelFormatError(ValueError):
@@ -629,6 +633,48 @@ def remove_tree(path: Path, root: Path) -> None:
         directory.rmdir()
 
 
+def remove_superseded(spec: ModelSpec, cache_dir: Path, key: DerivedKey) -> None:
+    """刪掉同一個來源與精度、但 CTranslate2 版本或格式版本不同的衍生檔與失敗標記。
+
+    鍵含 CTranslate2 版本，升級後舊鍵的衍生檔不會再被使用，留著只佔磁碟（large-v3 一份約
+    1.5 GB）。只在 `key` 的衍生檔發布之後呼叫：新的可用了才刪舊的。其他精度與不認得的項目
+    不動。失敗只記 warning（不影響這次發布）。
+    """
+    root = derived_root(spec, cache_dir)
+    prefix = f"{key.source_sha256[:16]}-{key.compute_type}-ct2-"
+    try:
+        entries = list(root.iterdir())
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "cannot list %s to remove old pre-quantized copies: %s", root, exc
+        )
+        return
+    for entry in entries:
+        name = entry.name.removesuffix(FAILED_SUFFIX)
+        match = _DIRNAME_PATTERN.match(name)
+        if (
+            match is None
+            or not name.startswith(prefix)
+            or name == key.dirname
+            or _is_link(entry)
+        ):
+            continue
+        try:
+            if entry.name.endswith(FAILED_SUFFIX):
+                entry.unlink()
+            elif entry.is_dir():
+                remove_tree(entry, root)
+            else:
+                continue
+            logger.info("removed superseded pre-quantized copy %s", entry)
+        except (OSError, UnsafeModelPathError) as exc:
+            logger.warning(
+                "cannot remove superseded pre-quantized copy %s: %s", entry, exc
+            )
+
+
 def _remove_stale_tmp(root: Path) -> None:
     """刪掉中斷（引擎被結束）留下的舊暫存資料夾；失敗只記 warning（不影響這次轉換）。"""
     now = time.time()
@@ -979,6 +1025,7 @@ def build_derived(
             raise DerivationCancelled("stopped before publishing")
         final = publish_derived(job, tmp)
         _log_ready(job, result)
+        remove_superseded(job.spec, job.cache_dir, job.key)
         return DerivationResult(
             final, result.model_bin_bytes, result.convert_secs, result.verify_secs
         )

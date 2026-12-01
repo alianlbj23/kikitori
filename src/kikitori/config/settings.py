@@ -67,8 +67,9 @@ def _migrate_v2_to_v3(data: dict[str, Any]) -> dict[str, Any]:
 MIGRATIONS: dict[int, Migration] = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
 """`MIGRATIONS[n]` 把版本 n 的設定 dict 轉成版本 n + 1。"""
 
-AsrDevice = Literal["auto", "cpu", "cuda"]
-ASR_DEVICES: tuple[AsrDevice, ...] = ("auto", "cpu", "cuda")
+AsrDevice = Literal["auto", "cpu", "cuda", "mps"]
+ASR_DEVICES: tuple[AsrDevice, ...] = ("auto", "cpu", "cuda", "mps")
+"""`mps` 是 Apple Metal（CTranslate2 4.9 起，實驗性）：只在明確選擇時使用，無法使用時 asr 退回 CPU。"""
 AUTO_LANGUAGE = "auto"
 """`source_language` 的「自動偵測」（範圍限語言清單內的 Whisper 語言）。"""
 
@@ -134,7 +135,8 @@ class AsrSettings:
     Attributes:
         fast_model: 即時路徑的模型。
         final_model: 完整路徑的模型。
-        device: "auto" 有可用的 CUDA 就用，否則 CPU。
+        device: "auto" 有可用的 CUDA 就用，否則 CPU。"mps"（Apple Silicon，實驗性）用 Apple
+            Metal，失敗時退回 CPU；"auto" 不會選 mps，Apple Silicon 的推薦仍是 CPU。
         fast_compute_type: 即時路徑的 CTranslate2 精度；None 依實際裝置用 asr 的預設值。
         final_compute_type: 完整路徑的精度；同上。
         fast_cpu_threads: 即時路徑在 CPU 上的執行緒數；None 為自動
@@ -180,10 +182,13 @@ class TranslationSettings:
             並不可靠。推薦組合目前只用沒有地區限制的 Qwen3.5（`RECOMMENDATION_TIERS`），
             所以實際只影響手動選用這些模型時的驗證警告，不阻止使用者手動選用。
         keep_warm_secs: session 執行中翻譯請求停了這麼多秒，就對本機翻譯伺服器送一次
-            預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載，OpenAI 相容端點
-            無法指定 keep_alive）。0 關閉；遠端服務一律不送。
+            預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載；新版 Ollama 已由請求帶的
+            keep_alive 保留，這是給舊版的後備）。0 關閉；遠端服務一律不送。
         enabled: False 時只顯示原文：pipeline 不呼叫翻譯伺服器，也不預熱、不保溫。
         glossary: 術語表設定；每句只把原文出現的詞放進提示詞。
+        multi_turn: 完整路徑改用多輪對話式翻譯（T3）：前幾句的原文與譯文當對話歷史。
+        partial_prefill: 即時翻譯以這句已穩定的譯文前綴當 assistant prefill（T4）；只對
+            本機服務生效（靠 Ollama renderer 的行為）。
         session_info: 本場資訊（v0.3 G5）：主播名、遊戲名、直播說明…，翻譯時只供參考；
             去頭尾空白、只留換行以外不含控制字元、最多 `MAX_SESSION_INFO_CHARS` 字。
     """
@@ -195,6 +200,8 @@ class TranslationSettings:
     api_key_env: str = DEFAULT_API_KEY_ENV
     allow_restricted: bool = False
     keep_warm_secs: int = 240
+    multi_turn: bool = False
+    partial_prefill: bool = False
     glossary: GlossarySettings = field(default_factory=GlossarySettings)
     session_info: str = ""
 
@@ -370,6 +377,8 @@ class Settings:
                 "api_key_env": self.translation.api_key_env,
                 "allow_restricted": self.translation.allow_restricted,
                 "keep_warm_secs": self.translation.keep_warm_secs,
+                "multi_turn": self.translation.multi_turn,
+                "partial_prefill": self.translation.partial_prefill,
                 "session_info": self.translation.session_info,
                 "glossary": {
                     "builtin": self.translation.glossary.builtin,
@@ -685,6 +694,8 @@ def _parse_translation(data: Mapping[str, Any]) -> TranslationSettings:
             "api_key_env",
             "allow_restricted",
             "keep_warm_secs",
+            "multi_turn",
+            "partial_prefill",
             "glossary",
             "session_info",
         ),
@@ -723,8 +734,13 @@ def _parse_translation(data: Mapping[str, Any]) -> TranslationSettings:
             f"{KEEP_WARM_RANGE[0]}–{KEEP_WARM_RANGE[1]}, got {keep_warm_secs}"
         )
     enabled = _boolean(section.get("enabled", default.enabled), "translation.enabled")
+    switches = {
+        name: _boolean(section.get(name, getattr(default, name)), f"translation.{name}")
+        for name in ("multi_turn", "partial_prefill")
+    }
     return TranslationSettings(
         **values,
+        **switches,
         enabled=enabled,
         allow_restricted=allow_restricted,
         keep_warm_secs=keep_warm_secs,

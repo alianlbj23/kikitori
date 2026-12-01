@@ -14,6 +14,7 @@ from kikitori.hardware.recommend import (
     DESKTOP_VRAM_RESERVE_MB,
     MIN_TRANSLATION_BUDGET_GB,
     SHARED_WORKER_EXTRA_MB,
+    asr_ram_need_mb,
     asr_vram_need_mb,
     cpu_threads_per_model,
     recommend,
@@ -837,6 +838,54 @@ class ValidateCombinationTest(unittest.TestCase):
         info = make_info(os="macos", machine="arm64", apple=True, supported=False)
         result = validate_combination(combo(), info)
         self.assertFalse(result.ok)
+
+    def test_mps_on_apple_silicon_is_an_experimental_warning(self) -> None:
+        # R1：Apple Metal 可以手動選，但標成實驗性；推薦（auto／CPU）不變
+        info = make_info(os="macos", machine="arm64", apple=True, supported=False)
+        result = validate_combination(
+            combo(fast="base", final="small", device="mps"), info
+        )
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(
+            pairs(result.warnings),
+            [
+                ("asr_mps_experimental", {"path": "fast_asr"}),
+                ("asr_mps_experimental", {"path": "final_asr"}),
+            ],
+        )
+
+    def test_mps_int8_is_run_as_float16(self) -> None:
+        info = make_info(os="macos", machine="arm64", apple=True, supported=False)
+        result = validate_combination(
+            combo(fast="base", final="small", device="mps", compute_type="int8"),
+            info,
+        )
+        self.assertTrue(result.ok, result.errors)
+        self.assertIn(
+            (
+                "asr_mps_compute_type_fallback",
+                {"path": "fast_asr", "compute_type": "int8"},
+            ),
+            pairs(result.warnings),
+        )
+
+    def test_mps_elsewhere_is_an_error(self) -> None:
+        for info in (make_info(), make_info(gpus=(gpu(),))):
+            with self.subTest(gpus=len(info.gpus)):
+                result = validate_combination(
+                    combo(fast="base", final="small", device="mps"), info
+                )
+                self.assertFalse(result.ok)
+                self.assertIn(
+                    ("asr_mps_not_apple_silicon", {"path": "fast_asr"}),
+                    pairs(result.errors),
+                )
+
+    def test_mps_models_count_against_unified_memory(self) -> None:
+        # Metal 用統一記憶體：算進 RAM（FP16 權重大小），不算 CUDA 的 VRAM
+        choice = AsrChoice("small", "mps", "float16")
+        self.assertEqual(asr_ram_need_mb([choice]), MODELS["small"].approx_gpu_vram_mb)
+        self.assertEqual(asr_vram_need_mb([choice]), 0)
 
     def test_auto_without_cublas_is_warning(self) -> None:
         result = validate_combination(
