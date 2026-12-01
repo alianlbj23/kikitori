@@ -192,7 +192,7 @@ def create_transcriber(
 
     Args:
         model_id: asr registry 的模型 id。
-        device: "auto"、"cpu" 或 "cuda"。
+        device: "auto"、"cpu"、"cuda" 或 "mps"（Apple Metal，實驗性）。
         role: "fast" 用 greedy 解碼（延遲低）；"final" 用 beam search 與溫度 fallback。
         candidate_languages: 自動偵測的範圍；None 表示不限制。
         forced_language: 固定的辨識語言（不做偵測）；None 表示自動偵測。
@@ -265,7 +265,8 @@ def resolve_cpu_threads(value: int | None, device: AsrDevice) -> int:
     """設定的執行緒數 → `load_transcriber(cpu_threads=...)`。
 
     None（自動）時：`device="cuda"` 用 0（GPU 推論不看這個值），否則用
-    `hardware.auto_cpu_threads()`（兩條路徑同時在 CPU 上跑也不超過實體核心數）。
+    `hardware.auto_cpu_threads()`（兩條路徑同時在 CPU 上跑也不超過實體核心數）。`mps` 也用
+    後者：實驗性的 Metal 失敗時會退回 CPU，那時要有合理的執行緒數。
     """
     if value is not None:
         return value
@@ -458,8 +459,8 @@ def build_components(
     CTranslate2 建構模型時釋放 GIL，int8 量化在 CPU 上做完才把權重搬到 GPU，所以 GPU 的
     峰值與依序載入相同（兩個模型的權重和）。RTX 5070 實測 turbo＋large-v3（int8_float16）
     依序 10.6 s → 並行 6.9 s，峰值 3235–3479 → 3427–3491 MiB（見 `docs/specs/asr.md`）。
-    "auto" 仍依序載入：CUDA 失敗改用 CPU 時，第二個模型要看得到第一個的失敗紀錄
-    （`asr.whisper` 同一行程內不再重試 CUDA）。
+    "auto" 與 "mps" 仍依序載入：CUDA（或 Metal）失敗改用 CPU 時，第二個模型要看得到第一個的
+    失敗紀錄（`asr.whisper` 同一行程內不再重試）。
 
     任一個載入失敗時，另一個仍在進行的載入不能中斷（CTranslate2 的建構沒有取消機制）：
     等它結束、`close()` 放回模型池，再丟出錯誤（即時路徑的錯誤優先，與依序載入時相同）。
@@ -536,7 +537,8 @@ def build_components(
         loaded = _load_transcribers(
             (("asr_fast", load_fast), ("asr_final", load_final)),
             report,
-            parallel=asr.device != "auto",
+            # auto 與 mps 失敗時會改用 CPU，同一行程之後的載入要看得到失敗紀錄，所以依序
+            parallel=asr.device not in ("auto", "mps"),
         )
     try:
         return PipelineComponents(

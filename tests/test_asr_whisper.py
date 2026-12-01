@@ -405,6 +405,8 @@ class LoadTranscriberTest(unittest.TestCase):
         # CUDA 失敗紀錄是行程層級的狀態，每個測試從乾淨狀態開始
         whisper_module._cuda_failure = None
         self.addCleanup(setattr, whisper_module, "_cuda_failure", None)
+        whisper_module._mps_failure = None
+        self.addCleanup(setattr, whisper_module, "_mps_failure", None)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.model_path = self.root / "local-model"
@@ -585,6 +587,106 @@ class LoadTranscriberTest(unittest.TestCase):
         self.assertEqual(transcriber.device, "cpu")
         self.assertEqual(cm.call_args.args[1], "cpu")
         self.assertIsNone(whisper_module._cuda_failure)
+
+
+class MpsLoadTest(unittest.TestCase):
+    """R1：Apple Metal（CTranslate2 4.9 的實驗性 `device="mps"`）。
+
+    平台由注入的 `get_mps_device_count` 決定（非 Mac 的 wheel 回傳 0），不靠執行測試的機器。
+    """
+
+    setUp = LoadTranscriberTest.setUp
+    tearDown = LoadTranscriberTest.tearDown
+
+    def test_mps_loads_float16_and_warms_up(self) -> None:
+        model = FakeWhisper()
+        with (
+            mock.patch("ctranslate2.get_mps_device_count", return_value=1),
+            mock.patch("kikitori.asr.whisper._create_model", return_value=model) as cm,
+        ):
+            transcriber = load_transcriber(model_path=self.model_path, device="mps")
+        self.assertEqual(cm.call_args.args[1:3], ("mps", "float16"))
+        self.assertEqual(
+            (transcriber.device, transcriber.compute_type), ("mps", "float16")
+        )
+        # 暖機：Metal kernel 第一次執行時才編譯，載入時先跑一次也能提早發現問題
+        self.assertTrue(model.generate_calls)
+
+    def test_mps_failure_falls_back_to_cpu_and_is_not_retried(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def create(
+            path: Path, device: str, compute_type: str, threads: int, workers: int
+        ) -> FakeWhisper:
+            calls.append((device, compute_type))
+            if device == "mps":
+                raise RuntimeError("Metal device lost")
+            return FakeWhisper()
+
+        with (
+            mock.patch("ctranslate2.get_mps_device_count", return_value=1),
+            mock.patch("kikitori.asr.whisper._create_model", side_effect=create),
+            self.assertLogs("kikitori.asr.whisper", level="WARNING") as logs,
+        ):
+            first = load_transcriber(model_path=self.model_path, device="mps")
+            second = load_transcriber(model_path=self.model_path, device="mps")
+        # 退回 CPU 時用 CPU 的預設精度（float16 在 CPU 上會被換成很慢的 float32）
+        self.assertEqual(calls, [("mps", "float16"), ("cpu", "int8"), ("cpu", "int8")])
+        self.assertEqual((first.device, second.device), ("cpu", "cpu"))
+        self.assertIn("Metal device lost", logs.output[0])
+
+    def test_mps_unavailable_falls_back_to_cpu(self) -> None:
+        # Windows／Linux 的 wheel 沒有 MPS，或不是 Apple Silicon
+        with (
+            mock.patch("ctranslate2.get_mps_device_count", return_value=0),
+            mock.patch(
+                "kikitori.asr.whisper._create_model", return_value=FakeWhisper()
+            ) as cm,
+            self.assertLogs("kikitori.asr.whisper", level="WARNING") as logs,
+        ):
+            transcriber = load_transcriber(model_path=self.model_path, device="mps")
+        self.assertEqual(transcriber.device, "cpu")
+        cm.assert_called_once_with(self.model_path, "cpu", "int8", 0, 1)
+        self.assertIn("Metal", logs.output[0])
+        self.assertIsNone(whisper_module._mps_failure)
+
+    def test_mps_skips_the_pre_quantized_cache(self) -> None:
+        # MPS 把 int8 請求改成 FP16，預先量化的 int8 衍生檔沒有用
+        with (
+            mock.patch("ctranslate2.get_mps_device_count", return_value=1),
+            mock.patch(
+                "kikitori.asr.whisper._create_model", return_value=FakeWhisper()
+            ),
+            mock.patch("kikitori.asr.whisper._plan_prequantized") as plan,
+            mock.patch("kikitori.asr.whisper.is_downloaded", return_value=True),
+            mock.patch(
+                "kikitori.asr.whisper.model_dir", return_value=self.model_path
+            ),
+        ):
+            load_transcriber(
+                "tiny",
+                cache_dir=self.root,
+                device="mps",
+                compute_type="int8_float16",
+                derived_cache=True,
+            )
+        plan.assert_not_called()
+
+    def test_auto_never_picks_mps(self) -> None:
+        # CTranslate2 的 auto 在 Apple Silicon 上也是 CPU；kikitori 的 auto 只試 CUDA
+        with (
+            mock.patch("ctranslate2.get_cuda_device_count", return_value=0),
+            mock.patch("ctranslate2.get_mps_device_count", return_value=1),
+            mock.patch(
+                "kikitori.asr.whisper._create_model", return_value=FakeWhisper()
+            ) as cm,
+        ):
+            transcriber = load_transcriber(model_path=self.model_path)
+        self.assertEqual(transcriber.device, "cpu")
+        self.assertEqual(cm.call_args.args[1], "cpu")
+
+    def test_mps_default_compute_type(self) -> None:
+        self.assertEqual(whisper_module.default_compute_type("mps"), "float16")
 
 
 class PreloadCudaTest(unittest.TestCase):

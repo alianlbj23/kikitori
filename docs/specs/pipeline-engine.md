@@ -274,7 +274,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `*.max_secs` | 數字，[1, 30]，且大於 `pause_secs` |
 | `*.device_id` | `null`（預設裝置）或 1–512 字元的字串 |
 | `asr.fast_model`／`final_model` | 1–100 字元，只含英數與 `._-`（不在這裡檢查 registry：設定不依賴 asr 實作；載入時才報「未知模型」） |
-| `asr.device` | `auto` \| `cpu` \| `cuda`；兩條路徑共用（asr 在同一行程 CUDA 失敗一次就不再試，分開設定沒有意義；hardware 的推薦也一律兩條路徑同一裝置） |
+| `asr.device` | `auto` \| `cpu` \| `cuda` \| `mps`（Apple Metal，實驗性，R1：只在手動選擇時使用，Metal 不可用或失敗時 asr 退回 CPU 並記 warning；`auto` 不選它；factory 與 `auto` 一樣依序載入兩個模型）；兩條路徑共用（asr 在同一行程 CUDA 失敗一次就不再試，分開設定沒有意義；hardware 的推薦也一律兩條路徑同一裝置） |
 | `asr.fast_compute_type`／`final_compute_type` | `null`（asr 依實際裝置的預設：CPU int8、CUDA float16）或 CTranslate2 精度名稱（`int8`、`int8_float32`、`int8_float16`、`int8_bfloat16`、`int16`、`float16`、`bfloat16`、`float32`） |
 | `asr.fast_cpu_threads`／`final_cpu_threads` | `null`（自動：`device="cuda"` 時 0＝CTranslate2 預設；否則 `hardware.auto_cpu_threads()`＝`min(8, 實體核心 // 2)`，兩條路徑同時在 CPU 上也不超過實體核心數）或整數 [1, 256] |
 | `asr.cuda_library_dirs` | 最多 16 個絕對路徑（使用者自行指定的 cuBLAS 12 目錄）；kikitori 下載的 GPU 執行環境不必列入，factory 建立元件時自動加在後面 |

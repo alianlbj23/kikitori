@@ -67,8 +67,9 @@ def _migrate_v2_to_v3(data: dict[str, Any]) -> dict[str, Any]:
 MIGRATIONS: dict[int, Migration] = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
 """`MIGRATIONS[n]` 把版本 n 的設定 dict 轉成版本 n + 1。"""
 
-AsrDevice = Literal["auto", "cpu", "cuda"]
-ASR_DEVICES: tuple[AsrDevice, ...] = ("auto", "cpu", "cuda")
+AsrDevice = Literal["auto", "cpu", "cuda", "mps"]
+ASR_DEVICES: tuple[AsrDevice, ...] = ("auto", "cpu", "cuda", "mps")
+"""`mps` 是 Apple Metal（CTranslate2 4.9 起，實驗性）：只在明確選擇時使用，無法使用時 asr 退回 CPU。"""
 AUTO_LANGUAGE = "auto"
 """`source_language` 的「自動偵測」（範圍限語言清單內的 Whisper 語言）。"""
 
@@ -134,7 +135,8 @@ class AsrSettings:
     Attributes:
         fast_model: 即時路徑的模型。
         final_model: 完整路徑的模型。
-        device: "auto" 有可用的 CUDA 就用，否則 CPU。
+        device: "auto" 有可用的 CUDA 就用，否則 CPU。"mps"（Apple Silicon，實驗性）用 Apple
+            Metal，失敗時退回 CPU；"auto" 不會選 mps，Apple Silicon 的推薦仍是 CPU。
         fast_compute_type: 即時路徑的 CTranslate2 精度；None 依實際裝置用 asr 的預設值。
         final_compute_type: 完整路徑的精度；同上。
         fast_cpu_threads: 即時路徑在 CPU 上的執行緒數；None 為自動

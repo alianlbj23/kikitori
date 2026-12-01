@@ -58,7 +58,16 @@ log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](ht
 - `device="auto"` 時：有 CUDA 裝置就先試 CUDA 並做一次暖機推論（encode + 一步 greedy）；載入 cuBLAS 失敗就記錄 warning 並退回 CPU。明確指定 `device="cuda"` 時失敗直接丟錯。
 - **同一行程內 CUDA 初始化失敗後不再嘗試**：本機實測失敗後再以 CUDA 載入時暖機會卡住不返回，所以 `load_transcriber()` 記住第一次失敗，之後 `auto` 一律用 CPU、`cuda` 丟 `RuntimeError` 要求重啟引擎。`cuda_library_dirs` 找不到 cuBLAS（還沒碰到 CUDA）不算失敗。
 - **CUDA 預設精度 `float16`**：RTX 5070 上 float16 在每個模型都比 int8_float16 快（例如 large-v3 271 vs 405 ms），int8_float16 只省約一半 VRAM；VRAM 不足時由 `hardware` 改指定 `int8_float16`。CPU 預設 `int8`。
-- macOS 沒有 CUDA／Metal 後端，一律走 CPU（Apple Silicon 用 Accelerate）。
+- macOS 沒有 CUDA；預設走 CPU（Apple Silicon 用 Accelerate）。Apple Metal 見下一節。
+
+### Apple Metal（`device="mps"`，實驗性，R1，2026-12）
+
+- CTranslate2 4.9.0 起 macOS arm64 的 PyPI wheel 內建實驗性的 MPS 後端（[PR #2077](https://github.com/OpenNMT/CTranslate2/pull/2077)、[hardware_support](https://opennmt.net/CTranslate2/hardware_support.html)）：FP32／FP16／BF16，INT8 是實驗性的，要求 `int8`／`int8_float16` 時自動改用 FP16；`device="auto"` 在 Apple Silicon 上仍選 CPU；Metal kernel 第一次執行時才編譯。作者自報 M1 上 CPU FP32 → MPS FP16 快 3.54 倍、LibriSpeech WER 相同。
+- 可用性以 `ctranslate2.get_mps_device_count() > 0` 判斷（`whisper.mps_available()`；4.9 以前沒有這個函式視為不可用）。Windows／Linux 的 wheel 沒有編進 MPS：4.9.1 在本機 Windows 實測 `get_mps_device_count()` 回傳 0、`get_supported_compute_types("mps")` 丟 `ValueError: This CTranslate2 package was not compiled with MPS support`。
+- `load_transcriber(device="mps")`：預設精度 `float16`（`default_compute_type("mps")`），載入後暖機一次；**不用預先量化的衍生快取**（int8 會被改成 FP16）。Metal 不可用、或載入／暖機丟出 `RuntimeError`／`OSError`／`ValueError` 時記 warning、改用 **CPU 的預設精度**（`int8`；使用者指定的精度是給 GPU 的，float16 在 CPU 上會變成很慢的 float32）。與 CUDA 相同，**同一行程失敗過一次就不再試**（`_mps_failure`），但不像明確指定的 `cuda` 那樣丟錯：這是實驗性功能，session 要能照常開始。
+- `device="auto"` 不選 mps，硬體推薦在 Apple Silicon 上仍是 CPU（`base`／`small` int8）；mps 只在使用者手動選擇時使用。
+- pipeline 的 factory：`mps` 與 `auto` 一樣**依序**載入兩個模型（失敗紀錄要讓第二個模型看到）；`cpu_threads` 為 null 時用 `hardware.auto_cpu_threads()`（退回 CPU 時要有合理的執行緒數），null 精度視為 `float16`。
+- **沒有在 Mac 實機上驗證**：延遲、日文 CER、記憶體、與 Ollama MLX 同時跑的情況都未量（見調查報告 M5 的驗證清單）。
 
 ### 替代方案比較
 

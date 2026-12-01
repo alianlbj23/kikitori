@@ -119,6 +119,11 @@ class ValidationTest(unittest.TestCase):
         self.assertInvalid(_with("target_language", "zh"), "target_language")
         self.assertInvalid(_with("asr.device", "tpu"), "asr.device")
 
+    def test_mps_device_is_accepted(self) -> None:
+        # R1：Apple Metal（實驗性）；能不能用由 hardware 驗證與 asr 載入時判斷
+        s = Settings.from_dict(_with("asr.device", "mps"))
+        self.assertEqual(s.asr.device, "mps")
+
     def test_number_ranges_and_types(self) -> None:
         self.assertInvalid(_with("media.pause_secs", 0.0), "media.pause_secs")
         self.assertInvalid(_with("media.pause_secs", "0.6"), "media.pause_secs")

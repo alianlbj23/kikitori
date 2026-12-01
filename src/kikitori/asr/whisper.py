@@ -49,7 +49,9 @@ REQUIRED_MODEL_FILES = ("model.bin", "config.json", "tokenizer.json")
 # 不以空白分詞的語言，多個 30 s 視窗的文字直接相連
 _NO_SPACE_LANGUAGES = frozenset({"ja", "zh", "yue", "th", "lo", "my", "km", "bo"})
 
-Device = Literal["auto", "cpu", "cuda"]
+Device = Literal["auto", "cpu", "cuda", "mps"]
+LoadedDevice = Literal["cpu", "cuda", "mps"]
+"""模型實際載入的裝置（`auto` 決定之後）。"mps" 是 Apple Metal（CTranslate2 4.9 起，實驗性）。"""
 
 
 class GenerationResult(Protocol):
@@ -356,7 +358,7 @@ class WhisperTranscriber:
             options: 解碼參數；省略時用 `DecodeOptions()`。
             storage: numpy → 模型輸入的轉換（預設 `ctranslate2.StorageView.from_array`）。
             name: 模型名稱（log 用）。
-            device: 實際使用的裝置（"cpu" 或 "cuda"）。
+            device: 實際使用的裝置（"cpu"、"cuda" 或 "mps"）。
             compute_type: 實際使用的精度。
             lease: 模型池的借用紀錄；`close()` 時歸還（None 表示模型不屬於池）。
         """
@@ -680,12 +682,37 @@ def preload_cuda_libraries(directories: Sequence[Path]) -> list[Path]:
 
 _cuda_failure: str | None = None
 _cuda_failure_lock = threading.Lock()
+_mps_failure: str | None = None
+"""同一行程內 MPS 載入或暖機失敗過的原因；之後 `device="mps"` 直接用 CPU（同 CUDA 的規則）。"""
 
 
 def _record_cuda_failure(message: str) -> None:
     global _cuda_failure
     with _cuda_failure_lock:
         _cuda_failure = message
+
+
+def _record_mps_failure(message: str) -> None:
+    global _mps_failure
+    with _cuda_failure_lock:
+        _mps_failure = message
+
+
+def mps_available() -> bool:
+    """這個 CTranslate2 能不能用 Apple Metal（Apple Silicon 上的 macOS arm64 wheel 才有）。
+
+    4.9.0 之前沒有 `get_mps_device_count()`；Windows／Linux 的 wheel 沒編進 MPS，回傳 0。
+    """
+    import ctranslate2
+
+    count = getattr(ctranslate2, "get_mps_device_count", None)
+    if count is None:
+        return False
+    try:
+        return int(count()) > 0
+    except (RuntimeError, ValueError, OSError) as exc:
+        logger.warning("cannot query Apple Metal devices: %s", exc)
+        return False
 
 
 def _validate_model_path(path: Path) -> Path:
@@ -776,7 +803,7 @@ def _pooled_transcriber(
     options: DecodeOptions | None,
     *,
     name: str,
-    device: Literal["cpu", "cuda"],
+    device: LoadedDevice,
     compute_type: str,
     cpu_threads: int,
     workers: int,
@@ -821,11 +848,13 @@ def _pooled_transcriber(
     return transcriber
 
 
-def default_compute_type(device: Literal["cpu", "cuda"]) -> str:
-    """各裝置的預設精度：CPU int8；CUDA float16。
+def default_compute_type(device: LoadedDevice) -> str:
+    """各裝置的預設精度：CPU int8；CUDA 與 MPS float16。
 
     RTX 5070 實測 float16 在每個模型都比 int8_float16 快（例如 large-v3 271 vs 405 ms），
     int8_float16 只省約一半 VRAM；VRAM 不足時由 `hardware` 模組改指定 int8_float16。
+    MPS 的 INT8 是實驗性的，CTranslate2 會把 int8 系列的請求改成 FP16（原生 INT8 在目前的
+    Apple GPU 上較慢，見 CTranslate2 hardware_support 文件），所以預設直接用 float16。
     """
     return "int8" if device == "cpu" else "float16"
 
@@ -852,6 +881,8 @@ def load_transcriber(
         model_path: 使用者指定的本機 CTranslate2 Whisper 目錄（不下載、不驗雜湊）。
         cache_dir: 模型快取目錄；省略時用 `default_cache_dir()`。
         device: "auto" 時有 NVIDIA GPU 就先試 CUDA，失敗則記錄 warning 並改用 CPU。
+            "mps"（Apple Metal，實驗性）只在明確指定時使用（"auto" 不選它，與 CTranslate2
+            相同）；沒有 Metal 或載入失敗時記錄 warning 並改用 CPU（CPU 的預設精度）。
         compute_type: 精度；省略時依裝置用 `default_compute_type()`。
         cpu_threads: CPU 執行緒數；0 表示 CTranslate2 預設值。
         options: 解碼參數。
@@ -871,8 +902,8 @@ def load_transcriber(
     """
     if (model is None) == (model_path is None):
         raise ValueError("pass exactly one of model or model_path")
-    if device not in ("auto", "cpu", "cuda"):
-        raise ValueError(f"device must be auto, cpu or cuda, got {device!r}")
+    if device not in ("auto", "cpu", "cuda", "mps"):
+        raise ValueError(f"device must be auto, cpu, cuda or mps, got {device!r}")
     if cpu_threads < 0:
         raise ValueError(f"cpu_threads must be >= 0, got {cpu_threads}")
     if not 1 <= workers <= MAX_WORKERS:
@@ -899,13 +930,17 @@ def load_transcriber(
         name = spec.id
 
     def load_on(
-        device: Literal["cpu", "cuda"], compute_type: str, warmup: bool
+        device: LoadedDevice, compute_type: str, warmup: bool
     ) -> WhisperTranscriber:
+        # MPS 把 int8 系列改成 FP16 執行，預先量化的 int8 衍生檔沒有用處
         plan = (
             _plan_prequantized(
                 spec, cache_dir, device, compute_type, cpu_threads, cuda_library_dirs
             )
-            if derived_cache and spec is not None and cache_dir is not None
+            if derived_cache
+            and spec is not None
+            and cache_dir is not None
+            and device != "mps"
             else None
         )
         # 載入期間也算使用中（借用紀錄要載入完才建立）：背景轉換在下一個檢查點就停下，
@@ -935,6 +970,31 @@ def load_transcriber(
         return transcriber
 
     tokenizer = WhisperTokenizer.from_file(path / "tokenizer.json")
+
+    if device == "mps":
+        # 實驗性：任何失敗都退回 CPU（不像明確指定的 CUDA 那樣丟錯），session 照常開始
+        if _mps_failure is not None:
+            logger.warning(
+                "Apple Metal failed earlier in this process, using CPU for %s", name
+            )
+        elif not mps_available():
+            logger.warning(
+                "Apple Metal (mps) is not available in this CTranslate2 build or on "
+                "this computer, using CPU for %s",
+                name,
+            )
+        else:
+            try:
+                return load_on(
+                    "mps", compute_type or default_compute_type("mps"), warmup=True
+                )
+            except (RuntimeError, OSError, ValueError) as exc:
+                _record_mps_failure(str(exc))
+                logger.warning(
+                    "Apple Metal unavailable for ASR model %s, using CPU: %s", name, exc
+                )
+        # 使用者指定的精度是給 GPU 的（float16 在 CPU 上會變成很慢的 float32）
+        return load_on("cpu", default_compute_type("cpu"), warmup=False)
 
     if device in ("auto", "cuda"):
         import ctranslate2
@@ -991,7 +1051,7 @@ class _PrequantizedPlan:
 def _plan_prequantized(
     spec: ModelSpec,
     cache_dir: Path,
-    device: Literal["cpu", "cuda"],
+    device: LoadedDevice,
     compute_type: str,
     cpu_threads: int,
     cuda_library_dirs: Sequence[Path] = (),

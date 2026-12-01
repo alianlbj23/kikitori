@@ -12,7 +12,8 @@ from kikitori.hardware.messages import Message
 from kikitori.languages import WHISPER_CODES, UnknownLanguageError, get_language
 
 OsName = Literal["windows", "macos", "linux", "other"]
-AsrDeviceChoice = Literal["cpu", "cuda"]
+AsrDeviceChoice = Literal["cpu", "cuda", "mps"]
+"""實際使用的裝置；"mps"（Apple Metal，實驗性）只會來自使用者手動選擇，推薦不會給它。"""
 CublasSource = Literal["configured", "runtime", "system"]
 TranslationStatus = Literal["recommended", "remote", "not_needed", "unsupported"]
 """翻譯模型推薦的結果：
@@ -288,7 +289,7 @@ class AsrChoice:
 
     Attributes:
         model: asr registry 的 id。
-        device: "cpu" 或 "cuda"。
+        device: "cpu"、"cuda" 或 "mps"。
         compute_type: CTranslate2 精度，例如 "float16"、"int8_float16"、"int8"。
         cpu_threads: CPU 執行緒數；0 表示 CTranslate2 預設值。
     """

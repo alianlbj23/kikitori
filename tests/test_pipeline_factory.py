@@ -481,6 +481,48 @@ class BuildComponentsAsrTest(unittest.TestCase):
         self.assertEqual(self.load.call_count, 2)
         self.assertEqual(peak, 1)
 
+    def test_mps_loads_one_after_the_other_with_auto_threads(self) -> None:
+        # R1：MPS 失敗時退回 CPU，並讓同一行程之後的載入直接用 CPU（同 auto 的理由依序載入）；
+        # 退回 CPU 時要有合理的執行緒數，所以不像 CUDA 那樣用 0
+        lock = threading.Lock()
+        active = peak = 0
+
+        def load(*args: Any, **kwargs: Any) -> mock.Mock:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+            return mock.Mock()
+
+        self.load.side_effect = load
+        settings = Settings().merged(
+            {"asr": {"fast_model": "base", "final_model": "small", "device": "mps"}}
+        )
+        factory.build_components(settings, "media")
+        self.assertEqual(peak, 1)
+        for call in self.load.call_args_list:
+            self.assertEqual(call.kwargs["device"], "mps")
+            self.assertEqual(call.kwargs["cpu_threads"], 4)
+
+    def test_mps_default_precision_is_float16(self) -> None:
+        settings = Settings().merged(
+            {
+                "asr": {
+                    "fast_model": "small",
+                    "final_model": "small",
+                    "device": "mps",
+                    "fast_compute_type": None,
+                    "final_compute_type": "float16",
+                }
+            }
+        )
+        factory.build_components(settings, "media")
+        self.load.assert_called_once()
+        self.assertEqual(self.load.call_args.kwargs["workers"], 2)
+
     def test_failed_load_waits_for_the_other_and_returns_it_to_the_pool(self) -> None:
         # 完整模型先失敗時即時模型還在載入（CTranslate2 的建構不能中斷）：要等它載完、
         # close() 放回模型池，才丟出錯誤；否則載入執行緒結束後模型還留在 GPU 上。
