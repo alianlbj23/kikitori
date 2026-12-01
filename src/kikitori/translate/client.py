@@ -48,6 +48,11 @@ MAX_RETRY_DELAY = 8.0
 # 408／429 與閘道類 5xx 通常稍等就好（例如 Ollama 正在載入模型）；501 等不會。
 _RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Ollama 的 keep_alive：秒數或帶單位的時長（"30m"、"1h"）、0（立即卸載）、-1（不卸載）。
+# 只接受這幾種寫法：值會原樣送給伺服器，不讓設定檔塞進任意字串。
+_KEEP_ALIVE = re.compile(r"^(?:-1|\d{1,6}(?:s|m|h)?)$")
+# 伺服器以這些狀態碼拒絕請求、且錯誤訊息提到 keep_alive 時，視為不認得這個擴充欄位
+_UNKNOWN_FIELD_STATUS = frozenset({400, 422})
 _USER_AGENT = "kikitori-translate"
 _AUTHORITY = re.compile(r"([^/?#]*)(.*)", re.DOTALL)
 
@@ -107,6 +112,10 @@ class TranslatorConfig:
         max_context_lines: 前文最多帶幾句。
         convert_script: 是否依譯文語言做 OpenCC 字形轉換（zh-TW 轉台灣正體、
             zh-CN 轉簡體）。
+        keep_alive: Ollama 的擴充欄位：請求結束後模型保留多久（"30m"、"-1" 等）。
+            None 不送。OpenAI 相容的 `/v1` 端點也接受（本機 Ollama 0.40.19 實測
+            `/api/ps` 的到期時間跟著改變）；不認得它的伺服器多半直接忽略，明確拒絕時
+            翻譯器不帶它重送一次（見 `OpenAICompatibleTranslator`）。
 
     Raises:
         ValueError: 欄位值超出範圍或格式不對（數值欄位型別不對也算）。
@@ -124,6 +133,7 @@ class TranslatorConfig:
     max_tokens: int = 256
     max_context_lines: int = DEFAULT_MAX_CONTEXT_LINES
     convert_script: bool = True
+    keep_alive: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.model, str) or not self.model.strip():
@@ -160,6 +170,14 @@ class TranslatorConfig:
         _check_int("max_context_lines", self.max_context_lines, 0, 20)
         if not isinstance(self.convert_script, bool):
             raise TypeError("convert_script must be bool")
+        if self.keep_alive is not None and (
+            not isinstance(self.keep_alive, str)
+            or not _KEEP_ALIVE.match(self.keep_alive)
+        ):
+            raise ValueError(
+                "keep_alive must be seconds or a duration such as '30m', "
+                f"got {self.keep_alive!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -208,7 +226,9 @@ class _RetryableHTTPError(TranslationHTTPError):
 class OpenAICompatibleTranslator:
     """透過 OpenAI 相容 Chat Completions API 翻譯，實作 `Translator`。
 
-    不保存跨請求狀態，可以被多個執行緒同時使用。
+    不保存跨請求狀態，可以被多個執行緒同時使用。設定了 `keep_alive` 而伺服器以
+    400／422 拒絕、錯誤訊息又提到 keep_alive 時，同一個請求不帶它重送一次：嚴格驗證欄位
+    的相容伺服器不能因為一個保溫用的欄位就讓每句翻譯都失敗。
     """
 
     def __init__(
@@ -245,7 +265,7 @@ class OpenAICompatibleTranslator:
         """
         prepared = self._prepare(request)
         req = prepared[0]
-        conn, resp = self._open(self._payload(prepared, stream=False), stream=False)
+        conn, resp = self._send(prepared, stream=False)
         try:
             raw = self._read_all(resp)
         finally:
@@ -299,8 +319,31 @@ class OpenAICompatibleTranslator:
         )
         return req, build_messages(self.preset.prompt_style, req, terms)
 
-    def _payload(
+    def _send(
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        """送出請求；伺服器明確拒絕 `keep_alive` 時不帶它重送一次。"""
+        keep_alive = self.config.keep_alive is not None
+        try:
+            return self._open(self._payload(prepared, stream, keep_alive), stream)
+        except TranslationHTTPError as exc:
+            if not (
+                keep_alive
+                and exc.status in _UNKNOWN_FIELD_STATUS
+                and "keep_alive" in str(exc)
+            ):
+                raise
+            logger.info(
+                "translation server rejected keep_alive (HTTP %d); retrying without it",
+                exc.status,
+            )
+        return self._open(self._payload(prepared, stream, False), stream)
+
+    def _payload(
+        self,
+        prepared: tuple[TranslationRequest, list[dict[str, str]]],
+        stream: bool,
+        keep_alive: bool = True,
     ) -> bytes:
         _, messages = prepared
         temperature = self.config.temperature
@@ -319,13 +362,17 @@ class OpenAICompatibleTranslator:
             payload["presence_penalty"] = self.preset.presence_penalty
         if self.preset.reasoning_effort is not None:
             payload["reasoning_effort"] = self.preset.reasoning_effort
+        if keep_alive and self.config.keep_alive is not None:
+            # "-1"／"300" 這類純數字送數值（Ollama 對字串只接受帶單位的時長）
+            value = self.config.keep_alive
+            payload["keep_alive"] = int(value) if value.lstrip("-").isdigit() else value
         return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
     def _stream(
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]]
     ) -> Iterator[str]:
         req, _ = prepared
-        conn, resp = self._open(self._payload(prepared, stream=True), stream=True)
+        conn, resp = self._send(prepared, stream=True)
         try:
             raw = ""
             last = ""

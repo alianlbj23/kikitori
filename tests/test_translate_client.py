@@ -687,6 +687,67 @@ class ValidationTest(ClientTestCase):
         self.assertTrue(content.startswith("将以下文本翻译为繁体中文"))
 
 
+class KeepAliveTest(ClientTestCase):
+    """T1：設定了 `keep_alive` 才送（Ollama 擴充欄位）；伺服器明確拒絕時不帶它重送。"""
+
+    def test_not_sent_by_default(self) -> None:
+        self.server.script.append(completion("早安"))
+        self.make().translate(TranslationRequest("おはよう", "ja"))
+        self.assertNotIn("keep_alive", self.server.requests[0].body)
+
+    def test_sent_in_translate_and_stream(self) -> None:
+        self.server.script += [
+            completion("早安"),
+            sse([chunk("早"), chunk("安", finish="stop")]),
+        ]
+        translator = self.make(keep_alive="30m")
+        translator.translate(TranslationRequest("おはよう", "ja"))
+        list(translator.stream(TranslationRequest("おはよう", "ja")))
+        self.assertEqual(
+            [r.body["keep_alive"] for r in self.server.requests], ["30m", "30m"]
+        )
+
+    def test_rejected_field_is_dropped_and_retried_once(self) -> None:
+        # 嚴格的相容伺服器可能拒絕不認得的欄位：不能因此讓每句翻譯都失敗
+        self.server.script += [
+            error(400, "Unrecognized request argument supplied: keep_alive"),
+            completion("早安"),
+        ]
+        out = self.make(keep_alive="30m").translate(
+            TranslationRequest("おはよう", "ja")
+        )
+        self.assertEqual(out, "早安")
+        first, second = self.server.requests
+        self.assertEqual(first.body["keep_alive"], "30m")
+        self.assertNotIn("keep_alive", second.body)
+        self.assertEqual(self.sleeps, [])
+
+    def test_stream_rejected_field_is_dropped(self) -> None:
+        self.server.script += [
+            error(422, "extra fields not permitted: keep_alive"),
+            sse([chunk("早安", finish="stop")]),
+        ]
+        parts = list(
+            self.make(keep_alive="30m").stream(TranslationRequest("おはよう", "ja"))
+        )
+        self.assertEqual(parts, ["早安"])
+        self.assertNotIn("keep_alive", self.server.requests[1].body)
+
+    def test_other_client_errors_are_not_retried(self) -> None:
+        self.server.script.append(error(400, "bad request"))
+        with self.assertRaises(TranslationHTTPError):
+            self.make(keep_alive="30m").translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_config_validation(self) -> None:
+        for good in ("30m", "1h", "45s", "0", "-1", "300"):
+            with self.subTest(good=good):
+                TranslatorConfig(model="m", keep_alive=good)
+        for bad in ("", "30 m", "forever", "1d", "-5m", 30, True, "9" * 20):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                TranslatorConfig(model="m", keep_alive=bad)  # type: ignore[arg-type]
+
+
 class ConfigValidationTest(unittest.TestCase):
     def test_rejects_bad_values(self) -> None:
         bad: list[dict[str, Any]] = [

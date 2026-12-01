@@ -68,6 +68,7 @@ class TranslatorConfig:
     max_tokens: int = 256  # 防止模型失控輸出長文
     max_context_lines: int = 3  # 只取最後幾句前文
     convert_script: bool = True  # 依譯文語言做字形轉換（見「後處理」）
+    keep_alive: str | None = None  # Ollama 擴充欄位；None 不送（見「請求內容」）
 
 
 translator = OpenAICompatibleTranslator(
@@ -99,6 +100,7 @@ translator.translate(TranslationRequest("おはよう", "ja"))
 - `top_p`、`presence_penalty`、`reasoning_effort` 只在預設組有設定時才送。OpenAI 相容 API 沒有 `top_k`／`repetition_penalty`，由 Ollama 模型檔的預設值負責（HY-MT 的 Ollama 模型檔已設 `top_k 20`、`repeat_penalty 1.05`）。
 - **關閉思考（Qwen3.5）**：Qwen3.5 預設開啟思考模式（官方 model card：*"Qwen3.5 models operate in thinking mode by default"*），且官方不支援 Qwen3 的 `/think`、`/nothink` 軟開關。Ollama 的 OpenAI 相容 API 以 `reasoning_effort` 控制思考，對「只支援開／關」的模型，`"none"` 代表關閉（Ollama 文件 *OpenAI compatibility*：*"Boolean-only models ... `"none"` requests `false`"*）。本機 `/api/show` 回報 `qwen3.5` 的 `thinking = {values: [false, true], default: true}`，屬於這一類。實測關閉後首字延遲 0.1 秒、沒有推理內容；不關時串流先送出大量 `delta.reasoning`。
 - 送給非 Ollama 服務時，若對方不認得 `reasoning_effort` 而回 400，改用自訂預設組（不帶此欄位）。
+- **`keep_alive`（T1，2026-12）**：`TranslatorConfig.keep_alive` 有值時才送（`"30m"` 這類帶單位的時長原樣送字串；`"300"`、`"-1"` 這類純數字送數值，因為 Ollama 的字串只接受帶單位的時長）。只接受 `-1` 或 1–6 位數字加選用的 `s`／`m`／`h`。Ollama 原始碼的 `openai/openai.go` 在 `ChatCompletionRequest` 有這個欄位；**本機 Ollama 0.40.19 實測**：帶 `"keep_alive":"30m"`（串流與非串流、字串或秒數都一樣）後 `/api/ps` 的 `expires_at` 變成 30 分鐘後；改送 `"2m"` 就變 2 分鐘；之後不帶這個欄位的請求沿用模型上一次設定的時長。舊版 Ollama 與 llama-server 這類用寬鬆 JSON 解析的伺服器會忽略未知欄位。伺服器以 400／422 拒絕、且錯誤訊息含 `keep_alive` 時（嚴格驗證欄位的相容 API），**同一個請求不帶它重送一次**（不算重試次數、不等待；記 info），翻譯器仍不保存跨請求狀態。pipeline 只對 loopback 服務設定（`factory.LOCAL_KEEP_ALIVE = "30m"`，見 `pipeline-engine.md`「ASR 接縫」）。
 
 ## 提示詞
 
@@ -395,4 +397,4 @@ experiments/translate_benchmark/
 - 串流在第一個片段之後中斷不會重試。
 - 簡體偵測以 Big5 判斷，`斗`、`范` 這類在 Big5 內且兩岸都用的字不會被當成簡體；只有大陸用語、但字是繁體的譯文（例如「視頻」）不會被轉換。
 - 提示詞與推薦只在 RTX 5070（12 GB）上實測；CPU 與 Apple Silicon 未實測。
-- OpenAI 相容 API 不能指定 Ollama 的 `keep_alive`，模型閒置 5 分鐘（Ollama 預設）就被卸載。本模組不處理；由 pipeline 在 session 開始時預熱、執行中每 `translation.keep_warm_secs`（預設 240）秒沒有翻譯請求就再送一次同樣的短請求（只對本機服務，見 `pipeline-engine.md`「ASR 接縫」）。沒有 session 時模型仍會被卸載，下一次 session 開始時重新預熱。
+- 模型保留時間：本機服務的每個請求帶 `keep_alive: "30m"`（T1，見「請求內容」），新版 Ollama 在 30 分鐘沒有請求之後才卸載。舊版 Ollama 不認得這個欄位、仍在閒置 5 分鐘後卸載，所以 pipeline 的預熱與定期保溫（`translation.keep_warm_secs`，預設 240 秒，見 `pipeline-engine.md`「ASR 接縫」）保留當後備。引擎正常結束時另外送 `keep_alive: 0` 立即卸載；引擎被強制結束時模型最多再佔 30 分鐘。

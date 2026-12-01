@@ -165,6 +165,24 @@ class FactoryTest(unittest.TestCase):
         self.assertLess(fast_inner.config.read_timeout, final_inner.config.read_timeout)
         self.assertEqual(final_inner.config.model, Settings().translation.final_model)
 
+    def test_local_translators_ask_ollama_to_keep_the_model(self) -> None:
+        # T1：本機服務的每個請求都帶 keep_alive，長時間沒對白也不會被卸載
+        fast, final = factory.create_translators(Settings())
+        for translator in (fast, final):
+            inner = translator.inner
+            assert isinstance(inner, OpenAICompatibleTranslator)
+            self.assertEqual(inner.config.keep_alive, factory.LOCAL_KEEP_ALIVE)
+
+    def test_remote_translators_do_not_send_keep_alive(self) -> None:
+        # 遠端（可能是 OpenAI 等嚴格驗證欄位的付費 API）不送 Ollama 的擴充欄位
+        settings = Settings().merged(
+            {"translation": {"base_url": "https://api.example.com/v1"}}
+        )
+        for translator in factory.create_translators(settings):
+            inner = translator.inner
+            assert isinstance(inner, OpenAICompatibleTranslator)
+            self.assertIsNone(inner.config.keep_alive)
+
     def test_translators_share_the_glossary_from_settings(self) -> None:
         settings = Settings().merged(
             {
@@ -1091,6 +1109,8 @@ class KeepWarmTest(unittest.TestCase):
             all(c.read_timeout == factory.WARM_UP_READ_TIMEOUT for c in configs)
         )
         self.assertTrue(all(c.max_retries == 0 for c in configs))
+        # 預熱就把保留時間設好：之後即使沒有對白，模型也留在顯示記憶體
+        self.assertTrue(all(c.keep_alive == factory.LOCAL_KEEP_ALIVE for c in configs))
 
         def failing(config: TranslatorConfig) -> _RecordingTranslator:
             return _RecordingTranslator(config, log, fail=True)

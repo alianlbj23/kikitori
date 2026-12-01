@@ -59,6 +59,14 @@ FAST_TRANSLATE_RETRIES = 0
 # 預熱時翻譯伺服器可能要從磁碟載入模型（實測 qwen3.5:9b 冷啟動 4–10 秒）；不重試，
 # 失敗只記 warning，字幕照樣開始。
 WARM_UP_READ_TIMEOUT = 60.0
+LOCAL_KEEP_ALIVE = "30m"
+"""本機翻譯伺服器（Ollama）每個請求帶的 `keep_alive`（T1）。
+
+Ollama 預設閒置 5 分鐘就卸載模型；`/v1` 端點接受這個擴充欄位（0.40.19 實測 `/api/ps`
+的到期時間變成 30 分鐘）。不用 -1（永不卸載）：引擎被強制結束、來不及送卸載請求時，模型會
+一直佔著顯示記憶體；30 分鐘是有上限的。正常結束時引擎另外送 `keep_alive: 0` 立即卸載
+（`EngineServer.close()`）。舊版 Ollama 會忽略這個欄位，所以定期保溫（`keep_warm_secs`）
+仍保留當後備。"""
 # 預熱只是讓伺服器載入模型，譯文不重要；用原文語言的短句，請求的語言方向才與 session
 # 一致（只支援特定方向的模型，例如 Sakura，才不會拒絕）。
 _WARM_UP_TEXT = {
@@ -406,10 +414,11 @@ def create_translators(
     """建立即時與完整路徑的翻譯器（同一個 API；即時路徑不重試、逾時較短）。
 
     兩者共用設定的術語表，並包上前文保險（`ContextFallbackTranslator`：帶前文的譯文像是
-    把前文也翻出來時，改不帶前文重翻一次）。
+    把前文也翻出來時，改不帶前文重翻一次）。本機服務的請求帶 `LOCAL_KEEP_ALIVE`。
     """
     t = settings.translation
     glossary = create_glossary(settings)
+    keep_alive = _keep_alive(settings)
     fast = OpenAICompatibleTranslator(
         TranslatorConfig(
             model=t.fast_model,
@@ -417,12 +426,16 @@ def create_translators(
             api_key_env=t.api_key_env,
             read_timeout=FAST_TRANSLATE_READ_TIMEOUT,
             max_retries=FAST_TRANSLATE_RETRIES,
+            keep_alive=keep_alive,
         ),
         glossary=glossary,
     )
     final = OpenAICompatibleTranslator(
         TranslatorConfig(
-            model=t.final_model, base_url=t.base_url, api_key_env=t.api_key_env
+            model=t.final_model,
+            base_url=t.base_url,
+            api_key_env=t.api_key_env,
+            keep_alive=keep_alive,
         ),
         glossary=glossary,
     )
@@ -680,6 +693,11 @@ def _is_local_server(settings: Settings) -> bool:
     return is_loopback_host(urlsplit(settings.translation.base_url).hostname or "")
 
 
+def _keep_alive(settings: Settings) -> str | None:
+    """本機服務送 `LOCAL_KEEP_ALIVE`；遠端服務不送 Ollama 的擴充欄位（可能被嚴格驗證拒絕）。"""
+    return LOCAL_KEEP_ALIVE if _is_local_server(settings) else None
+
+
 def translation_needed(settings: Settings, mode: Mode) -> bool:
     """這個 session 會不會用到翻譯模型（不看模型支援哪些語言）。
 
@@ -753,6 +771,7 @@ def ping_translation_models(
                 read_timeout=WARM_UP_READ_TIMEOUT,
                 max_retries=0,
                 max_tokens=32,
+                keep_alive=_keep_alive(settings),
             )
         )
         try:
@@ -803,8 +822,8 @@ def attach_keep_warm(
     """本機翻譯服務：加上保溫工作，並把兩個翻譯器包成會回報活動的版本。
 
     session 執行中翻譯請求停了 `translation.keep_warm_secs` 秒（例如影片長時間沒有對白），
-    就送一次與開場預熱相同的請求，模型才不會被 Ollama 卸載（OpenAI 相容端點不能指定
-    `keep_alive`）。遠端服務原樣回傳：不對可能付費的 API 多送請求。保溫在
+    就送一次與開場預熱相同的請求，模型才不會被 Ollama 卸載。請求本身已帶 `keep_alive`
+    （`LOCAL_KEEP_ALIVE`），這是給忽略該欄位的舊版 Ollama 的後備。遠端服務原樣回傳：不對可能付費的 API 多送請求。保溫在
     `Pipeline.start()` 啟動、pipeline 結束時停止。不需要翻譯的語言組合（例如繁中影片配
     簡中字幕）也原樣回傳。
 

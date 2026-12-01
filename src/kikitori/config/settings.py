@@ -180,8 +180,8 @@ class TranslationSettings:
             並不可靠。推薦組合目前只用沒有地區限制的 Qwen3.5（`RECOMMENDATION_TIERS`），
             所以實際只影響手動選用這些模型時的驗證警告，不阻止使用者手動選用。
         keep_warm_secs: session 執行中翻譯請求停了這麼多秒，就對本機翻譯伺服器送一次
-            預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載，OpenAI 相容端點
-            無法指定 keep_alive）。0 關閉；遠端服務一律不送。
+            預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載；新版 Ollama 已由請求帶的
+            keep_alive 保留，這是給舊版的後備）。0 關閉；遠端服務一律不送。
         enabled: False 時只顯示原文：pipeline 不呼叫翻譯伺服器，也不預熱、不保溫。
         glossary: 術語表設定；每句只把原文出現的詞放進提示詞。
         session_info: 本場資訊（v0.3 G5）：主播名、遊戲名、直播說明…，翻譯時只供參考；
