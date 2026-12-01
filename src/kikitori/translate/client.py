@@ -172,7 +172,7 @@ class TranslatorConfig:
             raise TypeError("convert_script must be bool")
         if self.keep_alive is not None and (
             not isinstance(self.keep_alive, str)
-            or not _KEEP_ALIVE.match(self.keep_alive)
+            or not _KEEP_ALIVE.fullmatch(self.keep_alive)
         ):
             raise ValueError(
                 "keep_alive must be seconds or a duration such as '30m', "
@@ -323,12 +323,14 @@ class OpenAICompatibleTranslator:
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
         """送出請求；伺服器明確拒絕 `keep_alive` 時不帶它重送一次。"""
-        keep_alive = self.config.keep_alive is not None
+        include_keep_alive = self.config.keep_alive is not None
         try:
-            return self._open(self._payload(prepared, stream, keep_alive), stream)
+            return self._open(
+                self._payload(prepared, stream, include_keep_alive), stream
+            )
         except TranslationHTTPError as exc:
             if not (
-                keep_alive
+                include_keep_alive
                 and exc.status in _UNKNOWN_FIELD_STATUS
                 and "keep_alive" in str(exc)
             ):
@@ -343,7 +345,7 @@ class OpenAICompatibleTranslator:
         self,
         prepared: tuple[TranslationRequest, list[dict[str, str]]],
         stream: bool,
-        keep_alive: bool = True,
+        include_keep_alive: bool = True,
     ) -> bytes:
         _, messages = prepared
         temperature = self.config.temperature
@@ -362,7 +364,7 @@ class OpenAICompatibleTranslator:
             payload["presence_penalty"] = self.preset.presence_penalty
         if self.preset.reasoning_effort is not None:
             payload["reasoning_effort"] = self.preset.reasoning_effort
-        if keep_alive and self.config.keep_alive is not None:
+        if include_keep_alive and self.config.keep_alive is not None:
             # "-1"／"300" 這類純數字送數值（Ollama 對字串只接受帶單位的時長）
             value = self.config.keep_alive
             payload["keep_alive"] = int(value) if value.lstrip("-").isdigit() else value

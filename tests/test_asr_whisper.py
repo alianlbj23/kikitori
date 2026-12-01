@@ -659,9 +659,7 @@ class MpsLoadTest(unittest.TestCase):
             ),
             mock.patch("kikitori.asr.whisper._plan_prequantized") as plan,
             mock.patch("kikitori.asr.whisper.is_downloaded", return_value=True),
-            mock.patch(
-                "kikitori.asr.whisper.model_dir", return_value=self.model_path
-            ),
+            mock.patch("kikitori.asr.whisper.model_dir", return_value=self.model_path),
         ):
             load_transcriber(
                 "tiny",

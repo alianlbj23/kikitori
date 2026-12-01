@@ -743,7 +743,7 @@ class KeepAliveTest(ClientTestCase):
         for good in ("30m", "1h", "45s", "0", "-1", "300"):
             with self.subTest(good=good):
                 TranslatorConfig(model="m", keep_alive=good)
-        for bad in ("", "30 m", "forever", "1d", "-5m", 30, True, "9" * 20):
+        for bad in ("", "30 m", "30m\n", "forever", "1d", "-5m", 30, True, "9" * 20):
             with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
                 TranslatorConfig(model="m", keep_alive=bad)  # type: ignore[arg-type]
 
