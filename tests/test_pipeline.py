@@ -1065,6 +1065,35 @@ class NoSpeechTest(unittest.TestCase):
         self.assertEqual(h.fast_tr.requests, [])
 
 
+class CpsObservationTest(unittest.TestCase):
+    """Q3：完整字幕的 CPS 超出範圍只記 debug log，字幕照常送出（不當過濾規則）。"""
+
+    def test_outlier_is_logged_but_kept(self) -> None:
+        h = Harness()
+        # 6 秒以上的句子只辨識出一個字 → CPS 過低（4 秒以上才判斷過低）
+        long_utterance = track(silence(1.0), speech(6.0), silence(1.5))
+        h.final.script = lambda n: transcript("ん")
+        with self.assertLogs("kikitori.pipeline.pipeline", "DEBUG") as logs:
+            h.pipeline.feed(long_utterance)
+            h.pipeline.run_pending()
+        self.assertEqual([u.original for u in h.finals()], ["ん"])
+        self.assertTrue(any("cps_low" in line for line in logs.output))
+        # 原文是使用者看的內容，不放進 log
+        self.assertFalse(any("ん" in line for line in logs.output))
+
+    def test_normal_rate_is_not_logged(self) -> None:
+        h = Harness()
+        h.final.script = lambda n: transcript("今日はいい天気ですね")
+        with mock.patch.object(
+            logging.getLogger("kikitori.pipeline.pipeline"), "debug"
+        ) as debug:
+            h.pipeline.feed(ONE_UTTERANCE)
+            h.pipeline.run_pending()
+        self.assertFalse(
+            any("chars/s" in str(call.args[0]) for call in debug.call_args_list)
+        )
+
+
 class UnreliableNoSpeechTest(unittest.TestCase):
     """完整模型的 no_speech 不可靠（例如 large-v3-turbo 恆為 0）時改用即時模型的值。"""
 

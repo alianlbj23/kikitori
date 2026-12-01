@@ -22,6 +22,7 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
+from kikitori.asr.filtering import chars_per_second, cps_outlier
 from kikitori.asr.types import Transcript
 from kikitori.capture.types import AudioSource
 from kikitori.pipeline.corrections import Correction, Corrections
@@ -629,6 +630,7 @@ class Pipeline:
             logger.debug("final %d filtered: %s", job.utterance_id, reason)
             self._emit_cleared(job)
             return
+        self._observe_cps(job, transcript)
         original = self._original(transcript)
         voice = self._voice(job)
         decision = self._route(transcript.language)
@@ -657,6 +659,26 @@ class Pipeline:
             final=True,
             voice=voice,
         )
+
+    @staticmethod
+    def _observe_cps(job: Job, transcript: Transcript) -> None:
+        """完整結果的每秒字元數超出語言範圍時記 debug log（Q3），不影響字幕。
+
+        日文 vtuber_eval 上 CPS 抓到的幻覺太少、誤殺又比抓到的多（`docs/specs/asr.md`「CPS」），
+        所以不放進過濾；留下 log 才能從實際直播累積分布，日後再評估。只記長度與秒數。
+        """
+        seconds = len(job.audio) / SAMPLE_RATE
+        if seconds <= 0:
+            return
+        reason = cps_outlier(transcript.text, seconds, transcript.language)
+        if reason is not None:
+            logger.debug(
+                "final %d: %s (%.2f chars/s, %.1f s)",
+                job.utterance_id,
+                reason,
+                chars_per_second(transcript.text, seconds),
+                seconds,
+            )
 
     def _voice(self, job: Job) -> int | None:
         """影片翻譯模式的說話者標籤；關閉、口譯模式或這個 session 已經失敗過時 None。
