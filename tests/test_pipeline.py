@@ -1065,6 +1065,108 @@ class NoSpeechTest(unittest.TestCase):
         self.assertEqual(h.fast_tr.requests, [])
 
 
+class MultiTurnHistoryTest(unittest.TestCase):
+    """T3：開啟時完整路徑的請求帶前幾句的（原文, 譯文）；預設關閉時與以前相同。"""
+
+    def test_off_by_default(self) -> None:
+        h = Harness()
+        h.pipeline.feed(track(ONE_UTTERANCE, ONE_UTTERANCE))
+        h.pipeline.run_pending()
+        self.assertEqual([r.history for r in h.final_tr.requests], [(), ()])
+
+    def test_final_requests_carry_previous_turns(self) -> None:
+        h = Harness(multi_turn_translation=True, context_lines=2)
+        h.pipeline.feed(track(*(ONE_UTTERANCE for _ in range(4))))
+        h.pipeline.run_pending()
+        histories = [r.history for r in h.final_tr.requests]
+        self.assertEqual(histories[0], ())
+        self.assertEqual(histories[1], (("final1", "<zh-TW>final1"),))
+        # 只留最後 context_lines 輪
+        self.assertEqual(
+            histories[3],
+            (("final2", "<zh-TW>final2"), ("final3", "<zh-TW>final3")),
+        )
+        # 前文照帶（不支援多輪的格式仍用它）；即時路徑不帶歷史（即時譯文會被改寫）
+        self.assertEqual(h.final_tr.requests[1].context, ("final1",))
+        self.assertTrue(all(r.history == () for r in h.fast_tr.requests))
+
+    def test_other_direction_turns_are_skipped(self) -> None:
+        h = Harness("interpret", multi_turn_translation=True)
+        langs = iter(["zh", "ja", "zh"])
+        h.final.script = lambda n: transcript(f"line{n}", next(langs))
+        h.pipeline.feed(track(*(ONE_UTTERANCE for _ in range(3))))
+        h.pipeline.run_pending()
+        # 第 3 句（zh → ja）只看同方向的第 1 句；第 2 句是另一個方向
+        self.assertEqual(h.final_tr.requests[2].history, (("line1", "<ja>line1"),))
+
+    def test_untranslated_turns_are_not_history(self) -> None:
+        h = Harness(multi_turn_translation=True)
+        h.final_tr.error = TranslationConnectionError("down")
+        h.pipeline.feed(ONE_UTTERANCE)
+        h.pipeline.run_pending()
+        h.final_tr.error = None
+        h.pipeline.feed(ONE_UTTERANCE)
+        h.pipeline.run_pending()
+        self.assertEqual(h.final_tr.requests[1].history, ())
+        self.assertEqual(h.final_tr.requests[1].context, ("final1",))
+
+
+class PartialPrefillTest(unittest.TestCase):
+    """T4：開啟時即時翻譯以這句已穩定的譯文前綴當 prefill。"""
+
+    LONG = track(silence(1.0), speech(8.0), silence(1.5))
+    TEXTS = ("今日は", "今日はいい", "今日はいい天気")
+
+    def run_partials(self, h: Harness) -> None:
+        h.fast.script = lambda n: transcript(self.TEXTS[min(n, 3) - 1])
+        step = round(0.7 * SR)
+        h.pipeline.feed(self.LONG[: SR + step])
+        h.pipeline.run_pending()
+        offset = SR + step
+        while len(h.fast.calls) < len(self.TEXTS):
+            h.pipeline.feed(self.LONG[offset : offset + step])
+            offset += step
+            h.pipeline.run_pending()
+
+    def test_off_by_default(self) -> None:
+        h = Harness()
+        self.run_partials(h)
+        self.assertTrue(h.fast_tr.requests)
+        self.assertTrue(all(r.prefix == "" for r in h.fast_tr.requests))
+
+    def test_stable_translation_prefix_is_sent(self) -> None:
+        h = Harness(partial_prefill=True)
+        self.run_partials(h)
+        prefixes = [r.prefix for r in h.fast_tr.requests]
+        # 第一則沒有比較對象；第三則時前兩則完整譯文的共同前綴已穩定
+        self.assertEqual(prefixes[0], "")
+        self.assertEqual(prefixes[-1], "<zh-TW>今日は")
+        # 完整路徑一律整句重翻（可以修正已穩定但翻錯的部分）
+        self.assertTrue(all(r.prefix == "" for r in h.final_tr.requests))
+
+
+class PrefillBoundaryTest(unittest.TestCase):
+    """T4：拼音文字的前綴不能停在單字中間（translate_eval：「Stac」→ 模型直接結束）。"""
+
+    def test_word_boundary(self) -> None:
+        from kikitori.pipeline.stability import prefill_prefix
+
+        cases = [
+            ("Stacy, look at this!", 4, ""),
+            ("Stacy, look at this!", 9, "Stacy, "),
+            ("That's the vibe, but if", 21, "That's the vibe, but "),
+            ("That's the vibe, but if", 20, "That's the vibe, but"),
+            ("I guess", 1, "I"),
+            ("今日は天氣很好", 4, "今日は天"),  # 中日文逐字切沒有問題
+            ("掃描這個 QR 碼", 6, "掃描這個 "),
+            ("abc", 0, ""),
+            ("abc", 3, "abc"),
+        ]
+        for text, stable, expected in cases:
+            with self.subTest(text=text, stable=stable):
+                self.assertEqual(prefill_prefix(text, stable), expected)
+
+
 class CpsObservationTest(unittest.TestCase):
     """Q3：完整字幕的 CPS 超出範圍只記 debug log，字幕照常送出（不當過濾規則）。"""
 

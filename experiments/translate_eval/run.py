@@ -94,9 +94,10 @@ def translate_one(
     text: str,
     target: str,
     context: tuple[str, ...],
+    history: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, Any]:
     """翻一句，回傳原始輸出、最終譯文與延遲；翻譯錯誤記在 `error`，不中斷整批。"""
-    request = TranslationRequest(text, "ja", target, context)
+    request = TranslationRequest(text, "ja", target, context, history=history)
     start = time.perf_counter()
     ttft: float | None = None
     raw = ""
@@ -126,6 +127,9 @@ def warmup(translator: Translator, target: str) -> float:
 
 def run_quality(system: SystemConfig, set_names: list[str]) -> None:
     """對一組設定翻譯指定資料集的全部句子（可續跑）。"""
+    if system.prefill is not None:
+        # T4 的即時路徑模擬有自己的流程（prefill.py），輸出檔也由它寫
+        raise ValueError(f"{system.key} is a prefill simulation; use prefill.py")
     translator = make_translator(system)
     loaded = False
     for name in set_names:
@@ -154,14 +158,34 @@ def run_quality(system: SystemConfig, set_names: list[str]) -> None:
             prev = history.setdefault(seg["doc"], [])
             contexts[seg["id"]] = tuple(prev[-CONTEXT_LINES:]) if system.context else ()
             prev.append(seg["src"])
+        # T3：多輪歷史是模型自己前幾句的譯文，所以要依文件順序翻；續跑時從已完成的輸出重建
+        outputs = {row["id"]: row["output"] for row in read_jsonl(path)}
+        turns: dict[str, list[tuple[str, str]]] = {}
         path.parent.mkdir(parents=True, exist_ok=True)
         errors = 0
         with path.open("a", encoding="utf-8") as fh:
             for i, seg in enumerate(todo, 1):
+                doc_turns = turns.setdefault(seg["doc"], [])
+                if system.multi_turn:
+                    doc_turns.clear()
+                    for prev_seg in data["segments"]:
+                        if prev_seg["id"] == seg["id"]:
+                            break
+                        if prev_seg["doc"] == seg["doc"] and outputs.get(
+                            prev_seg["id"]
+                        ):
+                            doc_turns.append((prev_seg["src"], outputs[prev_seg["id"]]))
+                past = tuple(doc_turns[-CONTEXT_LINES:]) if system.multi_turn else ()
                 result = translate_one(
-                    translator, seg["src"], eval_set.target, contexts[seg["id"]]
+                    translator, seg["src"], eval_set.target, contexts[seg["id"]], past
                 )
-                row = {"id": seg["id"], "context": list(contexts[seg["id"]]), **result}
+                outputs[seg["id"]] = result["output"]
+                row = {
+                    "id": seg["id"],
+                    "context": list(contexts[seg["id"]]),
+                    "history": [list(t) for t in past],
+                    **result,
+                }
                 fh.write(_json_line(row))
                 fh.flush()
                 errors += result["error"] is not None

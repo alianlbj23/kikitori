@@ -235,6 +235,24 @@ class ValidationTest(unittest.TestCase):
                 _with("translation.keep_warm_secs", bad), "translation.keep_warm_secs"
             )
 
+    def test_translation_multi_turn_and_prefill_switches(self) -> None:
+        # T3／T4：預設依 translate_eval 的實測（見 docs/specs/translate.md）；缺少時用預設值
+        defaults = Settings()
+        self.assertFalse(defaults.translation.multi_turn)
+        self.assertFalse(defaults.translation.partial_prefill)
+        data = defaults.to_dict()
+        self.assertIn("multi_turn", data["translation"])
+        self.assertIn("partial_prefill", data["translation"])
+        for name in ("multi_turn", "partial_prefill"):
+            s = Settings.from_dict(_with(f"translation.{name}", True))
+            self.assertTrue(getattr(s.translation, name))
+            self.assertTrue(s.to_dict()["translation"][name])
+            self.assertInvalid(
+                _with(f"translation.{name}", "yes"), f"translation.{name}"
+            )
+            del data["translation"][name]
+        self.assertEqual(Settings.from_dict(data), defaults)
+
     def test_keep_warm_secs_missing_uses_default_without_migration(self) -> None:
         # 新欄位有預設值：沒有這個欄位的 schema 2 設定檔照樣讀得進來，不必升 schema。
         data = Settings().to_dict()

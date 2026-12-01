@@ -21,6 +21,10 @@ class TranslationRequest:
         context: 前幾句原文（由舊到新），只供參考、不翻譯，提升連貫性。
         background: 本場資訊（v0.3 G5）：使用者填的主播名、遊戲名、直播說明等，只供參考、
             不翻譯；空字串表示沒有。只有 generic 格式放進提示詞（HY-MT、Sakura 照官方範本）。
+        history: 前幾句的（原文, 譯文），由舊到新（T3）。generic 格式有歷史時改用多輪對話
+            （每句一輪 user＋assistant），不再放 `context`；其他格式忽略它。空的時候與以前相同。
+        prefix: 譯文已確定的開頭（T4）：模型從這段文字接著生成（assistant prefill），回傳的
+            譯文以它開頭。空字串表示從頭生成。只有本機 Ollama 的 generic 格式支援。
     """
 
     text: str
@@ -28,6 +32,8 @@ class TranslationRequest:
     target_language: str = "zh-TW"
     context: tuple[str, ...] = ()
     background: str = ""
+    history: tuple[tuple[str, str], ...] = ()
+    prefix: str = ""
 
 
 class Translator(Protocol):

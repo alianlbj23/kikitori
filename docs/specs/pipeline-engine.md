@@ -177,7 +177,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 
 ### 前文
 
-- 完整路徑保存最近 `context_lines` 句**已送出的完整原文**（含語言）。翻譯的 `context` 只放與本句同語言的前文（口譯模式兩種語言交錯時，另一種語言的句子會干擾提示詞）；`asr_prompt_context=True` 且為 `media` 模式時，同一批前文以空白串接當 ASR prompt；`interpret` 模式一律不帶（兩種語言交錯，前文會把語言偵測拉向上一位說話者）。
+- 完整路徑保存最近 `context_lines` 句**已送出的完整原文**（含語言；2026-12 起也存譯文語言與譯文，給 `multi_turn_translation` 的歷史用）。翻譯的 `context` 只放與本句同語言的前文（口譯模式兩種語言交錯時，另一種語言的句子會干擾提示詞）；`asr_prompt_context=True` 且為 `media` 模式時，同一批前文以空白串接當 ASR prompt；`interpret` 模式一律不帶（兩種語言交錯，前文會把語言偵測拉向上一位說話者）。
 - 即時路徑不帶 ASR prompt（`asr.md`：即時路徑不帶 prompt），翻譯 context 與完整路徑相同。
 
 ### 非語音過濾
@@ -282,6 +282,8 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `translation.enabled` | 布林，預設 **true**；false = 只顯示原文：pipeline 不呼叫翻譯器、factory 不預熱也不保溫 |
 | `translation.allow_restricted` | 布林，預設 **false**：是否推薦有地區限制授權的翻譯模型（HY-MT 的授權不適用於歐盟、英國、南韓）。引擎不知道使用者所在地、用語系猜地區不可靠，推薦了不能用的授權會讓使用者在不知情下違約，所以預設不推薦；UI 在設定頁讓使用者確認「我不在歐盟／英國／南韓」後再設為 true。只影響 `recommend()` 與 `models.validate` 的警告，不阻止手動選用 |
 | `translation.keep_warm_secs` | 整數，預設 **240**：0（關閉定期保溫；執行中開啟翻譯時仍在背景預熱一次）或 [10, 3600]。session 執行中翻譯請求停了這麼多秒，就對本機翻譯服務送一次預熱請求，讓模型不被卸載（見「ASR 接縫」的 `attach_keep_warm()`）。預設值低於 Ollama 預設的 `keep_alive` 5 分鐘，給不認得請求裡 `keep_alive` 欄位的舊版 Ollama 當後備（新版由請求帶的 30 分鐘保留，見 `attach_keep_warm()`）。遠端服務一律不送。新欄位有預設值，舊的 schema 2 檔案照樣讀得進來，所以**不升 schema** |
+| `translation.multi_turn` | 布林，預設 **false**（T3，2026-12）：完整路徑的翻譯請求帶前幾句同方向的（原文, 譯文）當多輪對話歷史（`TranslationRequest.history`，最多 `pipeline.context_lines` 輪；只有 generic 格式使用）。translate_eval 在 zh_speech 上沒有變好，所以預設關（`translate.md`「多輪對話式翻譯」）。缺少時用預設值，**不升 schema** |
+| `translation.partial_prefill` | 布林，預設 **false**（T4，2026-12）：即時翻譯以這句已穩定的譯文前綴當 assistant prefill（`TranslationRequest.prefix`，不停在拼音文字的單字中間）；只對 loopback 翻譯服務生效。閃爍與生成量少 15–22%，但 ja→en 的即時譯文品質顯著下降，所以預設關（`translate.md`「即時路徑 assistant prefill」）。缺少時用預設值，**不升 schema** |
 | `translation.glossary` | 物件，只能有 `builtin`、`entries`（Milestone 16，`translate.md`「術語表」）。缺少時用預設值 `{"builtin": true, "entries": []}`；新欄位有預設值，**不升 schema**（與 `keep_warm_secs` 相同） |
 | `furigana` | 物件，只能有 `enabled`（布林，預設 **false**）：日文原文字幕標振假名（`furigana.md`）。缺少時用預設值，**不升 schema**（與 `translation.glossary` 相同）；執行中切換用 `session.set_furigana` |
 | `translation.glossary.builtin` | 布林，預設 **true**：原文是日語、譯文是 zh-TW／zh-CN／en／ko 時，使用內建的直播用語術語表（53 個詞條） |

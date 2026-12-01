@@ -173,6 +173,11 @@ def pipeline_config(settings: Settings, mode: Mode) -> PipelineConfig:
             (c.wrong, c.right) for c in settings.translation.glossary.corrections
         ),
         session_info=settings.translation.session_info,
+        multi_turn_translation=settings.translation.multi_turn,
+        # prefill 靠本機 Ollama renderer 的行為（最後一則 assistant 視為 prefill）；OpenAI 等
+        # 遠端服務會把它當成已完成的回答，所以只對本機服務開啟
+        partial_prefill=settings.translation.partial_prefill
+        and _is_local_server(settings),
     )
 
 

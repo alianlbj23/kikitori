@@ -380,12 +380,21 @@ def _generic(request: TranslationRequest, terms: Sequence[Term]) -> list[Message
         )
     source = template.source_names[request.source_language]
     system = "\n".join(template.system_lines).format(source=source)
+    # T3（Findings of EMNLP 2025，Hu et al.）：每句一輪對話，前幾輪的原文與模型自己的譯文
+    # 留在對話裡。歷史已涵蓋前文，所以不再放「前文」區塊；早先的輪次只放指示與原文（不放
+    # 本場資訊、術語），同一段歷史在下一句的請求裡逐字相同。
+    turns: list[Message] = []
+    for past_source, past_translation in request.history:
+        turns.append(
+            {"role": "user", "content": template.instruction + "\n" + past_source}
+        )
+        turns.append({"role": "assistant", "content": past_translation})
     user = ""
     if request.background:
         # IWSLT 2026 Extra Context：給系統這場的相關資訊，增益集中在專有名詞。放在 user
         # 訊息最前面而不是 system：system 每句都一樣，prompt cache 才能命中。
         user = template.background_header + "\n" + request.background + "\n\n"
-    if request.context:
+    if request.context and not request.history:
         user += template.context_header + "\n" + "\n".join(request.context) + "\n\n"
     if terms:
         # WMT 術語任務的做法：「原文 → 譯法」逐行列出，標題用與指示相同的語言。
@@ -394,5 +403,6 @@ def _generic(request: TranslationRequest, terms: Sequence[Term]) -> list[Message
     user += template.instruction + "\n" + request.text
     return [
         {"role": "system", "content": system},
+        *turns,
         {"role": "user", "content": user},
     ]

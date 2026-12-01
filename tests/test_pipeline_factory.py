@@ -79,6 +79,21 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(off.source_language, "auto")
         self.assertFalse(off.translation_enabled)
 
+    def test_pipeline_config_translation_switches(self) -> None:
+        on = {"multi_turn": True, "partial_prefill": True}
+        local = factory.pipeline_config(Settings().merged({"translation": on}), "media")
+        self.assertTrue(local.multi_turn_translation)
+        self.assertTrue(local.partial_prefill)
+        # prefill 靠 Ollama renderer 的行為：遠端（OpenAI 等）不支援，一律不送
+        remote = factory.pipeline_config(
+            Settings().merged(
+                {"translation": {**on, "base_url": "https://api.example.com/v1"}}
+            ),
+            "media",
+        )
+        self.assertTrue(remote.multi_turn_translation)
+        self.assertFalse(remote.partial_prefill)
+
     def test_create_transcriber_passes_forced_language(self) -> None:
         with mock.patch("kikitori.asr.load_transcriber") as load:
             factory.create_transcriber(

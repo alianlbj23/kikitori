@@ -115,3 +115,30 @@ class PartialStability:
         """記下送出翻譯請求時的原文與穩定前綴（失敗也算，避免每則都重試）。"""
         self._requested_stable = stable
         self._requested_text = original
+
+
+def _is_spaced_word_char(ch: str) -> bool:
+    """以空白分詞的文字（拉丁、諺文等）的字母或數字；漢字與假名逐字就是邊界，不算。"""
+    code = ord(ch)
+    cjk = (
+        0x3040 <= code <= 0x30FF  # 平假名、片假名
+        or 0x3400 <= code <= 0x9FFF  # 漢字
+        or 0xF900 <= code <= 0xFAFF
+        or 0xFF66 <= code <= 0xFF9F  # 半形片假名
+        or code >= 0x20000
+    )
+    return ch.isalnum() and not cjk
+
+
+def prefill_prefix(translation: str, stable: int) -> str:
+    """T4：即時翻譯 prefill 用的前綴：穩定的前 `stable` 字，但不停在單字中間。
+
+    穩定前綴是逐字比較的最長共同前綴，英文會停在「Stac」這種地方；拿它 prefill 時模型可能
+    直接結束（translate_eval 實測輸出就是「Stac」）。所以切點兩側都是以空白分詞的字母時，
+    退回到這個單字之前。中日文逐字都是邊界，不受影響。
+    """
+    end = max(0, min(stable, len(translation)))
+    if 0 < end < len(translation) and _is_spaced_word_char(translation[end]):
+        while end > 0 and _is_spaced_word_char(translation[end - 1]):
+            end -= 1
+    return translation[:end]

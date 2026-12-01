@@ -275,8 +275,9 @@ class OpenAICompatibleTranslator:
             logger.warning(
                 "translation truncated by max_tokens=%d", self.config.max_tokens
             )
+        # prefill 時回應只有接在前綴後面的部分
         text = finalize_translation(
-            content, req.target_language, self.config.convert_script
+            req.prefix + content, req.target_language, self.config.convert_script
         )
         if not text:
             raise TranslationResponseError("model returned an empty translation")
@@ -310,6 +311,11 @@ class OpenAICompatibleTranslator:
             # 本場資訊和前文一樣是「參考資料」：不收前文的格式（HY-MT、Sakura）也不收它，
             # 前文保險才不會因為用不到的本場資訊多重翻一次
             req = replace(req, background="")
+        # T4：prefill 只用在 generic 格式（官方範本只有一則 user）。Ollama 的 renderer 會把
+        # 最後一則 assistant 的結尾空白 TrimSpace 掉，所以送出與接回都用去掉結尾空白的前綴，
+        # 接回時才與模型看到的一致（英文的字間空白由模型自己生成）。
+        prefix = req.prefix.rstrip() if self.preset.prompt_style == "generic" else ""
+        req = replace(req, prefix=prefix)
         terms = (
             ()
             if self.glossary is None
@@ -317,7 +323,10 @@ class OpenAICompatibleTranslator:
                 req.text, req.source_language, req.target_language
             )
         )
-        return req, build_messages(self.preset.prompt_style, req, terms)
+        messages = build_messages(self.preset.prompt_style, req, terms)
+        if prefix:
+            messages.append({"role": "assistant", "content": prefix})
+        return req, messages
 
     def _send(
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
@@ -376,7 +385,8 @@ class OpenAICompatibleTranslator:
         req, _ = prepared
         conn, resp = self._send(prepared, stream=True)
         try:
-            raw = ""
+            # prefill 時回應只有接在前綴後面的部分；每次產出的仍是「完整譯文」
+            raw = req.prefix
             last = ""
             finish: str | None = None
             done = False
@@ -405,6 +415,13 @@ class OpenAICompatibleTranslator:
                 logger.warning(
                     "translation truncated by max_tokens=%d", self.config.max_tokens
                 )
+            if not last and req.prefix:
+                # 前綴已經是完整的譯文，模型立刻結束
+                last = finalize_translation(
+                    raw, req.target_language, self.config.convert_script
+                )
+                if last:
+                    yield last
             if not last:
                 raise TranslationResponseError("model returned an empty translation")
         finally:

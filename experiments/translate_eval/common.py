@@ -24,6 +24,8 @@ BOOTSTRAP_SAMPLES = 1000
 
 # 與正式程式相同：只帶前兩句原文當前文（pipeline 的預設行為）。
 CONTEXT_LINES = 2
+# T4 的即時路徑模擬用的資料集：ja→zh 的 YouTube 轉寫與 ja→en 的對話（英文前綴的空白）
+PREFILL_SETS = ("zh_speech", "en_bsd")
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,10 @@ class SystemConfig:
         reference_only: 非商用授權，只當參考點，不列入推薦。
         glossary: 用正式的內建術語表（`kikitori.translate.Glossary()`；Milestone 16）。
         guard: 包上正式的前文保險（`ContextFallbackTranslator`；Milestone 16）。
+        multi_turn: T3（2026-12）：同一文件前兩句的（原文, 模型自己的譯文）當多輪對話歷史
+            （`TranslationRequest.history`），與 pipeline 開啟 `translation.multi_turn` 時相同。
+        prefill: T4（2026-12）：不走品質評測，而是由 `prefill.py` 模擬即時路徑（原文逐步變長、
+            以已穩定的譯文前綴 prefill 或不 prefill）；輸出是原文完整時的那一則即時譯文。
     """
 
     key: str
@@ -81,6 +87,8 @@ class SystemConfig:
     reference_only: bool = False
     glossary: bool = False
     guard: bool = False
+    multi_turn: bool = False
+    prefill: bool | None = None
 
 
 SYSTEMS: list[SystemConfig] = [
@@ -133,6 +141,51 @@ SYSTEMS: list[SystemConfig] = [
         glossary=True,
         guard=True,
     ),
+    # T3／T4（2026-12，報告「效能與翻譯改進調查 2026-12」）：4B 的現行正式設定當基準。
+    SystemConfig(
+        "q4-m16",
+        "qwen3.5:4b",
+        None,
+        True,
+        "Qwen3.5 4B｜正式（t=0、前文、前文保險）",
+        guard=True,
+    ),
+    SystemConfig(
+        "q4-t3",
+        "qwen3.5:4b",
+        None,
+        True,
+        "Qwen3.5 4B｜正式＋多輪對話（T3）",
+        guard=True,
+        multi_turn=True,
+    ),
+    SystemConfig(
+        "q9-t3",
+        "qwen3.5:9b",
+        None,
+        True,
+        "Qwen3.5 9B｜M16 正式＋多輪對話（T3）",
+        guard=True,
+        multi_turn=True,
+    ),
+    SystemConfig(
+        "q4-t4-off",
+        "qwen3.5:4b",
+        None,
+        True,
+        "Qwen3.5 4B｜即時路徑模擬｜不 prefill",
+        guard=True,
+        prefill=False,
+    ),
+    SystemConfig(
+        "q4-t4-on",
+        "qwen3.5:4b",
+        None,
+        True,
+        "Qwen3.5 4B｜即時路徑模擬｜prefill（T4）",
+        guard=True,
+        prefill=True,
+    ),
 ]
 SYSTEMS_BY_KEY: dict[str, SystemConfig] = {s.key: s for s in SYSTEMS}
 GLOSSARY_SUFFIX = "-gloss"
@@ -179,6 +232,10 @@ CONTRASTS: list[tuple[str, str]] = [
     # Milestone 16：新程式（前文保險、後處理）不改變結果；術語表關 → 開
     ("q9-t0-ctx", "q9-m16"),
     ("q9-m16", "q9-m16-gloss"),
+    # 2026-12：T3 多輪對話；T4 即時路徑 prefill（原文完整時的即時譯文）
+    ("q4-m16", "q4-t3"),
+    ("q9-m16", "q9-t3"),
+    ("q4-t4-off", "q4-t4-on"),
 ]
 
 
@@ -190,6 +247,9 @@ def system_applies(system: SystemConfig, eval_set: EvalSet) -> bool:
     """
     if system.zh_only and not eval_set.target.startswith("zh"):
         return False
+    if system.prefill is not None:
+        # 即時路徑模擬只跑有文件結構的口語資料（每句要逐步變長、帶前文）
+        return eval_set.name in PREFILL_SETS
     return eval_set.has_documents or not system.key.endswith("-noctx")
 
 

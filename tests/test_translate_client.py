@@ -687,6 +687,65 @@ class ValidationTest(ClientTestCase):
         self.assertTrue(content.startswith("将以下文本翻译为繁体中文"))
 
 
+class PrefillTest(ClientTestCase):
+    """T4：已確定的譯文前綴當 assistant prefill，模型只生成後面的部分。"""
+
+    def test_prefix_is_sent_as_the_last_assistant_message(self) -> None:
+        self.server.script.append(completion("的直播！"))
+        out = self.make("qwen3.5:4b").translate(
+            TranslationRequest("今日も配信だよ", "ja", prefix="今天也是")
+        )
+        self.assertEqual(out, "今天也是的直播！")
+        messages = self.server.requests[0].body["messages"]
+        self.assertEqual(messages[-1], {"role": "assistant", "content": "今天也是"})
+        self.assertEqual(messages[-2]["role"], "user")
+
+    def test_stream_yields_the_prefix_plus_the_continuation(self) -> None:
+        self.server.script.append(sse([chunk("的"), chunk("直播！", finish="stop")]))
+        parts = list(
+            self.make("qwen3.5:4b").stream(
+                TranslationRequest("今日も配信だよ", "ja", prefix="今天也是")
+            )
+        )
+        self.assertEqual(parts, ["今天也是的", "今天也是的直播！"])
+
+    def test_trailing_space_of_an_english_prefix(self) -> None:
+        # Ollama 的 renderer 會 TrimSpace：送出去的前綴不帶結尾空白，接回來時以模型看到的
+        # 前綴為準（模型會自己生成開頭的空白），不會變成兩個空白或黏在一起
+        self.server.script.append(completion(" stream today!"))
+        out = self.make("qwen3.5:4b").translate(
+            TranslationRequest("今日も配信", "ja", "en", prefix="Another ")
+        )
+        self.assertEqual(out, "Another stream today!")
+        last = self.server.requests[0].body["messages"][-1]
+        self.assertEqual(last["content"], "Another")
+
+    def test_finished_prefix_without_new_tokens(self) -> None:
+        self.server.script.append(sse([chunk(finish="stop")]))
+        parts = list(
+            self.make("qwen3.5:4b").stream(
+                TranslationRequest("おはよう", "ja", prefix="早安")
+            )
+        )
+        self.assertEqual(parts, ["早安"])
+
+    def test_official_templates_ignore_the_prefix(self) -> None:
+        # HY-MT／Sakura 的官方範本只有一則 user：不 prefill，整句從頭生成
+        self.server.script.append(completion("早安"))
+        out = self.make().translate(TranslationRequest("おはよう", "ja", prefix="早"))
+        self.assertEqual(out, "早安")
+        roles = [m["role"] for m in self.server.requests[0].body["messages"]]
+        self.assertNotIn("assistant", roles)
+
+    def test_blank_prefix_is_not_sent(self) -> None:
+        self.server.script.append(completion("早安"))
+        self.make("qwen3.5:4b").translate(
+            TranslationRequest("おはよう", "ja", prefix="  ")
+        )
+        roles = [m["role"] for m in self.server.requests[0].body["messages"]]
+        self.assertEqual(roles, ["system", "user"])
+
+
 class KeepAliveTest(ClientTestCase):
     """T1：設定了 `keep_alive` 才送（Ollama 擴充欄位）；伺服器明確拒絕時不帶它重送。"""
 

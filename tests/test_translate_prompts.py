@@ -164,6 +164,82 @@ class ValidateRequestTest(unittest.TestCase):
         self.assertEqual(req.context, ())
 
 
+class HistoryAndPrefixValidationTest(unittest.TestCase):
+    """T3 的多輪歷史與 T4 的譯文前綴：正規化與型別檢查。"""
+
+    def test_history_is_trimmed_and_limited(self) -> None:
+        req = validate_request(
+            TranslationRequest(
+                "x",
+                "ja",
+                history=(("a", "A"), (" b ", " B "), ("", "C"), ("d", " "), ("e", "E")),
+            ),
+            max_context_lines=2,
+        )
+        # 空白的原文或譯文略過，只留最後 max_context_lines 輪
+        self.assertEqual(req.history, (("b", "B"), ("e", "E")))
+        req = validate_request(
+            TranslationRequest("x", "ja", history=(("a", "A"),)), max_context_lines=0
+        )
+        self.assertEqual(req.history, ())
+
+    def test_history_types(self) -> None:
+        for bad in ("ab", (("a",),), (("a", 1),), [("a", "b", "c")]):
+            with self.subTest(bad=bad), self.assertRaises(InvalidRequestError):
+                validate_request(TranslationRequest("x", "ja", history=bad))  # type: ignore[arg-type]
+
+    def test_prefix_is_kept_verbatim(self) -> None:
+        # 英文前綴結尾的空白有意義（送出時才處理），這裡不動
+        req = validate_request(TranslationRequest("x", "ja", "en", prefix="I think "))
+        self.assertEqual(req.prefix, "I think ")
+        with self.assertRaises(InvalidRequestError):
+            validate_request(TranslationRequest("x", "ja", prefix=3))  # type: ignore[arg-type]
+
+
+class MultiTurnMessagesTest(unittest.TestCase):
+    """T3：generic 格式帶歷史時改成多輪對話（每輪一句原文＋模型自己的譯文）。"""
+
+    def test_history_becomes_alternating_turns(self) -> None:
+        req = TranslationRequest(
+            "行くよ",
+            "ja",
+            context=("準備できた？", "うん"),
+            history=(("準備できた？", "準備好了嗎？"), ("うん", "嗯")),
+            background="主播：ぺこら",
+        )
+        msgs = build_messages("generic", req, (Term("行く", "走"),))
+        plain = build_messages("generic", TranslationRequest("行くよ", "ja"))
+        self.assertEqual(msgs[0], plain[0])  # system 不變
+        self.assertEqual(
+            [m["role"] for m in msgs],
+            ["system", "user", "assistant", "user", "assistant", "user"],
+        )
+        self.assertEqual(msgs[1]["content"], "請翻譯成繁體中文：\n準備できた？")
+        self.assertEqual(msgs[2]["content"], "準備好了嗎？")
+        self.assertEqual(msgs[3]["content"], "請翻譯成繁體中文：\nうん")
+        self.assertEqual(msgs[4]["content"], "嗯")
+        last = msgs[5]["content"]
+        # 本場資訊與術語只放在最後一輪；歷史已涵蓋前文，不再重複「前文」區塊
+        self.assertTrue(
+            last.startswith("本場資訊（只供參考，不要翻譯）：\n主播：ぺこら")
+        )
+        self.assertIn("行く → 走", last)
+        self.assertNotIn("前文", last)
+        self.assertTrue(last.endswith("請翻譯成繁體中文：\n行くよ"))
+        # 早先的輪次與本場資訊、術語無關：同一段歷史在下一句的請求裡逐字相同
+        self.assertNotIn("主播", msgs[1]["content"])
+
+    def test_official_templates_ignore_history(self) -> None:
+        req = TranslationRequest("おはよう", "ja", history=(("a", "A"),))
+        for style in ("hunyuan_mt", "sakura"):
+            with self.subTest(style=style):
+                msgs = build_messages(style, req)
+                self.assertNotIn("assistant", [m["role"] for m in msgs])
+                self.assertEqual(
+                    msgs, build_messages(style, TranslationRequest("おはよう", "ja"))
+                )
+
+
 class BuildMessagesTest(unittest.TestCase):
     def test_hunyuan_without_context_uses_official_template(self) -> None:
         msgs = build_messages("hunyuan_mt", TranslationRequest("おはよう", "ja"))

@@ -36,6 +36,9 @@ class TranslationRequest:
     source_language: str
     target_language: str = "zh-TW"
     context: tuple[str, ...] = ()  # 前幾句原文，提升連貫性
+    background: str = ""  # 本場資訊（v0.3 G5），只供參考
+    history: tuple[tuple[str, str], ...] = ()  # 前幾句的（原文, 譯文），多輪對話（T3）
+    prefix: str = ""  # 譯文已確定的開頭，模型接著生成（assistant prefill，T4）
 
 
 class Translator(Protocol):
@@ -199,6 +202,63 @@ en 與其他目標「Terminology (use these translations when the terms appear):
   - `stream()`：每次累積的譯文都檢查，一符合任一條件（過長，或已完整抄出某句前文）就關掉原本的串流、改送不帶前文的請求（字幕不必等錯的譯文說完；異常的那一段不產出）。請求驗證與被包住的翻譯器一樣在呼叫 `stream()` 時進行。
   - 依據：translate_eval 中前文讓 ASR 片段的 COMET 顯著提高（9B +0.015、4B +0.032），所以前文要留；代價是 4B 在 social 的標籤行上
     3–4/311 次把前兩句的譯文也輸出。log 只記長度，不記原文與譯文。
+  - 多輪歷史（T3）也算前文：歷史的原文（≥ 6 字）被完整抄進譯文、**上一輪的譯文**（≥ 6 字）出現在譯文裡而且譯文還多出 ≥ 6 字
+    （模型把上一輪接著輸出；直播常重複同一句話，整句相同不算）、或有歷史時的長度異常，同樣不帶前文與歷史重翻一次
+    （`TranslationRequest.prefix` 照留）。
+
+### 多輪對話式翻譯（T3，2026-12，設定 `translation.multi_turn`）
+
+- 依據：Hu、Vamvas、Sennrich（Findings of EMNLP 2025）：逐段一輪對話、保留前幾輪的原文與模型自己的譯文，Qwen2.5-7B 在 WMT24 ja→zh
+  的 COMET 80.84 → 81.93。
+- `TranslationRequest.history`：前幾句的（原文, 譯文），由舊到新。`validate_request` 去頭尾空白、略過原文或譯文是空白的輪次、
+  只留最後 `max_context_lines` 輪。**只有 generic 格式**使用：每輪是一則 user（指示＋原文，與單句時的最後一段相同）和一則 assistant
+  （當時顯示的譯文），最後一則 user 才放本場資訊、術語與這句原文；有歷史時不再放「前文」區塊（歷史已涵蓋）。早先的輪次不放本場資訊與
+  術語，同一段歷史在下一句的請求裡逐字相同。HY-MT、Sakura 的官方範本只有一則 user，忽略歷史、照舊用 `context`。
+- pipeline：`PipelineConfig.multi_turn_translation`（來自設定）開啟時，**只有完整路徑**的請求帶歷史（即時譯文會被改寫，不能當歷史）。
+  歷史取自已送出的完整字幕中同一個翻譯方向（原文語言、譯文語言都相同）、而且有譯文的句子（翻譯失敗或只做字形轉換的句子不算），
+  最多 `pipeline.context_lines` 輪；`context` 照帶，給不支援多輪的格式用。
+- `num_ctx`：translate_eval 裡最長的請求（zh_social，兩輪歷史共 768 字）實測 `prompt_tokens` 719，遠低於 Ollama 的預設 4096。
+  回應沒有思考標籤（`reasoning_effort: none` 照樣生效）。
+- 實測（本機 RTX 5070、Ollama 0.40.19、qwen3.5:4b／9b Q4_K_M，溫度 0、前兩句、前文保險；`experiments/translate_eval` 的 `q4-m16`→`q4-t3`、
+  `q9-m16`→`q9-t3`，一次一個請求；chrF／BLEU 的 p 值是 sacrebleu paired bootstrap 1,000 次）：
+
+  | 資料集 | 模型 | chrF | BLEU | COMET | 總延遲 P50／P90（ms） | 首字 P50（ms） |
+  |---|---|---|---|---|---|---|
+  | zh_speech（YouTube 轉寫，59 篇） | 4B | 18.56 → 18.52（p = 0.32） | 17.68 → 17.85（p = 0.20） | 0.7521 → 0.7517（p = 0.89） | 179／239 → 181／248 | 82 → 93 |
+  | zh_speech | 9B | 19.35 → 19.29（p = 0.29） | 18.72 → 18.45（p = 0.16） | 0.7590 → 0.7547（p = 0.13） | 233／326 → 242／343 | 100 → 112 |
+  | zh_social（Mastodon，311 行） | 4B | 22.06 → 24.23（**p = 0.001**） | 24.14 → 26.96（**p = 0.001**） | 0.8183 → 0.8269（**p = 0.004**） | 252／526 → 259／571 | 97 → 104 |
+  | en_bsd（商務對話，311 句） | 4B | 40.70 → 41.35（p = 0.08） | 16.05 → 17.42（**p = 0.025**） | 0.8150 → 0.8178（p = 0.26） | 156／238 → 178／253 | 82 → 96 |
+
+  可疑輸出（`report.classify()`）：4B 的「錯誤語言」zh_speech 5 → 1、zh_social 3 → 0，「附加文字」zh_social 1 → 0；沒有任何一句把上一句的
+  譯文整句再輸出。
+- 結論與預設：**預設關閉**。社群貼文（zh_social）明顯變好、商務對話（en_bsd）BLEU 顯著變好，但最接近直播字幕的 zh_speech（YouTube 的 Whisper 轉寫）4B 與 9B 都沒有變好（9B COMET −0.004，不顯著但方向是負的）；延遲 P50 多 2–22 ms、首字多約 10 ms（GPU 上可接受）。沒有達到「明顯更好、品質不降」的條件，所以保留成設定讓使用者試用；之後要用 kikitori 自己的 ASR 輸出（有錯字、斷句不同）與直播素材再量一次才考慮改預設。COMET 是 `Unbabel/wmt22-comet-da`（CPU），p 值為 paired bootstrap 1,000 次。
+
+### 即時路徑 assistant prefill（T4，2026-12，設定 `translation.partial_prefill`）
+
+- `TranslationRequest.prefix`：譯文已確定的開頭。**只有 generic 格式**使用：`OpenAICompatibleTranslator` 在 messages 最後加一則
+  `{"role": "assistant", "content": prefix.rstrip()}`，模型從那裡接著生成；回應只有接續的部分，翻譯器把它接在（去掉結尾空白的）前綴後面，
+  `stream()` 每次產出的仍是完整譯文。模型立刻結束（前綴已經是完整譯文）時 `stream()` 產出前綴本身。前綴是空白時不送。
+- 依據：Ollama 的 qwen3.5 renderer 在「最後一則是 assistant」時視為 prefill、不寫 `<|im_end|>`（原始碼，未文件化；本機 0.40.19 實測可用：
+  `prefix="今天天氣"` → 「今天天氣真好，我們去散步吧」）。renderer 會 `TrimSpace`，所以送出與接回都用去掉結尾空白的前綴，英文的字間空白
+  由模型自己生成（實測 `"The weather is "` 與 `"The weather"` 都得到 `"The weather is nice today, …"`）。prefill 路徑沒有空的
+  `<think></think>`，實測 4,110 個請求中沒有任何思考標籤。
+- pipeline：`PipelineConfig.partial_prefill` 開啟時，即時翻譯請求帶 `stability.prefill_prefix(目前顯示的譯文, 穩定字數)`：穩定前綴
+  （與上一則完整即時譯文的最長共同前綴），但**不停在拼音文字的單字中間**——切點兩側都是以空白分詞的字母或數字時退回單字之前
+  （第一版實測英文前綴「Stac」讓模型直接結束，輸出就是「Stac」）。完整路徑一律整句重翻（已穩定但翻錯的部分由它修正）。factory 只在
+  翻譯服務是 loopback 位址時開啟（OpenAI 等遠端 API 會把最後一則 assistant 當成已完成的回答）。
+- 實測（`experiments/translate_eval/prefill.py`：每句原文切成 40／60／80／100% 的前綴依序當即時結果，照 pipeline 的 `PartialStability`
+  處理，qwen3.5:4b、前兩句原文當前文、前文保險；`q4-t4-off` 與 `q4-t4-on`，一次一個請求）：
+
+  | 資料集 | 請求數（prefill 的） | 總延遲 P50／P90（ms） | 生成字數 | normalized erasure | 原文完整時的譯文 chrF | COMET |
+  |---|---|---|---|---|---|---|
+  | zh_speech（726 句） | 2,880（1,100） | 158／218 → 150／211 | 46,435 → 39,512（−15%） | 1.74 → 1.48（−15%） | 18.56 → 18.53（p = 0.35） | 0.7521 → 0.7502（p = 0.65） |
+  | en_bsd（311 句） | 1,230（467） | 149／216 → 140／204 | 50,447 → 41,241（−18%） | 1.68 → 1.31（−22%） | 40.70 → 38.56（**p = 0.002**） | 0.8150 → 0.7927 |
+
+  沒有雙空白、前綴與接續黏在一起或思考標籤。
+- 結論與預設：**預設關閉**。閃爍（erasure）與生成量都少了 15–22%，GPU 上延遲只快約 8 ms；但 ja→en 原文完整時的即時譯文品質顯著下降
+  （chrF −2.1、COMET −0.022）：前幾步依不完整原文翻出的開頭被鎖住，句子結構無法再調整（例如「This electronic oven!」）。ja→zh 沒有差別。
+  即時譯文之後會被完整路徑取代，CPU／Mac 上生成量少 15–20% 的好處較大，所以保留成設定讓這些使用者自行開啟；要改預設需先在 CPU 或 Mac 上
+  量延遲，並解決英文的品質下降（例如只在原文穩定前綴夠長時才 prefill）。
 
 ## 後處理
 
