@@ -410,6 +410,12 @@ class RealChildTest(unittest.TestCase):
         self.root = derived.derived_root(self.spec, self.cache)
 
     def test_child_converts_verifies_and_parent_publishes(self) -> None:
+        # 升級 CTranslate2 前留下的舊版本衍生檔：新的發布後一併刪掉
+        old = self.root / self.key.dirname.replace(
+            f"-ct2-{self.key.ctranslate2_version}-", "-ct2-0.0.1-"
+        )
+        old.mkdir(parents=True)
+        (old / "model.bin").write_bytes(b"old")
         with self.assertLogs("kikitori.asr", "INFO"):
             result = pp.build_derived_in_subprocess(self.job)
         self.assertEqual(find_derived(self.spec, self.cache, self.key), result.path)

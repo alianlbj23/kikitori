@@ -428,6 +428,38 @@ class BuildDerivedTest(CacheLayoutCase):
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists())  # 可能是另一個行程正在寫
 
+    def test_superseded_versions_are_removed_after_publish(self) -> None:
+        # 升級 CTranslate2 後舊版本鍵的衍生檔不會再被使用（鍵含版本），發布新版後刪掉才不會
+        # 一直佔著磁碟（large-v3 一份約 1.5 GB）；其他精度與無關的項目不動
+        root = derived.derived_root(self.spec, self.cache)
+        root.mkdir(parents=True)
+        old = DerivedKey(**{**self.key.__dict__, "ctranslate2_version": "4.8.4"})
+        old_format = DerivedKey(**{**self.key.__dict__, "format_version": 0})
+        other_type = derived_key(self.spec, "int8", "4.8.4")
+        assert other_type is not None
+        for key in (old, old_format, other_type):
+            folder = root / key.dirname
+            (folder / "sub").mkdir(parents=True)
+            (folder / "sub" / "model.bin").write_bytes(b"old")
+        (root / (old.dirname + derived.FAILED_SUFFIX)).write_text("{}", "utf-8")
+        (root / "notes.txt").write_text("keep", "utf-8")
+        self.build()
+        self.assertEqual(
+            self.leftovers(),
+            sorted([self.key.dirname, other_type.dirname, "notes.txt"]),
+        )
+
+    def test_superseded_cleanup_failure_does_not_fail_the_build(self) -> None:
+        root = derived.derived_root(self.spec, self.cache)
+        old = DerivedKey(**{**self.key.__dict__, "ctranslate2_version": "4.8.4"})
+        (root / old.dirname).mkdir(parents=True)
+        with (
+            mock.patch.object(derived, "remove_tree", side_effect=OSError("busy")),
+            self.assertLogs("kikitori.asr.derived", "WARNING"),
+        ):
+            result = self.build()
+        self.assertEqual(find_derived(self.spec, self.cache, self.key), result.path)
+
     def test_find_derived_rejects_tampering(self) -> None:
         final = self.build().path
         self.assertIsNotNone(find_derived(self.spec, self.cache, self.key))

@@ -14,7 +14,7 @@
 
 ## 決策：直接使用 CTranslate2，不使用 faster-whisper 套件
 
-**引擎**：[CTranslate2](https://github.com/OpenNMT/CTranslate2) 4.8.5（MIT）的 `ctranslate2.models.Whisper`，搭配 CTranslate2 格式的 Whisper 權重（MIT）。
+**引擎**：[CTranslate2](https://github.com/OpenNMT/CTranslate2) 4.9.1（MIT；2026-12 由 4.8.5 升級，見「CTranslate2 4.9.1 升級」）的 `ctranslate2.models.Whisper`，搭配 CTranslate2 格式的 Whisper 權重（MIT）。
 log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) v1.2.1（MIT，保留出處註明）；分詞器、模型下載自行實作。
 
 **為什麼不直接用 faster-whisper（原本的首選）**：
@@ -26,13 +26,13 @@ log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](ht
 | `faster-whisper` 與 `tokenizers` 都依賴 `huggingface-hub`，後者帶入 `tqdm`（**MPL-2.0 AND MIT**，不在允許清單） | PyPI metadata；[tqdm LICENCE](https://github.com/tqdm/tqdm/blob/master/LICENCE) |
 | 我們不需要它的音訊解碼（capture 已給 16 kHz int16）、也不需要時間戳記與長音訊切段 | 本規格前提 1、2 |
 
-改用 CTranslate2 後，新增的執行期依賴只有 `ctranslate2==4.8.5`（它只依賴 `numpy` 與已在 lock 中的 `pyyaml`）。
+改用 CTranslate2 後，新增的執行期依賴只有 `ctranslate2`（現為 `==4.9.1`）（它只依賴 `numpy` 與已在 lock 中的 `pyyaml`）。
 
 ### 依賴與授權
 
 | 項目 | 版本 | 授權 | 備註 |
 |---|---|---|---|
-| `ctranslate2` | 4.8.5 | MIT | 見下方「wheel 內附的二進位元件」 |
+| `ctranslate2` | 4.9.1 | MIT | 見下方「wheel 內附的二進位元件」 |
 | `pyyaml`（ctranslate2 的依賴） | 6.0.3 | MIT | 已在 lock 中 |
 | `numpy` | 2.5.4 | BSD-3-Clause | 已是專案依賴 |
 | Whisper 權重（tiny／base／small／medium／large-v3／large-v3-turbo） | — | MIT | [openai/whisper README](https://github.com/openai/whisper#license)：「code and model weights are released under the MIT License」 |
@@ -51,7 +51,7 @@ log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](ht
 
 ### CUDA（NVIDIA GPU）
 
-- CTranslate2 4.8.5 的 Windows／Linux wheel 以 **CUDA 12.8** 建置（`CUDA_ARCH_LIST="Common"`、`CUDA_DYNAMIC_LOADING=ON`、`WITH_CUDNN=OFF`），執行時才動態載入 cuBLAS。
+- CTranslate2 4.8.5 的 Windows／Linux wheel 以 **CUDA 12.8** 建置（4.9.1 的 CUDA 12 wheel 另加 Blackwell targets；同一份 cuBLAS 12.8.4.1 在 RTX 5070 上實測可用）（`CUDA_ARCH_LIST="Common"`、`CUDA_DYNAMIC_LOADING=ON`、`WITH_CUDNN=OFF`），執行時才動態載入 cuBLAS。
 - **需要額外的函式庫只有 cuBLAS 12**：Windows `cublas64_12.dll`、`cublasLt64_12.dll`；Linux `libcublas.so.12`、`libcublasLt.so.12`。Whisper 不需要 cuDNN。
 - 本機實測（RTX 5070，Blackwell，compute capability 12.0，驅動 621.01）：只把 `nvidia-cublas-cu12==12.8.4.1` wheel 內的兩個 DLL 加進 `PATH`，`float16`、`int8_float16`、`int8` 都能推論；沒有 cuBLAS 時錯誤為 `RuntimeError: Library cublas64_12.dll is not found or cannot be loaded`。
 - cuBLAS 屬 NVIDIA 專有授權（CUDA EULA 附件 A 允許隨應用程式再散布），**不列為專案依賴**。如何取得（使用者自行安裝 CUDA Toolkit 12.x、或 app 經使用者同意後下載 `nvidia-cublas-cu12` wheel 取出 DLL）留給 `hardware` 里程碑決定；本模組提供 `cuda_library_dirs` 參數讓呼叫端把 DLL 所在目錄加進搜尋路徑。
@@ -65,7 +65,7 @@ log-mel 特徵、解碼參數與 avg_logprob 計算移植自 [faster-whisper](ht
 | 方案 | 授權 | 不靠 PyTorch | GPU | 結論 |
 |---|---|---|---|---|
 | faster-whisper 1.2.1 | MIT，但依賴 `av`（wheel 內含 GPL 的 x264／x265）與 `tqdm`（MPL-2.0） | 是 | CUDA（需 cuBLAS） | **不採用**：授權不符 |
-| **CTranslate2 4.8.5 直接呼叫** | MIT（wheel 附 Intel／NVIDIA 可再散布元件） | 是 | CUDA（需 cuBLAS）；本機 RTX 5070 實測可用 | **採用**：與 faster-whisper 同引擎、同權重、同速度 |
+| **CTranslate2 直接呼叫**（4.8.5 起，現為 4.9.1） | MIT（wheel 附 Intel／NVIDIA 可再散布元件） | 是 | CUDA（需 cuBLAS）；本機 RTX 5070 實測可用 | **採用**：與 faster-whisper 同引擎、同權重、同速度 |
 | sherpa-onnx 2.0.1 + Whisper ONNX | Apache-2.0；Whisper ONNX 權重 MIT | 是 | PyPI wheel 為 CPU 版，CUDA 需另裝特製 wheel | 備案：Whisper 解碼只有 greedy、長句較慢；SenseVoice 等模型權重授權不明 |
 | whisper.cpp（pywhispercpp 1.5.1） | MIT | 是 | PyPI wheel 只有 CPU；CUDA／Metal 需自行編譯 | 備案：若之後要 macOS Metal 加速再評估 |
 
@@ -397,7 +397,7 @@ CTranslate2 沒有讀取既有 `model.bin` 的官方 API，所以自己解析；
 
 ### 限制
 
-- 舊的鍵（升級 CTranslate2 或格式版本之後）不自動清掉，佔用的空間顯示在 `disk_bytes`，`models.delete` 會一起刪；要自動清理再另外做。
+- 舊的鍵（升級 CTranslate2 或格式版本之後）在**同一個來源與精度的新衍生檔發布之後**由 `remove_superseded()` 刪掉（2026-12，連同失敗標記；其他精度與不認得的項目不動，失敗只記 warning）；沒有再產生新衍生檔的模型，舊的仍留著，`models.delete` 會一起刪。
 - 第一個 session（以及升級後的第一個 session）仍要即時量化；衍生檔在 session 結束、閒置 15 s 後才產生。
 - 時間上限 300 s 逾時算失敗、不重試：極慢的機器（例如 CPU 上驗證 large-v3）可能永遠用不到衍生檔；沒有實測過那種機器。
 - Windows 上子行程正常結束後若留下子孫（我們的子行程不會），行程樹已查不到、無法清理；只會記 warning。
@@ -405,7 +405,28 @@ CTranslate2 沒有讀取既有 `model.bin` 的官方 API，所以自己解析；
   驗證步驟把關（不一致就標記失敗、繼續用原始檔），沒有實機確認。
 - 格式改版（binary version ≠ 6 或 spec revision 改變）時轉換會失敗並標記，要跟著更新 `derived.py`；這不是 CTranslate2 承諾的介面。
 
-## 幻覺過濾（`filtering.py`）
+## CTranslate2 4.9.1 升級（M1，2026-12）
+
+- `uv add ctranslate2==4.9.1`：uv 只換了 ctranslate2 本身（依賴不變）。4.9.0 新增實驗性 MPS（見「Apple Metal」），4.9.1 讓 Whisper encoder 的
+  `flash_attention` 生效（PyPI wheel 沒開 `WITH_FLASH_ATTN`，用不到）、CUDA 12 wheel 加 Blackwell targets。Windows wheel 內附的二進位
+  元件與 4.8.5 相同（`ctranslate2.dll`、`libiomp5md.dll`、`cudnn64_9.dll`）。
+- **衍生快取**：`model.bin` 格式沒變（binary version 6、`WhisperSpec` revision 3，`derived.py` 的檢查不用改）。鍵含 CTranslate2 版本，所以升級後
+  4.8.5 的衍生檔不再使用，第一個 session 照常從原始檔即時量化，閒置時背景重建；新的發布後舊的自動刪除（`remove_superseded()`）。
+  實測：`RealModelTest`（tiny、CPU int8）逐位元一致；把 base 的快取複製到暫存資料夾後以子行程在 CUDA（int8_float16）重建，驗證通過、
+  4.8.5 的舊資料夾被刪除。
+- **辨識結果與速度**（RTX 5070、Ryzen 7 5700X，vtuber_eval 的 YODAS 乾淨片段，語言固定 ja，模型已暖機，一次一句）：
+
+  | 設定（片段數） | 4.8.5 延遲中位／P90（ms） | 4.9.1 延遲中位／P90（ms） | CER（相同） | 輸出相同的片段 |
+  |---|---|---|---|---|
+  | large-v3-turbo CUDA float16 即時（120） | 148／183 | 144／181 | 20.37% | 120／120 |
+  | large-v3 CUDA int8_float16 完整（120） | 537／1023 | 488／783 | 20.44% | 120／120 |
+  | base CPU int8 即時（60，兩輪交錯） | 470、445／564、517 | 437、445／496、510 | 30.84% | 60／60 |
+  | small CPU int8 完整（60，兩輪交錯） | 1476、1529／1792、1877 | 1477、1589／1756、2032 | 21.7–21.9%（溫度 fallback 會取樣，兩版本內部也不同） | — |
+
+  GPU 上沒有退步（large-v3 完整略快）；CPU 的差異在兩輪之間的雜訊內。small 完整路徑的少數片段因溫度 fallback 取樣而輸出不同
+  （120 段中 2 段，兩版本各自重跑也會不同），不是版本造成的。
+
+
 
 pipeline 對每個 `Transcript` 呼叫 `rejection_reason(transcript, config)`，回傳 `None` 表示保留，否則回傳原因字串（供 log）。規則依序：
 
