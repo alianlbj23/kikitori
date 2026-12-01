@@ -241,6 +241,7 @@ import {
   type FormErrors,
   type SettingsForm,
 } from "../lib/settings";
+import { setRadioDisabled, wireRadioGroup, type RadioGroup } from "../lib/radio-group";
 import { SessionEndSave } from "../lib/session-end";
 import { StartDownloads, startDownloadsView, type StartItemRequest } from "../lib/start-downloads";
 import { correctionsToText, parseCorrectionsText } from "../lib/corrections";
@@ -564,6 +565,9 @@ const TRANSLATION_LOG_NOTICE = "engine-translation-log";
 const EXPORT_NOTICE = "export";
 
 const firstRunGate = new FirstRunGate();
+
+/** The rail's two radio groups (lib/radio-group.ts); set by wire(), re-synced by the renders that set aria-checked. */
+const radioGroups: { modes?: RadioGroup; compute?: RadioGroup } = {};
 
 const el = {
   modes: Array.from(document.querySelectorAll<HTMLButtonElement>(".mode")),
@@ -932,8 +936,10 @@ function renderStatus(): void {
   for (const button of el.modes) {
     const mode = button.dataset.mode as Mode;
     button.setAttribute("aria-checked", String(mode === state.mode));
-    button.disabled = sessionActive() || state.busy;
+    // aria-disabled, not disabled: the focused choice keeps focus when a session starts (lib/radio-group.ts).
+    setRadioDisabled(button, sessionActive() || state.busy);
   }
+  radioGroups.modes?.sync();
   el.device.disabled = sessionActive() || state.busy || !ready;
   renderComputeRail();
 
@@ -1130,7 +1136,7 @@ async function toggleSession(): Promise<void> {
  */
 function reportStartError(e: unknown): void {
   if (engineCode(e) === "session_active" && state.remote?.server.peer) {
-    notify(t("remote.busyServing"), "bad", [{ label: t("compute.openSettings"), run: () => void openServeSettings() }]);
+    notify(t("remote.busyServing"), "bad", [{ label: t("compute.openServeSettings"), run: () => void openServeSettings() }]);
     return;
   }
   reportError("error.start", e);
@@ -3956,8 +3962,9 @@ function renderComputeRail(): void {
   const choosing = state.addressChoice !== null;
   for (const button of el.computeChoices) {
     button.setAttribute("aria-checked", String(button.dataset.compute === (choosing ? "serve" : role)));
-    button.disabled = locked;
+    setRadioDisabled(button, locked);
   }
+  radioGroups.compute?.sync();
   const view = computeRailView(c, state.rttMs, state.remote);
   setIfChanged(el.computeHint, "textContent", view.hint);
   el.computeHint.hidden = choosing;
@@ -3991,6 +3998,7 @@ function renderAddressChoice(locked: boolean): void {
   }
   const options = addresses.map((address) => {
     const button = h("button", { type: "button", class: "compute-choice" }, addressLabel(address));
+    // Plain buttons, not radios (they sit outside the radiogroup), so native disabled is fine here.
     button.disabled = locked;
     button.addEventListener("click", () => void setComputeRole("serve", address));
     return button;
@@ -5182,12 +5190,14 @@ async function submitPairDigits(): Promise<void> {
 
 /** Remote compute controls (rail, both settings sections, the dialog). */
 function wireRemote(): void {
-  for (const button of el.computeChoices) {
-    button.addEventListener("click", () => {
+  radioGroups.compute = wireRadioGroup(el.computeChoices, {
+    onSelect: (button) => {
       const role = button.dataset.compute;
       if (role === "local" || role === "remote" || role === "serve") void setComputeRole(role);
-    });
-  }
+    },
+    // Choosing a role starts or stops accepting other computers: arrows only move, Space/Enter choose.
+    selectOnArrow: false,
+  });
   el.computeSettings.addEventListener("click", () => void openRemoteSettings());
   el.computePair.addEventListener("click", () => void openServerPairing());
   el.remoteForm.addEventListener("input", () => {
@@ -5660,9 +5670,7 @@ function keepContentBelowNotices(): void {
 function wire(): void {
   keepContentBelowNotices();
   wireRemote();
-  for (const button of el.modes) {
-    button.addEventListener("click", () => void setMode(button.dataset.mode as Mode));
-  }
+  radioGroups.modes = wireRadioGroup(el.modes, { onSelect: (button) => void setMode(button.dataset.mode as Mode) });
   el.device.addEventListener("change", () => void setDevice(el.device.value === "" ? null : el.device.value));
   el.start.addEventListener("click", () => void toggleSession());
   el.restart.addEventListener("click", () => void restartEngine());
