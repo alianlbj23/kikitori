@@ -77,6 +77,14 @@ describe.each([
   it("shows the page focus ring at ≥ 3:1 on the page", () => {
     for (const s of surfaces) expect(contrast(theme["--focus"]!, theme[s]!), s).toBeGreaterThanOrEqual(3);
   });
+
+  it("keeps the grey of a subtitle still being recognised readable (≥ 4.5:1, X-15)", () => {
+    for (const s of surfaces) expect(contrast(theme["--nezumi"]!, theme[s]!), s).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("shows the checklist's ✓ at ≥ 3:1", () => {
+    for (const s of surfaces) expect(contrast(theme["--ok"]!, theme[s]!), s).toBeGreaterThanOrEqual(3);
+  });
 });
 
 describe("main.css uses the control tokens", () => {
@@ -109,6 +117,12 @@ describe("main.css uses the control tokens", () => {
     expect(main.match(/var\(--font-mincho\)/g)).toHaveLength(2);
     expect(rule(".start {")).not.toMatch(/letter-spacing:\s*0\.3em/);
     expect(main).toMatch(/:lang\(zh\) \.start,\n:lang\(ja\) \.start \{\n\s*letter-spacing:\s*0\.3em/);
+  });
+
+  it("draws a recognising tail in grey, not by fading the text (X-15)", () => {
+    expect(rule(".utt.is-partial .utt-unstable {")).toMatch(/color:\s*var\(--nezumi\)/);
+    expect(rule(".utt.is-partial .utt-unstable {")).not.toMatch(/opacity/);
+    expect(rule(".utt-tr {")).not.toMatch(/opacity/);
   });
 
   it("gives the rail its own focus ring colour", () => {

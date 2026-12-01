@@ -99,11 +99,11 @@ function round(n: number): number {
 const LEVEL_TEXT: Readonly<Record<LoadLevel, StringKey>> = {
   ok: "load.ok",
   tight: "load.tight",
-  over: "load.over",
+  over: "load.overShort",
   unknown: "load.unknown",
 };
 
-/** Key of the plain-words line under the bar. */
+/** Key of the level's plain words (「餘裕充足」「接近上限」「跟不上」), after the percentage. */
 export function loadTextKey(level: LoadLevel): StringKey {
   return LEVEL_TEXT[level];
 }
@@ -118,17 +118,28 @@ export function formatRtf(rtf: number): string {
   return rtf < 0.1 ? rtf.toFixed(2) : rtf.toFixed(1);
 }
 
-/** The small print: "顯示卡記憶體 6.1／11 GB・辨識速度 0.4 倍時間", with whichever part is known. */
-export function loadDetail(m: Pick<MetricsEvent, "gpu" | "rtf"> | null): string | null {
+/**
+ * The small print, one fact per line: the speed in plain words (「每 1 秒聲音要
+ * 0.78 秒辨識（小於 1 才跟得上）」, R13), the graphics card's memory, and what
+ * to do when it cannot keep up. Null when nothing is known yet.
+ */
+export function loadDetail(m: Pick<MetricsEvent, "gpu" | "rtf"> | null, level: LoadLevel = "unknown"): string | null {
   const gpu = m?.gpu ?? null;
   const rtf = m?.rtf ?? null;
-  const vram =
+  const lines = [
+    rtf === null ? null : t("load.speedPlain", { seconds: rtf.toFixed(2) }),
     gpu && gpu.vram_total_mb > 0
       ? t("load.vram", { used: formatGb(gpu.vram_used_mb), total: formatGb(gpu.vram_total_mb) })
-      : null;
-  const speed = rtf === null ? null : t("load.speed", { times: formatRtf(rtf) });
-  if (vram && speed) return t("load.detail", { vram, speed });
-  return vram ?? speed;
+      : null,
+    level === "over" ? t("load.overAdvice") : null,
+  ].filter((line): line is string => line !== null);
+  return lines.length ? lines.join("\n") : null;
+}
+
+/** The one line beside the bar: 「負荷 78%・接近上限」, or that nothing is measured yet. */
+export function loadLine(level: LoadLevel, percent: number | null): string {
+  if (percent === null) return t(loadTextKey("unknown"));
+  return t("load.line", { percent, level: t(loadTextKey(level)) });
 }
 
 export interface LoadState {
@@ -158,7 +169,9 @@ export interface LoadView {
   level: LoadLevel;
   /** 0–100, rounded; null when the level is unknown. */
   percent: number | null;
+  /** 「負荷 78%・接近上限」 (loadLine). */
   text: string;
+  /** Small print, one fact per line (loadDetail). */
   detail: string | null;
   /** SVG path of the chart (`loadPath`); "" before there is anything to draw. */
   path: string;
@@ -171,11 +184,12 @@ export const CHART_HEIGHT = 40;
 export function loadView(state: LoadState): LoadView {
   const level = loadLevel(state.last);
   const fraction = loadFraction(state.last);
+  const percent = fraction === null ? null : Math.round(fraction * 100);
   return {
     level,
-    percent: fraction === null ? null : Math.round(fraction * 100),
-    text: t(loadTextKey(level)),
-    detail: loadDetail(state.last),
+    percent,
+    text: loadLine(level, percent),
+    detail: loadDetail(state.last, level),
     path: loadPath(state.history, CHART_WIDTH, CHART_HEIGHT),
   };
 }

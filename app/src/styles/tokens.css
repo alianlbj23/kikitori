@@ -22,6 +22,8 @@
   --beni: #b3344a;
   --beni-soft: #f7e3e7;
   --focus: #2f6fe0;
+  /* A finished step (the ready-to-start checklist's ✓). */
+  --ok: #2b7a4d;
 
   --on-ai: #e8ecf7;
   --on-ai-dim: #a9b3d1;
@@ -76,6 +78,7 @@
     --beni: #e06a7e;
     --beni-soft: #3d1f27;
     --focus: #79a4ff;
+    --ok: #7fd6a2;
     /* --ai (#1b2547) on --usuai is only 1.18:1, so the primary button gets its own blue. */
     --primary-bg: #4263eb;
     --primary-bg-hover: #3b5bdb;

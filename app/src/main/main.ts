@@ -81,7 +81,6 @@ import {
   type UiLocalePreference,
 } from "../lib/i18n";
 import {
-  AUTO_LANGUAGE,
   filterLanguageOptions,
   languageFormFromSettings,
   languageOptions,
@@ -173,7 +172,9 @@ import {
   computeRole,
   digitsInputError,
   formatHostPort,
+  hostInfoActions,
   hostInfoErrorText,
+  hostInfoShortError,
   hostSummary,
   isPairDialogFinished,
   listenHostOptions,
@@ -217,13 +218,9 @@ import {
   FirstRunGate,
   dismissedWith,
   missingModels,
-  missingModelsView,
-  missingNoticeMode,
-  missingShownByStartPanel,
   offerText,
   runFirstRun,
   shouldOfferRecommendation,
-  type MissingModel,
 } from "../lib/recommend";
 import {
   COMPUTE_TYPES,
@@ -312,7 +309,20 @@ import {
   updateOfferNotice,
   updateProgressText,
 } from "../lib/notice-catalog";
-import { NoticeStore, msg, raw, type NoticeAction, type NoticeInput, type NoticeText } from "../lib/notices";
+import {
+  NoticeStore,
+  msg,
+  raw,
+  resolveText,
+  type NoticeAction,
+  type NoticeInput,
+  type NoticeText,
+} from "../lib/notices";
+import { deviceMenuView, modeNoteText, railSummary, scrollHints, sessionInfoPreview } from "../lib/rail";
+import { readyChecklist, type ChecklistAction, type ChecklistRow } from "../lib/ready-checklist";
+import { platformOf, shortcutNoteView } from "../lib/shortcuts";
+import { ClearUndo, mergeLogs } from "../lib/transcript-clear";
+import { NewLinesTracker, nearBottom, panelAlign, showsLanguageTags } from "../lib/transcript-view";
 import {
   interruptedByBridge,
   interruptedByStatus,
@@ -334,6 +344,11 @@ import { asCommandError } from "../lib/validate";
 import { checkForUpdate, type UpdateUi } from "./updater";
 
 const TRANSCRIPT_MAX_LINES = 300;
+/**
+ * This computer's platform: how the shortcut note writes the keys (Ctrl+Alt or ⌃⌥, lib/shortcuts.ts)
+ * and which firewall question the rail prepares the user for (R8).
+ */
+const PLATFORM = platformOf(navigator.userAgent);
 /** Pause after the last keystroke before asking the engine to check the combination. */
 const CHECK_DEBOUNCE_MS = 350;
 const GPU_RUNTIME_ID = "gpu-runtime";
@@ -373,8 +388,8 @@ interface State {
   closedOffers: Set<string>;
   /** The GPU acceleration reminder was closed during this launch (lib/gpu-reminder.ts). */
   gpuReminderClosed: boolean;
-  /** Models the missing-models notice is about (null when it is not shown). */
-  missing: MissingModel[] | null;
+  /** What the first run chose ("已依這台電腦套用…"), shown under the ready-to-start checklist; null otherwise. */
+  firstRunSummary: NoticeText | null;
   /** Interface language preference shown in the settings page menu. */
   uiLocale: UiLocalePreference;
   /** A language chosen while the engine was not ready; saved once it is. */
@@ -545,7 +560,7 @@ const state: State = {
   preview: null,
   closedOffers: new Set(),
   gpuReminderClosed: false,
-  missing: null,
+  firstRunSummary: null,
   uiLocale: "system",
   uiLocaleUnsaved: false,
   languages: null,
@@ -611,6 +626,26 @@ const radioGroups: { modes?: RadioGroup; compute?: RadioGroup } = {};
 
 const el = {
   modes: Array.from(document.querySelectorAll<HTMLButtonElement>(".mode")),
+  railScroll: byId("rail-scroll"),
+  railSummary: byId("rail-summary"),
+  railSummaryLines: byId("rail-summary-lines"),
+  railLocked: byId("rail-locked"),
+  computeFirewall: byId("compute-firewall"),
+  sessionInfoPreview: byId("session-info-preview"),
+  transcriptPage: byId("page-transcript"),
+  transcriptHeading: byId("transcript-heading"),
+  glossaryHint: byId("glossary-hint"),
+  shortcutSummary: byId("shortcut-summary"),
+  shortcutList: byId("shortcut-list"),
+  shortcutProblem: byId("shortcut-problem"),
+  transcriptCleared: byId("transcript-cleared"),
+  transcriptClearedText: byId("transcript-cleared-text"),
+  transcriptUndo: byId<HTMLButtonElement>("transcript-undo"),
+  emptyTitle: byId("empty-title"),
+  emptyBody: byId("empty-body"),
+  readyList: byId("ready-list"),
+  readyFirstRun: byId("ready-first-run"),
+  newLines: byId<HTMLButtonElement>("transcript-new-lines"),
   modeNotes: {
     media: document.querySelector<HTMLElement>('[data-mode-note="media"]'),
     interpret: document.querySelector<HTMLElement>('[data-mode-note="interpret"]'),
@@ -643,7 +678,6 @@ const el = {
   statusDot: byId("status-dot"),
   statusLabel: byId("status-label"),
   statusDetail: byId("status-detail"),
-  restart: byId<HTMLButtonElement>("restart-engine"),
   notices: byId("notices"),
   pages: {
     transcript: byId("page-transcript"),
@@ -699,6 +733,7 @@ const el = {
   languagesSave: byId<HTMLButtonElement>("languages-save"),
   languagesStatus: byId("languages-status"),
   shortcutNote: byId("shortcut-note"),
+  content: document.querySelector<HTMLElement>(".content") ?? document.body,
   resetOverlay: byId<HTMLButtonElement>("reset-overlay"),
   oOrigScale: byId("o-orig-scale"),
   sessionInfo: byId<HTMLTextAreaElement>("session-info"),
@@ -886,10 +921,18 @@ function engineReady(): boolean {
 }
 
 /** Auto-save waits for the engine's "idle" (or 2 s) so a final sent after Stop is included. */
-const sessionEnd = new SessionEndSave(() => void autoSaveTranscript(), {
+const sessionEnd = new SessionEndSave(() => saveAtSessionEnd(), {
   set: (run, ms) => window.setTimeout(run, ms),
   clear: (handle) => window.clearTimeout(handle),
 });
+
+/**
+ * The end-of-session auto-save. Right after 「清除整份紀錄」 it waits until the
+ * clear can no longer be undone, so it never locks in the emptied log (T3).
+ */
+function saveAtSessionEnd(): void {
+  if (!clearUndo.deferSave(() => void autoSaveTranscript())) void autoSaveTranscript();
+}
 
 /**
  * Every change of the session state goes through here, so the end of a
@@ -966,7 +1009,7 @@ function renderStatus(): void {
   const showDetail = phase === "failed" || phase === "restarting" || phase === "stopped";
   el.statusDetail.hidden = !(showDetail && state.bridge?.detail);
   el.statusDetail.textContent = showDetail ? (state.bridge?.detail ?? "") : "";
-  el.restart.hidden = !(phase === "failed" || phase === "stopped");
+  // 重新啟動引擎 is the start note's button (lib/start-readiness.ts engine_failed): one in the rail, not two.
 
   const ready = engineReady();
   // While models are downloaded for a start, the start happens by itself.
@@ -991,6 +1034,7 @@ function renderStatus(): void {
   el.device.disabled = sessionActive() || state.busy || !ready;
   renderComputeRail();
   renderSessionHealth();
+  renderTranscriptEmpty();
 
   const info = state.bridge?.info;
   el.aboutEngine.textContent = info
@@ -1148,7 +1192,10 @@ async function startAgain(): Promise<void> {
 
 /** 「沒有聽到聲音」 in the transcript (lib/metrics.ts no_audio); it goes away by itself once there is sound. */
 function renderNoAudio(show: boolean): void {
+  if (el.noAudio.hidden === !show) return;
   el.noAudio.hidden = !show;
+  // 「正在聆聽…」 gives way to 「沒有聽到聲音」 instead of saying the opposite next to it.
+  renderTranscriptEmpty();
 }
 
 /**
@@ -1162,43 +1209,30 @@ async function changeSoundSource(): Promise<void> {
 
 function renderModeNotes(): void {
   const s = state.settings ?? DEFAULT_SETTINGS;
-  const original = !s.translation.enabled;
-  const target = languageName(s.target_language);
-  if (el.modeNotes.media) {
-    const auto = s.source_language === AUTO_LANGUAGE;
-    const source = auto ? t("language.auto") : languageName(s.source_language);
-    el.modeNotes.media.textContent = original
-      ? t("mode.media.noteOriginal", { source })
-      : auto
-        ? t("mode.media.noteAuto", { target })
-        : t("mode.media.note", { source, target });
-  }
-  if (el.modeNotes.interpret) {
-    const params = { own: target, partner: languageName(s.partner_language) };
-    el.modeNotes.interpret.textContent = original
-      ? t("mode.interpret.noteOriginal", params)
-      : t("mode.interpret.note", params);
-  }
+  if (el.modeNotes.media) el.modeNotes.media.textContent = modeNoteText("media", s);
+  if (el.modeNotes.interpret) el.modeNotes.interpret.textContent = modeNoteText("interpret", s);
+  // The checklist's language row says the same.
+  renderTranscriptEmpty();
 }
 
 function renderDevices(): void {
   const kind = state.mode === "media" ? "loopback" : "microphone";
   const list = state.devices.filter((d) => d.kind === kind);
   const selected = state.mode === "media" ? state.settings?.media_device_id : state.settings?.interpret_device_id;
-  const fallback = list.find((d) => d.is_default);
-  const options = [
-    h("option", { value: "" }, fallback ? t("device.defaultNamed", { name: fallback.name }) : t("device.systemDefault")),
-    ...list.map((d) => h("option", { value: d.id }, d.name)),
-  ];
+  // X-13: the default entry carries the device's own name; 「使用系統預設的裝置」 moved to the hint.
+  const view = deviceMenuView(state.mode, state.devices, selected);
+  const options = [h("option", { value: "" }, view.defaultLabel), ...list.map((d) => h("option", { value: d.id }, d.name))];
   replace(el.device, ...options);
   const known = list.some((d) => d.id === selected);
   el.device.value = selected && known ? selected : "";
-  el.deviceHint.textContent =
-    selected && !known
-      ? t("device.hint.missing")
-      : state.mode === "media"
-        ? t("device.hint.media")
-        : t("device.hint.interpret");
+  el.deviceHint.textContent = view.hint;
+  // The 171 px menu cuts long names off: the whole name on hover.
+  el.device.title = deviceName();
+}
+
+/** The sound source the menu shows (its option text). */
+function deviceName(): string {
+  return el.device.selectedOptions[0]?.textContent ?? "";
 }
 
 async function setMode(mode: Mode): Promise<void> {
@@ -1294,9 +1328,16 @@ function fillSessionInfo(settings: Settings): void {
   el.sessionInfo.value = settings.translation.session_info;
   // Open the block when there is something in it, so it is not forgotten between streams.
   if (settings.translation.session_info !== "") el.sessionInfoBlock.open = true;
+  renderSessionInfoPreview();
+}
+
+/** The closed 「本場資訊」 heading says what is in it: 「未填」 or its first words (R15). */
+function renderSessionInfoPreview(): void {
+  setIfChanged(el.sessionInfoPreview, "textContent", sessionInfoPreview(el.sessionInfo.value));
 }
 
 function onSessionInfoInput(): void {
+  renderSessionInfoPreview();
   sessionInfoDirty = true;
   el.sessionInfoStatus.textContent = "";
   window.clearTimeout(sessionInfoTimer);
@@ -1323,8 +1364,10 @@ async function saveSessionInfo(): Promise<void> {
 async function startSession(): Promise<void> {
   await saveSessionInfo();
   const deviceId = el.device.value === "" ? null : el.device.value;
-  // A previous session still waiting for its last final is saved before its log is reset.
+  // A previous session still waiting for its last final is saved before its log is reset; a clear that
+  // could still be undone is kept (its auto-save, if it waited, runs now with what is left).
   sessionEnd.flush();
+  clearUndo.keepClear();
   await runSessionStart({
     request: () => api.sessionStart(state.mode, deviceId),
     seen: statusSeen,
@@ -1380,7 +1423,7 @@ const startFlow = new StartDownloads({
     renderStartDownloads();
     renderStatus();
     renderTranslationGuide();
-    renderMissingNotice();
+    renderTranscriptEmpty();
   },
 });
 
@@ -1441,7 +1484,9 @@ function updateLineElement(li: HTMLLIElement, line: SubtitleLine): void {
       target: languageName(line.targetLanguage),
     }),
   );
-  const [voice, orig, tr] = text.children as unknown as [HTMLButtonElement, HTMLElement, HTMLElement];
+  const [voice, orig, tr, partial] = text.children as unknown as [HTMLButtonElement, HTMLElement, HTMLElement, HTMLElement];
+  // X-15: the yellow edge and the grey tail are not read out; this is.
+  setIfChanged(partial, "textContent", line.isFinal ? "" : t("transcript.partial"));
   // Media mode speaker labels (speaker-labels.md): on every row, like the interpret chip; click to rename.
   const voiceText = line.voice === null ? "" : speakerName(line.voice);
   voice.hidden = line.voice === null;
@@ -1505,13 +1550,22 @@ function newLineElement(): HTMLLIElement {
       h("button", { type: "button", class: "utt-voice", hidden: true }),
       h("p", { class: "utt-orig", dir: "auto" }, h("span", { class: "utt-stable" }), h("span", { class: "utt-unstable" })),
       h("p", { class: "utt-tr", dir: "auto" }, h("span", { class: "utt-stable" }), h("span", { class: "utt-unstable" })),
+      h("span", { class: "visually-hidden" }),
     ),
   );
 }
 
+/** Rows that arrived while the user read further up (T8, lib/transcript-view.ts). */
+const newLines = new NewLinesTracker();
+
+/** The log follows new rows: the user is at the bottom (or was, when they left the page). */
+function followingTranscript(): boolean {
+  if (state.page !== "transcript") return pageScroll.transcript === undefined || pageScroll.transcript === "bottom";
+  return nearBottom(el.content);
+}
+
 function renderTranscript(): void {
-  const scroller = el.transcript.closest(".content");
-  const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80 : false;
+  const following = followingTranscript();
   const keep = new Set<number>();
   let previous: HTMLLIElement | null = null;
   for (const line of state.subtitles.lines) {
@@ -1541,10 +1595,260 @@ function renderTranscript(): void {
     setIfChanged(transcriptBreak, "textContent", t("transcript.break"));
     if (el.transcript.lastElementChild !== transcriptBreak) el.transcript.appendChild(transcriptBreak);
   } else transcriptBreak.remove();
-  // In the serve role the 運算主機 panel takes the empty hint's place.
-  el.transcriptEmpty.hidden = state.subtitles.lines.length > 0 || computeRole(computeSettings()) === "serve";
-  if (nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
+  // T20: each row's language tag only when the log mixes languages.
+  el.transcript.classList.toggle("one-language", !showsLanguageTags(state.subtitles.lines));
+  // Once there are rows the sticky header drops its explanation, leaving more room for them (T8).
+  setIfChanged(el.transcriptPage.dataset, "hasLines", String(state.subtitles.lines.length > 0));
+  renderTranscriptEmpty();
+  if (following && state.page === "transcript") el.content.scrollTop = el.content.scrollHeight;
+  newLines.update(
+    state.subtitles.lines.map((l) => l.utteranceId),
+    following,
+  );
+  renderNewLines();
+  el.clear.disabled = state.subtitles.lines.length === 0 && state.exportLog.lines.length === 0;
   renderExport();
+}
+
+/** 「↓ 有 N 句新字幕」 while the user reads further up (T8). */
+function renderNewLines(): void {
+  const count = newLines.unseen;
+  el.newLines.hidden = count === 0;
+  if (count > 0) setIfChanged(el.newLines, "textContent", tp("transcript.newLines", count));
+}
+
+function jumpToNewest(): void {
+  // The button hides itself: keep the keyboard on the page (the sticky heading) instead of <body>.
+  if (document.activeElement === el.newLines) el.transcriptHeading.focus({ preventScroll: true });
+  el.content.scrollTop = el.content.scrollHeight;
+  newLines.caughtUp();
+  renderNewLines();
+}
+
+/**
+ * What the transcript area says without subtitles (T2, PLAN 修訂・新增): loading,
+ * listening, or before a session the ready-to-start checklist. In the serve
+ * role the 運算主機 panel takes its place; 「沒有聽到聲音」 replaces the
+ * listening line rather than repeating it.
+ */
+function renderTranscriptEmpty(): void {
+  const serving = computeRole(computeSettings()) === "serve";
+  const show = !serving && state.subtitles.lines.length === 0 && el.noAudio.hidden;
+  el.transcriptEmpty.hidden = !show;
+  if (!show) return;
+  const loading = state.sessionState === "loading";
+  const running = state.sessionState === "running";
+  if (loading || running) {
+    setIfChanged(el.emptyTitle, "textContent", t(running ? "ready.listening" : "ready.loading"));
+    setIfChanged(el.emptyBody, "textContent", t(running ? "ready.listeningBody" : "ready.loadingBody"));
+    el.emptyBody.hidden = false;
+    el.readyList.hidden = true;
+    el.readyFirstRun.hidden = true;
+    return;
+  }
+  setIfChanged(el.emptyTitle, "textContent", t("ready.title"));
+  el.emptyBody.hidden = true;
+  el.readyList.hidden = false;
+  renderReadyChecklist();
+  renderFirstRunSummary();
+}
+
+/** The checklist rows as last drawn, so a redraw with the same rows keeps the buttons (and focus). */
+let drawnChecklist = "";
+
+function renderReadyChecklist(): void {
+  if (el.readyList.hidden) return;
+  const rows = readyChecklist({
+    mode: state.mode,
+    settings: state.settings,
+    asrModels: state.models?.asr ?? null,
+    translationModels: state.models?.translation.models ?? null,
+    downloads: state.downloads,
+    server: state.models?.translation.server ?? state.hardware?.hardware.translation_server ?? null,
+    serverUnreachable: currentGuide() !== null,
+    hostInfoCode: state.hostInfo.code,
+    readiness: currentStartReadiness(),
+  });
+  const signature = JSON.stringify([getLocale(), engineReady(), rows]);
+  if (signature === drawnChecklist) return;
+  drawnChecklist = signature;
+  // A redraw (a download's progress, the row turning busy) replaces the buttons: the keyboard stays with the
+  // same button when it is still there, otherwise on the checklist's title, never on <body>.
+  const focused = document.activeElement;
+  const had = focused instanceof HTMLElement && el.readyList.contains(focused) ? focused.dataset.action : undefined;
+  const hadRow = had ? focused?.closest<HTMLElement>("li")?.dataset.id : undefined;
+  replace(el.readyList, ...rows.map(checklistRow));
+  if (had === undefined) return;
+  const again = el.readyList.querySelector<HTMLButtonElement>(`li[data-id="${hadRow}"] button[data-action="${had}"]`);
+  if (again && !again.disabled) again.focus();
+  else el.emptyTitle.focus();
+}
+
+const CHECKLIST_MARK: Readonly<Record<ChecklistRow["state"], string>> = {
+  done: "✓",
+  todo: "→",
+  busy: "…",
+  error: "✗",
+  off: "–",
+};
+
+/** The marks are aria-hidden: each row says its state in words for screen readers. */
+const CHECKLIST_STATE: Readonly<Record<ChecklistRow["state"], StringKey>> = {
+  done: "ready.state.done",
+  todo: "ready.state.todo",
+  busy: "ready.state.busy",
+  error: "ready.state.error",
+  off: "ready.state.off",
+};
+
+const CHECKLIST_LABEL: Readonly<Record<ChecklistAction, StringKey>> = {
+  change_languages: "ready.changeLanguages",
+  download_models: "ready.download",
+  use_local: "remote.useLocal",
+  refresh_host: "host.refresh",
+  install_ollama: "guide.install",
+  original_only: "guide.originalOnly",
+  start: "start.start",
+  restart_engine: "engine.restart",
+  open_remote_settings: "compute.goSettings",
+  pair: "start.action.pair",
+};
+
+function checklistRow(row: ChecklistRow): HTMLLIElement {
+  const buttons = row.actions.map((action) => {
+    const label = action === "download_models" && row.state === "error" ? t("common.redownload") : t(CHECKLIST_LABEL[action]);
+    const button = h(
+      "button",
+      { type: "button", class: action === "start" ? "primary" : "ghost", "data-action": action },
+      label,
+    );
+    // 開始 explains itself when it cannot start (startAgain); the others need the engine.
+    if (action !== "start" && action !== "restart_engine") button.disabled = !engineReady();
+    button.addEventListener("click", () => runChecklistAction(action));
+    return button;
+  });
+  return h(
+    "li",
+    { "data-id": row.id, "data-state": row.state },
+    h("span", { class: "ready-mark", "aria-hidden": "true" }, CHECKLIST_MARK[row.state]),
+    h(
+      "div",
+      { class: "ready-body" },
+      h("span", { class: "ready-text" }, h("span", { class: "visually-hidden" }, `${t(CHECKLIST_STATE[row.state])}: `), row.text),
+      row.detail ? h("span", { class: "ready-detail" }, row.detail) : null,
+      buttons.length ? h("div", { class: "ready-actions" }, ...buttons) : null,
+    ),
+  );
+}
+
+function runChecklistAction(action: ChecklistAction): void {
+  switch (action) {
+    case "change_languages":
+      void openLanguageSettings();
+      break;
+    case "download_models":
+      downloadMissingModels();
+      break;
+    case "use_local":
+      void setComputeRole("local");
+      break;
+    case "refresh_host":
+      void refreshHostInfo();
+      break;
+    case "install_ollama":
+      void openOllamaDownload();
+      break;
+    case "original_only":
+      void changeShowTranslation(false);
+      break;
+    case "start":
+      void startAgain();
+      break;
+    case "restart_engine":
+      void restartEngine();
+      break;
+    case "open_remote_settings":
+      void openRemoteSettings();
+      break;
+    case "pair":
+      void startClientPairing();
+      break;
+  }
+}
+
+/** What the first run chose, under the checklist instead of a notice on top of it (PLAN 修訂). */
+function renderFirstRunSummary(): void {
+  const summary = state.firstRunSummary;
+  el.readyFirstRun.hidden = summary === null;
+  if (!summary) return;
+  const text = resolveText(summary);
+  if (el.readyFirstRun.dataset.text === `${getLocale()}|${text}`) return;
+  el.readyFirstRun.dataset.text = `${getLocale()}|${text}`;
+  const review = h("button", { type: "button", class: "link-button" }, t("firstRun.review"));
+  review.addEventListener("click", () => void showPage("models"));
+  replace(el.readyFirstRun, text, review);
+}
+
+/** 「更改語言」: the settings page's language section. */
+async function openLanguageSettings(): Promise<void> {
+  await showPage("settings");
+  revealInPage(el.languagesForm);
+  el.langSelects.source.focus({ preventScroll: true });
+}
+
+/**
+ * Brings a section into view: opens every collapsed <details> around it
+ * first (the settings page folds some sections), then scrolls it to the top.
+ */
+function revealInPage(target: HTMLElement): void {
+  for (let d = target.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+  target.scrollIntoView({ block: "start" });
+}
+
+// ---------------------------------------------------------------- 清除整份紀錄 (T3)
+
+/** Undo of the last 「清除整份紀錄」 (lib/transcript-clear.ts). */
+const clearUndo = new ClearUndo(
+  {
+    set: (run, ms) => window.setTimeout(run, ms),
+    clear: (handle) => window.clearTimeout(handle),
+  },
+  () => renderCleared(),
+);
+
+function clearTranscript(): void {
+  if (state.subtitles.lines.length === 0 && state.exportLog.lines.length === 0) return;
+  clearUndo.start({ subtitles: state.subtitles, exportLog: state.exportLog });
+  state.subtitles = emptySubtitles(state.subtitles.sessionId);
+  // Export follows the log: what was cleared is not exported (or auto-saved) later, unless it is undone.
+  state.exportLog = emptySubtitles(state.exportLog.sessionId);
+  renderTranscript();
+  // The button may now be unavailable: the keyboard goes to 復原.
+  el.transcriptUndo.focus();
+}
+
+/** 「復原」: the cleared lines come back, merged with any that arrived since. */
+function undoClear(): void {
+  const cleared = clearUndo.undo();
+  if (!cleared) return;
+  state.subtitles = mergeLogs(cleared.subtitles, state.subtitles, TRANSCRIPT_MAX_LINES);
+  state.exportLog = mergeLogs(cleared.exportLog, state.exportLog, EXPORT_MAX_LINES);
+  renderTranscript();
+  el.clear.focus();
+  // A session that ended meanwhile saves the restored log now.
+  clearUndo.runDeferredSave();
+}
+
+function renderCleared(): void {
+  // Read before hiding: the browser may move focus away from a hidden button at any point after.
+  const hadFocus = document.activeElement === el.transcriptUndo;
+  el.transcriptCleared.hidden = !clearUndo.pending;
+  if (clearUndo.pending) {
+    setIfChanged(el.transcriptClearedText, "textContent", tp("ready.cleared", clearUndo.clearedLines));
+  } else if (hadFocus) {
+    // The window ran out under the keyboard: keep it on the page.
+    el.transcriptHeading.focus();
+  }
 }
 
 // ---------------------------------------------------------------- transcript export
@@ -1684,34 +1988,15 @@ function renderOverlay(): void {
   const o = state.overlay;
   el.overlayVisible.checked = o?.visible ?? false;
   el.overlayClick.checked = o?.click_through ?? false;
-  if (!o) {
-    el.shortcutNote.textContent = "";
-    return;
-  }
-  const label = (raw: string) => raw.replace("CommandOrControl", t("transcript.shortcutCtrl"));
-  const keys = label(o.shortcut);
-  const lines = [o.shortcut_registered ? t("transcript.shortcutOn", { keys }) : t("transcript.shortcutTaken", { keys })];
-  for (const s of o.shortcuts) {
-    if (s.action === "click_through") continue;
-    const text = SHORTCUT_TEXT[s.action];
-    const actionKeys = label(s.keys);
-    lines.push(
-      s.registered
-        ? t(text.on, { keys: actionKeys })
-        : t("transcript.shortcutActionTaken", { keys: actionKeys, action: t(text.action) }),
-    );
-  }
-  replace(el.shortcutNote, ...lines.flatMap((line, i) => (i === 0 ? [line] : [h("br"), line])));
+  // T6: one line, the full list folded, and every problem in one more line; keys as this platform writes them.
+  const view = shortcutNoteView(o, PLATFORM);
+  el.shortcutNote.hidden = view === null;
+  if (!view) return;
+  setIfChanged(el.shortcutSummary, "textContent", view.summary);
+  replace(el.shortcutList, ...view.items.map((item) => h("li", {}, item)));
+  el.shortcutProblem.hidden = view.problem === null;
+  setIfChanged(el.shortcutProblem, "textContent", view.problem ?? "");
 }
-
-/** How each shortcut (except click-through) is described under the transcript. */
-const SHORTCUT_TEXT: Readonly<Record<Exclude<ShortcutAction, "click_through">, { on: StringKey; action: StringKey }>> = {
-  toggle_translation: { on: "transcript.shortcutTranslation", action: "shortcut.toggleTranslation" },
-  clear_subtitles: { on: "transcript.shortcutClear", action: "shortcut.clearSubtitles" },
-  say_again: { on: "transcript.shortcutSayAgain", action: "shortcut.sayAgain" },
-  pause_subtitles: { on: "transcript.shortcutPause", action: "shortcut.pauseSubtitles" },
-  show_history: { on: "transcript.shortcutHistory", action: "shortcut.showHistory" },
-};
 
 /** A global shortcut handled here (Rust forwards it; see lib.rs `run_shortcut`). */
 function onShortcut(action: ShortcutAction): void {
@@ -2113,7 +2398,9 @@ function renderSpeakerSelect(): void {
   el.speakersSelect.value = view.value;
   el.speakersSelect.disabled = view.disabled;
   const size = state.models?.speaker_model?.download_bytes ?? null;
-  setIfChanged(el.speakersHelp, "textContent", t("settings.speakersHelp", { size: formatBytes(size) }));
+  // R12: one line in the rail (data-i18n); the whole explanation on hover and for screen readers.
+  setIfChanged(el.speakersHelp, "title", t("settings.speakersHelp", { size: formatBytes(size) }));
+  setIfChanged(el.speakersSelect, "title", t("settings.speakersHelp", { size: formatBytes(size) }));
   if (!view.status) {
     replace(el.speakersStatus);
     el.speakersStatus.hidden = true;
@@ -2493,14 +2780,15 @@ async function firstRunFlow(): Promise<void> {
       case "applied":
         state.hardware = outcome.report;
         showAppliedSettings(outcome.applied, false);
-        // lib/recommend.ts builds this sentence; WP1d replaces it with the ready-to-start checklist.
-        notices.add({ kind: "confirm", key: NOTICE_KEYS.firstRun, autoDismiss: false, text: raw(outcome.notice), actions: [reviewAction] });
+        // Not a notice any more (PLAN 修訂・新增): the checklist says what is still needed, and this line
+        // under it what was chosen, in the current language (a lazy text, redrawn on a language switch).
+        state.firstRunSummary = outcome.notice;
         await offerMissingModels();
         break;
       case "kept_defaults":
         if (outcome.report) state.hardware = outcome.report;
         renderHardware();
-        notices.add({ kind: "error", key: NOTICE_KEYS.firstRun, text: raw(outcome.notice), actions: [reviewAction] });
+        notices.add({ kind: "error", key: NOTICE_KEYS.firstRun, text: outcome.notice, actions: [reviewAction] });
         // A timed-out apply may still have been written: show what is saved.
         await reloadSettings();
         break;
@@ -2644,11 +2932,8 @@ async function dismissOffer(fingerprint: string): Promise<void> {
  */
 async function offerMissingModels(): Promise<boolean> {
   if (!state.settings || !engineReady()) return false;
-  if (!needsLocalModels(state.settings.compute)) {
-    // Remote compute: the models are on the compute host, so none is missing here.
-    forgetMissingModels();
-    return false;
-  }
+  // Remote compute: the models are on the compute host, so none is missing here.
+  if (!needsLocalModels(state.settings.compute)) return false;
   try {
     state.models = await api.modelsList();
   } catch (e) {
@@ -2656,12 +2941,9 @@ async function offerMissingModels(): Promise<boolean> {
     return false;
   }
   renderModels();
-  const missing = missingModels(state.settings.asr, state.models.asr);
-  state.missing = missing.length ? missing : null;
-  // An earlier prompt may be about models no longer chosen.
-  if (!state.missing) notices.removeByKey(NOTICE_KEYS.missing);
-  renderMissingNotice();
-  return missing.length > 0;
+  // The checklist's model row offers the download (lib/ready-checklist.ts), not a notice.
+  renderTranscriptEmpty();
+  return missingModels(state.settings.asr, state.models.asr).length > 0;
 }
 
 /**
@@ -2682,52 +2964,14 @@ async function downloadMissingThenStart(): Promise<boolean> {
   return items.length > 0;
 }
 
-/** The start panel showed the missing models' downloads when the notice was last rendered. */
-let missingInStartPanel = false;
-
-function renderMissingNotice(): void {
-  if (!state.missing) return;
-  const view = missingModelsView(state.missing, state.models?.asr ?? null, state.downloads);
-  const inPanel = missingShownByStartPanel(state.missing, (id) => startFlow.tracks("asr", id));
-  const mode = missingNoticeMode(view.state, inPanel, missingInStartPanel);
-  missingInStartPanel = inPanel;
-  if (mode !== "notice") {
-    // One progress display is enough: the start panel's (lib/recommend.ts missingNoticeMode).
-    notices.removeByKey(NOTICE_KEYS.missing);
-    if (mode === "forget") state.missing = null;
-    return;
-  }
-  // lib/recommend.ts builds the text in the current language; onLocaleChanged runs this again.
-  if (notices.byKey(NOTICE_KEYS.missing)?.tag === view.state) {
-    // Progress updates only change the text; the buttons (and focus) stay in place.
-    notices.update(NOTICE_KEYS.missing, { text: raw(view.text) });
-    return;
-  }
-  const actions: NoticeAction[] = [];
-  if (view.state === "offer") actions.push({ id: "download", label: msg("missing.download"), run: downloadMissingModels });
-  if (view.state === "failed") actions.push({ id: "redownload", label: msg("common.redownload"), run: downloadMissingModels });
-  notices.add({
-    kind: view.state === "failed" ? "error" : "confirm",
-    key: NOTICE_KEYS.missing,
-    tag: view.state,
-    // Asking for a download or showing its progress waits to be read; only "ready" closes by itself.
-    autoDismiss: view.state === "done",
-    text: raw(view.text),
-    actions,
-    onClose: () => {
-      state.missing = null;
-    },
-  });
-  if (view.state === "done") state.missing = null;
-}
-
+/** The checklist's 「下載」: the chosen speech models that are not downloaded (and not on their way). */
 function downloadMissingModels(): void {
-  for (const m of state.missing ?? []) {
-    const known = state.models?.asr.find((x) => x.id === m.id);
-    if (known?.downloaded || state.downloads.get(m.id)?.state === "downloading") continue;
+  if (!state.settings || !state.models) return;
+  for (const m of missingModels(state.settings.asr, state.models.asr)) {
+    if (state.downloads.get(m.id)?.state === "downloading") continue;
     void downloadModel(m.id);
   }
-  renderMissingNotice();
+  renderTranscriptEmpty();
 }
 
 // ---------------------------------------------------------------- models page: GPU runtime
@@ -2935,7 +3179,7 @@ async function deleteModel(model: AsrModel): Promise<void> {
     reportError("error.readModels", e);
   }
   renderModels();
-  renderMissingNotice();
+  renderTranscriptEmpty();
 }
 
 function downloadCell(model: AsrModel): HTMLElement {
@@ -2980,6 +3224,8 @@ function memoryCell(cpu: number | null, gpu: number | null): string {
 }
 
 function renderModels(): void {
+  // The checklist's model row reads the same list and the saved combination.
+  renderTranscriptEmpty();
   const m = state.models;
   const s = state.settings;
   renderModelsRemote();
@@ -3133,7 +3379,7 @@ async function recheckTranslationServer(): Promise<void> {
   try {
     state.models = await api.modelsList();
     renderModels();
-    renderMissingNotice();
+    renderTranscriptEmpty();
   } catch (e) {
     reportError("error.readModels", e);
   } finally {
@@ -3154,7 +3400,7 @@ async function loadModels(): Promise<void> {
   el.modelsRefresh.disabled = false;
   renderHardware();
   renderModels();
-  renderMissingNotice();
+  renderTranscriptEmpty();
   scheduleCheck(0);
 }
 
@@ -3170,7 +3416,7 @@ async function downloadModel(id: string): Promise<void> {
     }
     state.downloads.delete(id);
     renderModels();
-    renderMissingNotice();
+    renderTranscriptEmpty();
     reportError("error.downloadModel", e, { model: id });
   }
 }
@@ -3722,21 +3968,35 @@ function onTranscriptSelection(): void {
   const current = selectedOriginal();
   if (current) transcriptSelection = current;
   else if (document.activeElement !== el.addToGlossary) transcriptSelection = null;
-  el.addToGlossary.disabled = transcriptSelection === null;
+  // aria-disabled, not disabled: pressing it without a selection says what to do (T17).
+  if (transcriptSelection) {
+    el.addToGlossary.removeAttribute("aria-disabled");
+    el.glossaryHint.hidden = true;
+  } else el.addToGlossary.setAttribute("aria-disabled", "true");
 }
+
+let glossaryHintTimer: number | undefined;
 
 /** Opens the glossary with a new row for the selected words (G4); the user fills in the translation. */
 function addSelectionToGlossary(): void {
   const picked = transcriptSelection;
-  if (!picked) return;
+  if (!picked || isAriaDisabled(el.addToGlossary)) {
+    // T17: why it waits, next to the button, for a few seconds.
+    el.glossaryHint.hidden = false;
+    window.clearTimeout(glossaryHintTimer);
+    glossaryHintTimer = window.setTimeout(() => (el.glossaryHint.hidden = true), 6000);
+    return;
+  }
   const source = Array.from(picked.text).slice(0, GLOSSARY_MAX_SOURCE_CHARS).join("");
   const language = state.languages?.some((l) => l.code === picked.targetLanguage) ? picked.targetLanguage : null;
   const [row] = toGlossaryRows([{ source, target: "", target_language: language }]);
   if (!row) return;
   state.glossary.rows.push(row);
+  // T11: its empty translation is not an error until the user has typed in it or saves.
+  freshGlossaryRows.add(row.id);
   state.glossary.engineError = null;
   markGlossaryEdited();
-  showPage("settings");
+  void showPage("settings");
   renderGlossary();
   const target = el.glossaryRows.querySelector<HTMLInputElement>(`tr[data-row="${row.id}"] [data-field="target"]`);
   target?.scrollIntoView({ block: "center" });
@@ -4108,11 +4368,6 @@ function computeSettings(): ComputeSettings {
   return state.settings?.compute ?? DEFAULT_SETTINGS.compute;
 }
 
-function forgetMissingModels(): void {
-  state.missing = null;
-  notices.removeByKey(NOTICE_KEYS.missing);
-}
-
 /** The rail's 運算位置: the choice, the compute host and its round trip. */
 function renderComputeRail(): void {
   const c = computeSettings();
@@ -4142,9 +4397,48 @@ function renderComputeRail(): void {
   el.computeSettings.hidden = choosing || view.action !== "settings";
   el.computePair.hidden = choosing || view.action !== "pair";
   el.computePair.disabled = !engineReady() || state.pairDialog !== null;
+  // R8: opening this computer to others may make the OS ask about its firewall; say what to answer.
+  const firewall = PLATFORM === "linux" ? null : t(PLATFORM === "mac" ? "compute.firewallMac" : "compute.firewallWindows");
+  const opening = choosing || (role === "serve" && !state.remote?.server.peer);
+  el.computeFirewall.hidden = firewall === null || !opening;
+  setIfChanged(el.computeFirewall, "textContent", firewall ?? "");
   renderAddressChoice(locked);
   renderHostInfo();
   renderModeBar();
+  renderRailSummary();
+}
+
+/**
+ * While subtitles run, the settings they locked (mode, sound source, role)
+ * fold into a few lines, so the rail stays short and 停止 in sight (WP1c).
+ */
+function renderRailSummary(): void {
+  const active = sessionActive();
+  el.railLocked.hidden = active;
+  el.railSummary.hidden = !active;
+  if (active) {
+    const lines = railSummary({
+      mode: state.mode,
+      settings: state.settings ?? DEFAULT_SETTINGS,
+      deviceName: deviceName(),
+      compute: computeSettings(),
+      rttMs: state.rttMs,
+    });
+    // Runs every second with the metrics: rebuilt only when a line changed.
+    const text = lines.join("\n");
+    if (el.railSummaryLines.dataset.text !== text) {
+      el.railSummaryLines.dataset.text = text;
+      replace(el.railSummaryLines, ...lines.map((line) => h("li", {}, line)));
+    }
+  }
+  updateRailScrollHints();
+}
+
+/** The fades at the middle's edges say there is more to scroll to (lib/rail.ts). */
+function updateRailScrollHints(): void {
+  const hints = scrollHints(el.railScroll);
+  setIfChanged(el.railScroll.dataset, "above", String(hints.above));
+  setIfChanged(el.railScroll.dataset, "below", String(hints.below));
 }
 
 /** The rail's "which network" question (several addresses), or why serving cannot start (none). */
@@ -4171,7 +4465,14 @@ function renderAddressChoice(locked: boolean): void {
     button.addEventListener("click", () => void setComputeRole("serve", address));
     return button;
   });
-  replace(el.computeAddresses, h("p", { class: "rail-hint" }, t("compute.chooseAddress")), ...options, cancel);
+  // R8: the role is not on yet; this is the step that is left.
+  replace(
+    el.computeAddresses,
+    h("p", { class: "rail-hint compute-step" }, t("compute.oneMoreStep")),
+    h("p", { class: "rail-hint" }, t("compute.chooseAddress")),
+    ...options,
+    cancel,
+  );
 }
 
 /** The models page manages the compute host's models while another computer computes (compute-capacity.md 七). */
@@ -4232,6 +4533,8 @@ async function setComputeRole(role: ComputeRole, listenHost?: string): Promise<v
       await refreshRemote();
     }
     afterComputeChange();
+    // R8: the step that is left sits low in the rail's scrolling middle; bring it into sight.
+    if (state.addressChoice !== null) el.computeAddresses.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -4250,9 +4553,9 @@ function afterComputeChange(): void {
   // R9: a compute-host error belongs to "用另一台電腦處理"; after switching away it no longer applies.
   if (computeRole(computeSettings()) !== "remote") notices.removeByKey(NOTICE_KEYS.remoteError);
   renderRemote();
-  // Missing local models, this computer's translation server and its hardware offers only matter when computing here.
-  if (!needsLocalModels(computeSettings())) forgetMissingModels();
+  // This computer's translation server and its hardware offers only matter when computing here.
   renderTranslationGuide();
+  renderTranscriptEmpty();
   renderOffer();
   renderSpeakers();
 }
@@ -4288,13 +4591,13 @@ function notifyStatusError(code: string | null, detail: string | null): void {
 
 async function openRemoteSettings(): Promise<void> {
   await showPage("settings");
-  el.remoteBlock.scrollIntoView({ block: "start" });
-  el.remoteHost.focus();
+  revealInPage(el.remoteBlock);
+  el.remoteHost.focus({ preventScroll: true });
 }
 
 async function openServeSettings(): Promise<void> {
   await showPage("settings");
-  el.serveBlock.scrollIntoView({ block: "start" });
+  revealInPage(el.serveBlock);
 }
 
 /** Reads `remote.status` (identity, server, paired lists). */
@@ -4581,7 +4884,13 @@ function hostInfoLine(c: ComputeSettings): { text: string; error: boolean } {
     case "loading":
       return { text: t("host.loading"), error: false };
     case "error":
-      return { text: t("host.failed", { reason: s.error ?? t("common.unknownReason") }), error: true };
+      // R6: the failures with a button get a short line; the button below says what to do.
+      return {
+        text:
+          hostInfoShortError(s.code, formatHostPort(c.host, c.port)) ??
+          t("host.failed", { reason: s.error ?? t("common.unknownReason") }),
+        error: true,
+      };
     case "ready":
       return { text: s.host ? hostSummary(s.host) : t("host.noInfo"), error: false };
   }
@@ -4714,6 +5023,7 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
   replace(
     container,
     hostSummaryLine(rail),
+    ...hostFixButtons(),
     !rail && host?.translation_model ? h("p", { class: hint }, t("host.translation", { model: host.translation_model })) : null,
     host ? hostWarning(host) : null,
     host
@@ -4734,6 +5044,26 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
     host ? manage : null,
     hostRefreshButton(),
   );
+}
+
+/**
+ * R6: what to do when the compute host could not be asked — pair, work on this
+ * computer, or the settings (重新整理 is always there, hostRefreshButton).
+ */
+function hostFixButtons(): HTMLButtonElement[] {
+  if (state.hostInfo.status !== "error") return [];
+  return hostInfoActions(state.hostInfo.code).flatMap((action) => {
+    if (action === "refresh") return [];
+    const label = action === "pair" ? "start.action.pair" : action === "use_local" ? "remote.useLocal" : "compute.goSettings";
+    const button = h("button", { type: "button", class: "link-button" }, t(label));
+    button.disabled = !engineReady();
+    button.addEventListener("click", () => {
+      if (action === "pair") void startClientPairing();
+      else if (action === "use_local") void setComputeRole("local");
+      else void openRemoteSettings();
+    });
+    return [button];
+  });
 }
 
 /** The models page while another computer computes: everything about the compute host's models. */
@@ -4978,8 +5308,15 @@ function renderServe(): void {
   // A later serving must not start from this one's last peer.
   if (!serving && state.serving.received) state.serving = emptyServing();
   el.servePanel.hidden = !serving;
+  // T10: the page is about this computer's work for others: its heading says 運算主機, the panel comes first
+  // and the subtitle tools (nothing to act on) are hidden. data-i18n follows, so a language switch keeps it.
+  if (serving) el.transcriptPage.dataset.role = "serve";
+  else delete el.transcriptPage.dataset.role;
+  const heading = serving ? "serve.panelLabel" : "transcript.title";
+  setIfChanged(el.transcriptHeading.dataset, "i18n", heading);
+  setIfChanged(el.transcriptHeading, "textContent", t(heading));
   // The panel takes the empty hint's place.
-  el.transcriptEmpty.hidden = serving || state.subtitles.lines.length > 0;
+  renderTranscriptEmpty();
   if (serving) {
     const view = servePanel();
     setIfChanged(el.servePanel.dataset, "tone", view.tone);
@@ -5064,17 +5401,13 @@ function drawLoadView(view: LoadView, parts: LoadParts): void {
   // Scaled, not resized (see .meter-fill): this runs once a second.
   setIfChanged(parts.fill.style, "transform", `scaleX(${(view.percent ?? 0) / 100})`);
   setAttributeIfChanged(parts.bar, "aria-valuenow", String(view.percent ?? 0));
-  setAttributeIfChanged(
-    parts.bar,
-    "aria-valuetext",
-    view.percent === null ? view.text : `${t("load.percent", { percent: view.percent })} ${view.text}`,
-  );
+  // The line already reads 「負荷 78%・接近上限」 (lib/load.ts loadLine).
+  setAttributeIfChanged(parts.bar, "aria-valuetext", view.text);
   setAttributeIfChanged(parts.bar, "aria-label", t("load.chart"));
   setAttributeIfChanged(parts.line, "d", view.path);
   setIfChanged(parts.text, "textContent", view.text);
   parts.detail.hidden = view.detail === null;
   setIfChanged(parts.detail, "textContent", view.detail ?? "");
-  setIfChanged(parts.detail, "title", t("load.speedHelp"));
 }
 
 // ----- B: providing compute to other computers
@@ -5582,7 +5915,10 @@ function onLocaleChanged(): void {
   renderCheck();
   renderSettingsPath();
   renderAbout();
-  renderMissingNotice();
+  renderTranscriptEmpty();
+  renderSessionInfoPreview();
+  renderCleared();
+  renderNewLines();
   renderOutputPaths();
   renderTranslationGuide();
   renderGlossary();
@@ -5594,10 +5930,26 @@ function onLocaleChanged(): void {
 
 // ---------------------------------------------------------------- navigation
 
+/**
+ * Where each page was scrolled when the user left it (T11): the pages share one
+ * scroller. The subtitle page remembers "at the newest line" rather than a
+ * position, so it keeps following while another page is open.
+ */
+const pageScroll: Partial<Record<Page, number | "bottom">> = {};
+
 /** Switches pages; resolves when what the page loads on opening (the models list) is drawn. */
 function showPage(page: Page): Promise<void> {
+  if (page !== state.page) {
+    pageScroll[state.page] = state.page === "transcript" && nearBottom(el.content) ? "bottom" : el.content.scrollTop;
+  }
+  const previous = state.page;
   state.page = page;
   for (const [name, section] of Object.entries(el.pages)) section.hidden = name !== page;
+  if (page !== previous) {
+    const saved = pageScroll[page];
+    el.content.scrollTop = saved === "bottom" ? el.content.scrollHeight : (saved ?? 0);
+    if (page === "transcript") renderTranscript();
+  }
   // Some notices are not shown on every page (a download's own row says it on the models page).
   noticeBar.render();
   for (const item of el.navItems) {
@@ -5635,7 +5987,7 @@ async function loadModelsQuietly(): Promise<void> {
   try {
     state.models = await api.modelsList();
     renderModels();
-    renderMissingNotice();
+    renderTranscriptEmpty();
   } catch (e) {
     console.error("models.list failed:", e);
   }
@@ -5739,14 +6091,18 @@ function onBridge(status: BridgeStatus): void {
   }
 }
 
+/** A restart already asked for; a second press while it runs does nothing. */
+let restarting = false;
+
 async function restartEngine(): Promise<void> {
-  el.restart.disabled = true;
+  if (restarting) return;
+  restarting = true;
   try {
     onBridge(await api.restartEngine());
   } catch (e) {
     reportError("error.restartEngine", e);
   } finally {
-    el.restart.disabled = false;
+    restarting = false;
   }
 }
 
@@ -5805,7 +6161,8 @@ function wire(): void {
   });
   el.startNoteAction.addEventListener("click", runStartNoteAction);
   el.noAudioSource.addEventListener("click", () => void changeSoundSource());
-  el.restart.addEventListener("click", () => void restartEngine());
+  wireRailScroll();
+  wireTranscriptTools();
   for (const item of el.navItems) {
     item.addEventListener("click", () => showPage(item.dataset.page as Page));
   }
@@ -5869,12 +6226,8 @@ function wire(): void {
     e.preventDefault();
     void submitLanguages();
   });
-  el.clear.addEventListener("click", () => {
-    state.subtitles = emptySubtitles(state.subtitles.sessionId);
-    // Export follows the log: what was cleared is not exported later.
-    state.exportLog = emptySubtitles(state.exportLog.sessionId);
-    renderTranscript();
-  });
+  el.clear.addEventListener("click", clearTranscript);
+  el.transcriptUndo.addEventListener("click", undoClear);
   el.openTranscripts.addEventListener("click", () => void openOutputFolder("transcripts"));
   el.openObs.addEventListener("click", () => void openOutputFolder("obs"));
   el.guideInstall.addEventListener("click", () => void openOllamaDownload());
@@ -5953,6 +6306,48 @@ function wire(): void {
   });
 }
 
+/** The rail's middle: fades at the edges that have more beyond them (lib/rail.ts scrollHints). */
+function wireRailScroll(): void {
+  el.railScroll.addEventListener("scroll", updateRailScrollHints, { passive: true });
+  // The middle changes height with the window and its content with the role, a session or an open <details>.
+  const observer = new ResizeObserver(updateRailScrollHints);
+  observer.observe(el.railScroll);
+  for (const child of Array.from(el.railScroll.children)) observer.observe(child);
+}
+
+/** The subtitle page's own controls: 新字幕 (T8) and the export panel (T13). */
+function wireTranscriptTools(): void {
+  el.newLines.addEventListener("click", jumpToNewest);
+  el.content.addEventListener(
+    "scroll",
+    () => {
+      if (state.page !== "transcript" || newLines.unseen === 0 || !nearBottom(el.content)) return;
+      newLines.caughtUp();
+      renderNewLines();
+    },
+    { passive: true },
+  );
+  // T13/X-11: the panel opens towards the side it fits, closes with Esc (focus back on 匯出) and on a click outside.
+  el.exportMenu.addEventListener("toggle", () => {
+    if (!el.exportMenu.open) return;
+    const panel = el.exportMenu.querySelector<HTMLElement>(".export-panel");
+    const summary = el.exportMenu.querySelector("summary");
+    if (!panel || !summary) return;
+    const anchor = summary.getBoundingClientRect();
+    const bounds = el.content.getBoundingClientRect();
+    el.exportMenu.dataset.align = panelAlign(anchor, panel.offsetWidth, bounds);
+  });
+  el.exportMenu.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !el.exportMenu.open) return;
+    e.preventDefault();
+    el.exportMenu.open = false;
+    el.exportMenu.querySelector("summary")?.focus();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (el.exportMenu.open && e.target instanceof Node && !el.exportMenu.contains(e.target)) el.exportMenu.open = false;
+  });
+}
+
 async function subscribe(): Promise<void> {
   await Promise.all([
     events.bridge(onBridge),
@@ -6024,7 +6419,7 @@ async function subscribe(): Promise<void> {
         notices.add(downloadFailedNotice(what, error, () => downloadErrorText(error)));
       }
       if (state.page === "models") renderModels();
-      renderMissingNotice();
+      renderTranscriptEmpty();
     }),
     events.log((l) => {
       if (l.level !== "debug") recentLog.push(l.level, l.message);

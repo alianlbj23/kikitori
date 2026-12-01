@@ -13,6 +13,7 @@
 import { downloadErrorText } from "./download-error";
 import { formatBytes, percent } from "./format";
 import { joinList, t } from "./i18n";
+import type { NoticeText } from "./notices";
 import { MAX_DISMISSED } from "./settings";
 import type {
   AppliedRecommendation,
@@ -139,10 +140,14 @@ export interface FirstRunDeps {
   describe?(e: unknown): string;
 }
 
+/**
+ * `notice` is rebuilt in the current interface language each time it is shown
+ * (a `lazy` NoticeText), so switching the language redraws it too.
+ */
 export type FirstRunOutcome =
-  | { kind: "applied"; report: HardwareReport; applied: AppliedRecommendation; notice: string }
+  | { kind: "applied"; report: HardwareReport; applied: AppliedRecommendation; notice: NoticeText }
   /** Nothing written: the user chose (or saved) settings first. */
-  | { kind: "kept_defaults"; report: HardwareReport | null; notice: string }
+  | { kind: "kept_defaults"; report: HardwareReport | null; notice: NoticeText }
   | { kind: "skipped" };
 
 function plainError(e: unknown): string {
@@ -160,7 +165,8 @@ export async function runFirstRun(deps: FirstRunDeps, settings: Settings): Promi
   try {
     report = await deps.detect();
   } catch (e) {
-    return { kind: "kept_defaults", report: null, notice: defaultsKeptNotice("detect", describe(e), settings.asr) };
+    const reason = describe(e);
+    return { kind: "kept_defaults", report: null, notice: { lazy: () => defaultsKeptNotice("detect", reason, settings.asr) } };
   }
   if (deps.userChoseModels()) return { kind: "skipped" };
   try {
@@ -170,10 +176,11 @@ export async function runFirstRun(deps: FirstRunDeps, settings: Settings): Promi
       kind: "applied",
       report,
       applied,
-      notice: autoAppliedNotice(report.hardware, applied.recommendation),
+      notice: { lazy: () => autoAppliedNotice(report.hardware, applied.recommendation) },
     };
   } catch (e) {
-    return { kind: "kept_defaults", report, notice: defaultsKeptNotice("apply", describe(e), settings.asr) };
+    const reason = describe(e);
+    return { kind: "kept_defaults", report, notice: { lazy: () => defaultsKeptNotice("apply", reason, settings.asr) } };
   }
 }
 

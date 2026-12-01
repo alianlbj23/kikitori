@@ -1210,3 +1210,36 @@ export function hostInfoErrorText(code: string | null, fallback: string): string
     ? describeStatusError(code, null)
     : fallback;
 }
+
+/** What the compute host line offers when it could not be asked (R6): never a dead end. */
+export type HostInfoAction = "pair" | "refresh" | "use_local" | "settings";
+
+/**
+ * The buttons under a failed compute host probe: pair when it does not know
+ * this computer, try again or work here when it cannot be reached, the
+ * settings when nothing is set up; otherwise try again.
+ */
+export function hostInfoActions(code: string | null): HostInfoAction[] {
+  switch (code) {
+    case "remote_not_paired":
+      return ["pair", "refresh"];
+    case "remote_unreachable":
+      return ["refresh", "use_local"];
+    case "remote_not_configured":
+      return ["settings"];
+    default:
+      return ["refresh"];
+  }
+}
+
+/** The short line for the failures that have a button to fix them; null = the full sentence (hostInfoErrorText). */
+export function hostInfoShortError(code: string | null, host: string): string | null {
+  switch (code) {
+    case "remote_not_paired":
+      return t("host.notPaired", { host });
+    case "remote_unreachable":
+      return t("host.unreachable", { host });
+    default:
+      return null;
+  }
+}

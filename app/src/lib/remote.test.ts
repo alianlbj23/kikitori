@@ -19,7 +19,9 @@ import {
   formatDigits,
   formatFingerprint,
   formatHostPort,
+  hostInfoActions,
   hostInfoErrorText,
+  hostInfoShortError,
   hostSummary,
   isPairDialogFinished,
   isPairingDigits,
@@ -821,5 +823,27 @@ describe("engine://remote events of compute-capacity.md 七、八", () => {
       { peer: { name: "A", fingerprint: "<img>", state: "connected" } },
     ];
     for (const over of bad) expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
+  });
+});
+
+describe("hostInfoActions (R6: a failed compute host probe is never a dead end)", () => {
+  it("offers pairing when the compute host does not know this computer", () => {
+    expect(hostInfoActions("remote_not_paired")).toEqual(["pair", "refresh"]);
+  });
+
+  it("offers to try again or to work on this computer when it cannot be reached", () => {
+    expect(hostInfoActions("remote_unreachable")).toEqual(["refresh", "use_local"]);
+  });
+
+  it("opens the settings when nothing is set up, and otherwise tries again", () => {
+    expect(hostInfoActions("remote_not_configured")).toEqual(["settings"]);
+    expect(hostInfoActions("remote_incompatible")).toEqual(["refresh"]);
+    expect(hostInfoActions(null)).toEqual(["refresh"]);
+  });
+
+  it("says the fixable failures in one short line", () => {
+    expect(hostInfoShortError("remote_not_paired", "10.0.0.5:47100")).toBe("還沒和運算主機 10.0.0.5:47100 配對。");
+    expect(hostInfoShortError("remote_unreachable", "10.0.0.5:47100")).toBe("連不上運算主機 10.0.0.5:47100。");
+    expect(hostInfoShortError("remote_incompatible", "x")).toBeNull();
   });
 });

@@ -32,12 +32,31 @@
       <span class="mode-link" id="mode-link" data-link="standby" hidden><span class="mode-link-dot" aria-hidden="true"></span><span id="mode-link-text"></span></span>
     </header>
     <div class="app">
+      <!-- Three parts (WP1c, R2/X-03): brand and pages stay at the top, 開始 and the engine at the bottom, and
+           only the settings between them scroll, so 開始 and the page navigation are always in sight. -->
       <aside class="rail">
-        <header class="brand">
-          <span class="brand-mark" lang="ja">聞き取り</span>
-          <span class="brand-name">kikitori</span>
-        </header>
+        <div class="rail-top">
+          <header class="brand">
+            <span class="brand-mark" lang="ja">聞き取り</span>
+            <span class="brand-name">kikitori</span>
+          </header>
+          <nav class="nav" data-i18n-aria-label="nav.label">
+            <button type="button" class="nav-item" data-page="transcript" aria-current="page" data-i18n="nav.transcript"></button>
+            <button type="button" class="nav-item" data-page="models" data-i18n="nav.models"></button>
+            <button type="button" class="nav-item" data-page="settings" data-i18n="nav.settings"></button>
+          </nav>
+        </div>
 
+        <!-- data-above / data-below: there is more to scroll to (lib/rail.ts scrollHints); CSS fades that edge. -->
+        <div class="rail-scroll" id="rail-scroll">
+        <!-- While subtitles run, the locked settings (mode, sound source, role) fold into these lines (lib/rail.ts railSummary). -->
+        <section class="rail-block rail-summary" id="rail-summary" aria-labelledby="rail-summary-heading" hidden>
+          <h2 id="rail-summary-heading" class="rail-heading" data-i18n="rail.summary"></h2>
+          <ul class="rail-summary-lines" id="rail-summary-lines"></ul>
+          <p class="rail-hint" data-i18n="rail.summaryLocked"></p>
+        </section>
+
+        <div class="rail-locked" id="rail-locked">
         <section class="rail-block" aria-labelledby="mode-heading">
           <h2 id="mode-heading" class="rail-heading" data-i18n="rail.mode"></h2>
           <div class="modes" role="radiogroup" aria-labelledby="mode-heading">
@@ -77,52 +96,56 @@
           <div class="host-info host-info-rail" id="compute-host-info" hidden></div>
           <button type="button" class="link-button" id="compute-settings" data-i18n="compute.goSettings" hidden></button>
           <button type="button" class="link-button" id="compute-pair" data-i18n="compute.pairNew" hidden></button>
+          <!-- Opening this computer to others: the OS may ask about its firewall first (R8). -->
+          <p class="rail-hint" id="compute-firewall" hidden></p>
         </section>
-
-        <!-- Computing load while subtitles run (docs/specs/compute-capacity.md, lib/load.ts): a bar, the last
-             two minutes as a line, plain words and small print. On a remote session these are the compute host's. -->
-        <section class="rail-block load" id="load-block" aria-labelledby="load-heading" data-level="unknown" hidden>
-          <h2 id="load-heading" class="rail-heading" data-i18n="rail.load"></h2>
-          <div class="load-bar" id="load-bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="load-fill" id="load-fill"></span></div>
-          <svg class="load-chart" viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-            <!-- 接近上限 (70 %) and 跟不上 (90 %) of the busy share: y = 40 × (1 − share). -->
-            <line class="load-guide" x1="0" y1="12" x2="240" y2="12" />
-            <line class="load-guide load-guide-over" x1="0" y1="4" x2="240" y2="4" />
-            <path class="load-line" id="load-line" d="" />
-          </svg>
-          <p class="load-text" id="load-text"></p>
-          <p class="rail-hint load-detail" id="load-detail" hidden></p>
-        </section>
+        </div>
 
         <!-- Speaker labels (docs/specs/speaker-labels.md): media mode only, chosen before 開始 (read when a session
              starts). Saved at once with settings.set; the first time it downloads the speaker model (lib/speaker-model.ts). -->
         <section class="rail-block" id="speakers-block">
           <label class="rail-heading" for="f-speakers" data-i18n="settings.speakers"></label>
           <select id="f-speakers" class="rail-select"></select>
-          <p class="rail-hint" id="speakers-help"></p>
+          <p class="rail-hint" id="speakers-help" data-i18n="rail.speakersHelpShort"></p>
           <p class="rail-hint furigana-status progress" id="speakers-status" role="status" aria-live="polite" hidden></p>
         </section>
 
         <!-- v0.3 G5: names and topics of this stream, given to the translator as reference only. -->
         <details class="rail-block session-info" id="session-info-block">
-          <summary class="rail-heading" data-i18n="rail.sessionInfo"></summary>
+          <summary class="rail-heading"><span data-i18n="rail.sessionInfo"></span><span class="session-info-preview" id="session-info-preview"></span></summary>
           <textarea id="session-info" class="rail-textarea" rows="4" maxlength="500" spellcheck="false" data-i18n-aria-label="rail.sessionInfo" data-i18n-placeholder="rail.sessionInfoPlaceholder"></textarea>
           <p class="rail-hint" data-i18n="rail.sessionInfoHelp"></p>
           <p class="rail-hint" id="session-info-status" role="status"></p>
         </details>
+        </div>
 
+        <div class="rail-foot">
         <button type="button" id="start" class="start" data-state="idle" aria-describedby="start-note"></button>
-        <!-- Why Start waits and, where it can be fixed here, the fix (lib/start-readiness.ts; R4/R5/T12). -->
+        <!-- Why Start waits and, where it can be fixed here, the fix (lib/start-readiness.ts; R4/R5/T12). The only
+             「重新啟動引擎」 in the rail is this line's button. -->
         <div class="rail-hint start-note" id="start-note" hidden>
           <span id="start-note-text"></span>
           <button type="button" class="link-button" id="start-note-action" hidden></button>
         </div>
 
-        <nav class="nav" data-i18n-aria-label="nav.label">
-          <button type="button" class="nav-item" data-page="transcript" aria-current="page" data-i18n="nav.transcript"></button>
-          <button type="button" class="nav-item" data-page="models" data-i18n="nav.models"></button>
-          <button type="button" class="nav-item" data-page="settings" data-i18n="nav.settings"></button>
-        </nav>
+        <!-- Computing load while subtitles run (docs/specs/compute-capacity.md, lib/load.ts): one line 「負荷 78%・接近上限」
+             with a thin bar; the two-minute chart and the small print open below it. On a remote session these are
+             the compute host's. -->
+        <details class="load" id="load-block" data-level="unknown" hidden>
+          <summary class="load-summary" id="load-summary" data-i18n-title="load.expand">
+            <span class="visually-hidden" id="load-heading" data-i18n="rail.load"></span>
+            <span class="load-text" id="load-text"></span>
+            <span class="load-bar" id="load-bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="load-fill" id="load-fill"></span></span>
+          </summary>
+          <svg class="load-chart" viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <!-- 接近上限 (70 %) and 跟不上 (90 %) of the busy share: y = 40 × (1 − share). -->
+            <line class="load-guide" x1="0" y1="12" x2="240" y2="12" />
+            <line class="load-guide load-guide-over" x1="0" y1="4" x2="240" y2="4" />
+            <path class="load-line" id="load-line" d="" />
+          </svg>
+          <p class="rail-hint load-legend" data-i18n="load.legend"></p>
+          <p class="rail-hint load-detail" id="load-detail" hidden></p>
+        </details>
 
         <!-- Only the state line is live: the meter and latency below change every second (X-10). -->
         <footer class="engine">
@@ -133,8 +156,8 @@
             <div class="meter" id="level-meter" role="meter" aria-valuemin="-120" aria-valuemax="0" data-i18n-aria-label="metrics.levelLabel"><span class="meter-fill" id="level-fill"></span></div>
             <span class="metrics-latency" id="latency"></span>
           </div>
-          <button type="button" class="link-button" id="restart-engine" data-i18n="engine.restart" hidden></button>
         </footer>
+        </div>
       </aside>
 
       <!-- The notice bar sits above the scrolling content, so it neither covers the page nor scrolls away
@@ -154,19 +177,21 @@
           </div>
         </section>
 
+        <!-- data-role="serve": this computer works for another one; the page becomes the 運算主機 panel (T10). -->
         <section class="page" id="page-transcript" aria-labelledby="transcript-heading">
-          <header class="page-head">
+          <!-- Sticky: the tools stay at hand while reading back through a long log (T8). -->
+          <header class="page-head transcript-head">
             <div>
               <h1 id="transcript-heading" data-i18n="transcript.title" tabindex="-1"></h1>
-              <p class="page-lede" data-i18n="transcript.lede"></p>
+              <p class="page-lede transcript-only" data-i18n="transcript.lede"></p>
             </div>
-            <div class="page-tools">
+            <div class="page-tools transcript-only">
               <label class="switch"><input type="checkbox" id="overlay-visible" /><span data-i18n="transcript.overlayVisible"></span></label>
               <label class="switch"><input type="checkbox" id="overlay-click-through" /><span data-i18n="transcript.clickThrough"></span></label>
               <label class="switch"><input type="checkbox" id="show-translation" checked /><span data-i18n="transcript.showTranslation"></span></label>
-              <button type="button" class="ghost" id="clear-transcript" data-i18n="transcript.clear"></button>
-              <!-- v0.3 G4: enabled while part of an original is selected; opens the glossary with it. -->
-              <button type="button" class="ghost" id="add-to-glossary" data-i18n="transcript.addToGlossary" data-i18n-title="transcript.addToGlossaryHelp" disabled></button>
+              <!-- v0.3 G4: usable while part of an original is selected; opens the glossary with it. aria-disabled (not
+                   disabled) so a click can say why it waits (T17). -->
+              <button type="button" class="ghost" id="add-to-glossary" data-i18n="transcript.addToGlossary" aria-disabled="true" aria-describedby="glossary-hint"></button>
               <!-- Export (lib/export.ts builds the file, Rust transcript_save writes it). -->
               <details class="export-menu" id="export-menu">
                 <summary data-i18n="export.button"></summary>
@@ -181,9 +206,11 @@
                   <p class="field-help" id="export-help" data-i18n="export.help"></p>
                 </div>
               </details>
+              <!-- Away from 匯出 (T3): it empties the whole session, so it says so and can be undone. -->
+              <button type="button" class="ghost tool-clear" id="clear-transcript" data-i18n="transcript.clearAll" data-i18n-title="transcript.clearAllHelp"></button>
             </div>
+            <p class="tool-hint transcript-only" id="glossary-hint" role="status" data-i18n="transcript.addToGlossaryHelp" hidden></p>
           </header>
-          <p class="shortcut-note" id="shortcut-note"></p>
           <!-- This computer as a compute host (docs/specs/compute-capacity.md 八, lib/serve.ts): who it works for, its
                load (same view as the rail's 運算負荷) and models. The other computer's subtitles are never shown. -->
           <section class="serve-panel" id="serve-panel" aria-labelledby="serve-panel-heading" data-tone="waiting" hidden>
@@ -216,21 +243,41 @@
               <button type="button" class="serve-button serve-stop" id="serve-stop" data-i18n="serve.stop"></button>
             </div>
           </section>
+          <!-- The global shortcuts in one line, the full list folded (T6, lib/shortcuts.ts). -->
+          <div class="shortcut-note transcript-only" id="shortcut-note" hidden>
+            <details class="shortcut-details" id="shortcut-details">
+              <summary><span id="shortcut-summary"></span> <span class="shortcut-more" data-i18n="transcript.shortcutAll"></span></summary>
+              <ul class="shortcut-list" id="shortcut-list"></ul>
+            </details>
+            <p class="shortcut-problem" id="shortcut-problem" hidden></p>
+          </div>
+          <!-- 「清除整份紀錄」 can be undone for 10 seconds (T3, lib/transcript-clear.ts); not a notice: it belongs here. -->
+          <div class="transcript-cleared" id="transcript-cleared" role="status" hidden>
+            <span id="transcript-cleared-text"></span>
+            <button type="button" class="link-button" id="transcript-undo" data-i18n="ready.undo"></button>
+          </div>
           <ol class="transcript" id="transcript" aria-live="off"></ol>
           <!-- Nothing heard for a while after Start (lib/metrics.ts no_audio); gone once there is sound. -->
           <section class="no-audio" id="no-audio" role="status" aria-labelledby="no-audio-title" hidden>
             <p class="no-audio-title" id="no-audio-title" data-i18n="noAudio.title"></p>
             <p data-i18n="noAudio.body"></p>
-            <button type="button" class="ghost" id="no-audio-source" data-i18n="noAudio.changeSource"></button>
+            <button type="button" class="ghost" id="no-audio-source" data-i18n="noAudio.stopAndChange"></button>
           </section>
           <!-- Speaker labels (docs/specs/speaker-labels.md): moved into the row whose chip was clicked. -->
           <form class="voice-rename" id="voice-rename" hidden>
-            <input id="voice-rename-input" maxlength="40" autocomplete="off" spellcheck="false" data-i18n-aria-label="speaker.renameLabel" />
+            <input id="voice-rename-input" maxlength="40" autocomplete="off" spellcheck="false" data-i18n-aria-label="speaker.renameLabel" aria-describedby="voice-rename-hint" />
+            <span class="voice-rename-hint" id="voice-rename-hint" data-i18n="speaker.renameHint"></span>
           </form>
+          <!-- Before the first subtitle: a checklist of what is ready (lib/ready-checklist.ts); once a session runs,
+               what it is doing (loading, listening). -->
           <div class="empty" id="transcript-empty">
-            <p class="empty-title" data-i18n="transcript.emptyTitle"></p>
-            <p data-i18n="transcript.emptyBody"></p>
+            <p class="empty-title" id="empty-title" tabindex="-1"></p>
+            <p class="empty-body" id="empty-body" hidden></p>
+            <ol class="ready-list" id="ready-list" hidden></ol>
+            <p class="ready-first-run" id="ready-first-run" hidden></p>
           </div>
+          <!-- Scrolled up while subtitles keep coming (T8, lib/transcript-view.ts). -->
+          <button type="button" class="new-lines" id="transcript-new-lines" hidden></button>
         </section>
 
         <section class="page" id="page-models" aria-labelledby="models-heading" hidden>

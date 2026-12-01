@@ -244,6 +244,8 @@ export interface OverlaySnapshot {
   speaker_names: string[];
   /** The subtitle window's status line (lib/session-health.ts); "none" hides it. */
   status: OverlayStatus;
+  /** The global shortcuts are switched on (`shortcuts.enabled`, WP5); older Rust builds: true. */
+  shortcuts_enabled: boolean;
 }
 
 export interface DeviceInfo {

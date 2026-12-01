@@ -10,6 +10,7 @@ import {
   formatGb,
   formatRtf,
   loadDetail,
+  loadLine,
   loadFraction,
   loadLevel,
   loadPath,
@@ -125,10 +126,16 @@ describe("load chart", () => {
 });
 
 describe("load words", () => {
+  it("puts the percentage and the level on one line (R13)", () => {
+    expect(loadLine("tight", 78)).toBe("負荷 78%・接近上限");
+    expect(loadLine("ok", 12)).toBe("負荷 12%・餘裕充足");
+    expect(loadLine("unknown", null)).toBe("等第一句辨識完成後顯示");
+  });
+
   it("names each level in plain words", () => {
     expect(loadTextKey("ok")).toBe("load.ok");
     expect(loadTextKey("tight")).toBe("load.tight");
-    expect(loadTextKey("over")).toBe("load.over");
+    expect(loadTextKey("over")).toBe("load.overShort");
     expect(loadTextKey("unknown")).toBe("load.unknown");
   });
 
@@ -137,11 +144,18 @@ describe("load words", () => {
     expect(formatGb(11264)).toBe("11");
     expect(formatRtf(0.42)).toBe("0.4");
     expect(formatRtf(0.04)).toBe("0.04");
-    expect(loadDetail(metrics({ gpu: GPU, rtf: 0.42 }))).toBe("顯示卡記憶體 6.1／11 GB・辨識速度 0.4 倍時間");
-    expect(loadDetail(metrics({ rtf: 1.3 }))).toBe("辨識速度 1.3 倍時間");
+    // R13: the speed as "seconds of work per second of sound", with the rule of thumb beside it.
+    expect(loadDetail(metrics({ gpu: GPU, rtf: 0.42 }))).toBe(
+      "每 1 秒聲音要 0.42 秒辨識（小於 1 才跟得上）\n顯示卡記憶體 6.1／11 GB",
+    );
+    expect(loadDetail(metrics({ rtf: 1.3 }))).toBe("每 1 秒聲音要 1.30 秒辨識（小於 1 才跟得上）");
     expect(loadDetail(metrics({ gpu: GPU }))).toBe("顯示卡記憶體 6.1／11 GB");
     expect(loadDetail(metrics())).toBeNull();
     expect(loadDetail(null)).toBeNull();
+    // Cannot keep up: what to do goes with the numbers.
+    expect(loadDetail(metrics({ rtf: 1.3 }), "over")).toBe(
+      "每 1 秒聲音要 1.30 秒辨識（小於 1 才跟得上）\n建議改用較小的模型。",
+    );
     setLocale("en");
     expect(loadDetail(metrics({ gpu: GPU, rtf: 0.42 }))).not.toMatch(/VRAM|RTF/);
   });
@@ -156,8 +170,9 @@ describe("load state", () => {
     const view = loadView(s);
     expect(view.level).toBe("over");
     expect(view.percent).toBe(95);
-    expect(view.text).toBe("跟不上：建議改用較小的模型");
-    expect(view.detail).toBe("辨識速度 0.6 倍時間");
+    // R13: one line with the percentage and the level in plain words.
+    expect(view.text).toBe("負荷 95%・跟不上");
+    expect(view.detail).toBe("每 1 秒聲音要 0.60 秒辨識（小於 1 才跟得上）\n建議改用較小的模型。");
     expect(view.path).not.toBe("");
 
     const next = applyLoad(s, metrics({ session_id: 2, final_busy: 0.1 }));
@@ -179,7 +194,7 @@ describe("readings without a session id (the compute host's own load)", () => {
     expect(s.history).toEqual([0.4, 0.75]);
     expect(loadView(s).level).toBe("over");
     expect(loadView(pushReading(emptyLoad(), { backlog: 0, final_busy: 0.4, gpu: null, rtf: 0.3 })).detail).toBe(
-      "辨識速度 0.3 倍時間",
+      "每 1 秒聲音要 0.30 秒辨識（小於 1 才跟得上）",
     );
   });
 });

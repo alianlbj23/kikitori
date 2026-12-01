@@ -227,6 +227,11 @@ describe("command results", () => {
     expect(parseOverlaySnapshot(snap).show_translation).toBe(true);
     expect(parseOverlaySnapshot({ ...snap, show_translation: false }).show_translation).toBe(false);
     expect(parseOverlaySnapshot({ ...snap, locale: "<script>" }).locale).toBeNull();
+    // WP5's switch for the global shortcuts: older Rust builds have none (always on).
+    expect(parseOverlaySnapshot(snap).shortcuts_enabled).toBe(true);
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_enabled: false }).shortcuts_enabled).toBe(false);
+    // Not a boolean: ignored (on), never read as "off" or "on" by accident.
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_enabled: "false" }).shortcuts_enabled).toBe(true);
   });
 
   it("recognises serialized command errors only", () => {

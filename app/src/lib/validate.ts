@@ -480,6 +480,8 @@ export function parseOverlaySnapshot(v: unknown): OverlaySnapshot {
     speaker_names: parseSpeakerNames(o.speaker_names),
     // Older Rust builds have no status line: hidden.
     status: parseOverlayStatus(o.status),
+    // Older Rust builds cannot turn the shortcuts off.
+    shortcuts_enabled: typeof o.shortcuts_enabled === "boolean" ? o.shortcuts_enabled : true,
   };
 }
 

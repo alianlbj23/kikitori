@@ -20,6 +20,8 @@ import {
   shouldOfferRecommendation,
   type FirstRunDeps,
 } from "./recommend";
+import { setLocale } from "./i18n";
+import { resolveText } from "./notices";
 import { DEFAULT_SETTINGS, parseAppliedRecommendation } from "./settings";
 import engine from "./testdata/engine-fake-nvidia.json";
 import type { AsrModel, DownloadProgressEvent, HardwareReport, Recommendation } from "./types";
@@ -139,9 +141,13 @@ describe("first-run flow", () => {
     expect(d.detect.mock.invocationCallOrder[0]).toBeLessThan(d.apply.mock.invocationCallOrder[0]!);
     expect(outcome.kind).toBe("applied");
     if (outcome.kind !== "applied") return;
-    expect(outcome.notice).toBe(
+    expect(resolveText(outcome.notice)).toBe(
       "已依這台電腦（NVIDIA GeForce RTX 5070，12 GB）套用建議組合：即時 small、完整 large-v3-turbo（GPU），翻譯 qwen3.5:9b。",
     );
+    // Rebuilt in the interface language each time it is shown, so a language switch redraws it.
+    setLocale("en");
+    expect(resolveText(outcome.notice)).not.toMatch(/已依/);
+    setLocale("zh-TW");
   });
 
   it("keeps the defaults and says so when detection fails", async () => {
@@ -149,7 +155,7 @@ describe("first-run flow", () => {
     const outcome = await runFirstRun(d, DEFAULT_SETTINGS);
     expect(d.apply).not.toHaveBeenCalled();
     expect(outcome.kind).toBe("kept_defaults");
-    if (outcome.kind === "kept_defaults") expect(outcome.notice).toContain("nvidia-smi hung");
+    if (outcome.kind === "kept_defaults") expect(resolveText(outcome.notice)).toContain("nvidia-smi hung");
   });
 
   it("keeps the defaults when applying fails", async () => {
@@ -157,7 +163,7 @@ describe("first-run flow", () => {
     const outcome = await runFirstRun(d, DEFAULT_SETTINGS);
     expect(outcome.kind).toBe("kept_defaults");
     if (outcome.kind === "kept_defaults") {
-      expect(outcome.notice).toContain("無法套用建議組合");
+      expect(resolveText(outcome.notice)).toContain("無法套用建議組合");
       expect(outcome.report).not.toBeNull();
     }
   });

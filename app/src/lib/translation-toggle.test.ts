@@ -26,6 +26,7 @@ const snapshot = (show: boolean): OverlaySnapshot => ({
   locale: null,
   show_translation: show,
   speaker_names: [],
+  shortcuts_enabled: true,
 });
 
 function deps(overlayFails = false) {
