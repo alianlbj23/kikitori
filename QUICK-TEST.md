@@ -17,7 +17,7 @@
 
 第一次會下載既有的 Python／前端依賴並編譯；請保留終端機視窗。每次選 1／2 都會同步依賴並重建 `app/node_modules`，請先關閉其他開發測試。也建議先關閉已安裝的 kikitori，避免兩個 app 同時註冊全域快速鍵。關閉測試 app 後會回到選單；失敗訊息也會留在視窗裡。
 
-## 測試模型下載
+## 測試語音辨識模型下載
 
 1. 選 2，等待 app 開啟。
 2. 進入「模型」，下載 **tiny**、**base**。
@@ -26,6 +26,12 @@
 兩種模式各使用 `build/quick-test/` 下的獨立設定；Windows 的 WebView2 資料夾也分開。模型沿用電腦原本的快取。若已顯示「已下載」，代表命中快取，不能當作本次網路下載成功；工具不會自動刪除既有模型。測試下載不需要先安裝 Ollama，也不需要開始錄音。
 
 選 2 是**開發介面＋重新打包的真實引擎**，可測打包 Python 的 HTTPS 行為；完整安裝版的權限、Gatekeeper、更新等仍須另外驗收。
+
+## 測試 Ollama 翻譯模型下載
+
+先確認 Mac 的 Ollama 正在執行，再到 kikitori 的「模型」下載 Qwen。最新版測試分支包含 Ollama 整體進度格式的修正（`7942412`）；觀察已下載容量／百分比是否增加，以及最後是否完成。若仍卡住，記錄完整模型名稱、Ollama 版本與畫面狀態／錯誤詳細資料。
+
+平時修改程式可選 1 反覆測試；要確認修正已進入打包引擎，更新原始碼後再選 2。
 
 ## 第一次缺少開發工具
 
@@ -46,6 +52,8 @@ Mac 使用 Apple Silicon（M1 以上）、macOS 14 以上。若 macOS 阻擋下�
 git clone --branch fix/macos-https-quick-test https://github.com/alianlbj23/kikitori.git
 ```
 
-之後雙擊 repo 根目錄的啟動檔即可；尚未合併前，直接 clone 預設 `main` 不會取得本次修正。先前提供的測試原始碼 ZIP 也包含修正與雙擊入口，整包傳到 Mac 解壓即可。請不要只複製啟動腳本，也不要從壓縮檔內直接執行。
+之後有新修正時，在 GitHub Desktop 的此分支按 Fetch／Pull，再雙擊 repo 根目錄的啟動檔；腳本不會自動更新 Git 原始碼。尚未合併前，直接 clone 預設 `main` 不會取得本次修正。
+
+先前提供的 `kikitori-quick-test-20261202.zip` 不含後續的 Ollama 進度修正，請改用最新測試分支。請不要只複製啟動腳本，也不要從壓縮檔內直接執行。Mac 接續優化的交接資訊在 `docs/handoff/codex-2026-12.md`。
 
 Mac `.command` 必須保有執行權限。Git 分支與測試 ZIP 都保留 `100755`。若某個解壓工具遺失權限，可在 Terminal 的「Shell → 新增指令」輸入 `/bin/sh `，將 `quick-test.command` 拖入後按 Return；之後的操作仍由選單處理。
