@@ -12,7 +12,7 @@ Toute autre combinaison entre les 20 langues fonctionne aussi.
 
 - Plateformes : Windows 10/11 x64 (principale plateforme testée), Linux x64, macOS 14 ou ultérieur sur Apple Silicon (Preview : pas encore vérifié sur un vrai Mac ; les Mac Intel ne sont pas pris en charge)
 - Licence : MIT (les modèles ont leurs propres licences, voir « Licence »)
-- Version actuelle : 0.3.1 ([notes de version](docs/release-notes/v0.3.1.md))
+- Version actuelle : 0.5.0 ([notes de version](docs/release-notes/v0.5.0.md))
 
 ## Fonctionnalités
 

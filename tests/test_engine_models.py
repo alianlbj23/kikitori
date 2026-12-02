@@ -380,14 +380,18 @@ class SpeedRecordingTest(EngineCase):
             def save(self) -> None:
                 raise RuntimeError("bug")
 
+        # 速度校正只是輔助：記 warning（error 會變成介面上的錯誤提醒）
         with (
             mock.patch.object(server_module, "speed_recorder_for", lambda *a: Broken()),
-            self.assertLogs("kikitori.engine.server", "ERROR"),
+            self.assertLogs("kikitori.engine.server", "WARNING") as logs,
         ):
             session_id = self.start()
             self.sink.wait(lambda m: m.get("event") == "metrics")
             self.request("session.stop")
             self.status(session_id, "idle")
+        speed_logs = [r for r in logs.records if "speed" in r.getMessage()]
+        self.assertTrue(speed_logs)
+        self.assertEqual({r.levelname for r in speed_logs}, {"WARNING"})
 
 
 class ReleaseComponentsTest(EngineCase):

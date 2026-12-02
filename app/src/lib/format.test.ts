@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   MACOS_PRIVACY_SETTINGS_URLS,
   describeStatus,
+  loadingText,
   describeStatusError,
   formatBytes,
   formatMiB,
@@ -52,6 +53,14 @@ describe("format", () => {
     expect(describeStatus(null, "idle").tone).toBe("busy");
     expect(describeStatus(bridge("failed"), "running").tone).toBe("bad");
     expect(describeStatus(bridge("ready"), "running")).toEqual({ label: "正在聆聽", tone: "live" });
+    // T2: the loading steps
+    expect(loadingText(null)).toBe("正在載入模型…");
+    expect(loadingText({ step: "asr_fast", done: 1, total: 2 })).toBe("正在載入模型（1/2：即時字幕模型）…");
+    expect(loadingText({ step: "translation", done: 3, total: 3 })).toBe("正在載入模型（3/3：翻譯模型）…");
+    expect(loadingText({ step: "something_new", done: 1, total: 2 })).toBe("正在載入模型（1/2）…");
+    // N5: a remote session whose compute host is gone is not listening.
+    expect(describeStatus(bridge("ready"), "running", true)).toEqual({ label: "重新連線中", tone: "busy" });
+    expect(describeStatus(bridge("ready"), "idle", true)).toEqual({ label: "待命中", tone: "quiet" });
     expect(describeStatus(bridge("ready"), "idle").tone).toBe("quiet");
   });
 });

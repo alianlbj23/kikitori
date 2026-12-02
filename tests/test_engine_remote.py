@@ -493,6 +493,8 @@ class HostDownloadTest(EngineRemoteCase):
                 "total_bytes": 100,
                 "state": "done",
                 "error": None,
+                # 下載錯誤代碼（只有 error 時才可能有值；compute-capacity 七）
+                "code": None,
             },
         )
         # 介面一定先拿到回應，之後才是進度

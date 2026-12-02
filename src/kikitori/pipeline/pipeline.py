@@ -253,6 +253,7 @@ class Pipeline:
             background_level_dbfs=background,
             final_busy=self._busy.ratio(),
             rtf=self._rtf.median(),
+            finals=self._rtf.count(),
         )
 
     @property

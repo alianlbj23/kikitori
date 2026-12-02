@@ -110,6 +110,10 @@ describe("downloads before starting", () => {
     expect(flow.state.phase).toBe("failed");
     // M3: the item keeps the plain sentence with the next step, not the engine's words.
     expect(flow.state.items[1]!.error).toBe("硬碟空間不足。清出空間後按「重新下載」。");
+    // N3: the sentence and the button use the same word.
+    const failed = startDownloadsView(flow.state, "")!;
+    expect(failed.retryLabel).toBe("重新下載");
+    expect(failed.message).toContain("「重新下載」");
     expect(flow.active).toBe(false);
     expect(starts).not.toHaveBeenCalled();
 
@@ -149,6 +153,8 @@ describe("downloads before starting", () => {
     const view = startDownloadsView(flow.state, "http://localhost:11434/v1")!;
     expect(view.tone).toBe("bad");
     expect(view.canRetry).toBe(true);
+    // Nothing to download again here: the server is asked again.
+    expect(view.retryLabel).toBe("Retry");
     expect(view.message).toContain("http://localhost:11434/v1");
     if (blocker === "pull_unsupported") expect(view.message).toContain("qwen3.5:9b");
     if (blocker === "server_unreachable") expect(view.message).toContain("ollama serve");

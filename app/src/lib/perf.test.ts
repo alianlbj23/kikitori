@@ -17,6 +17,7 @@ import {
   parseSpeedRecords,
   showsFirstCard,
   slowModels,
+  fastPathSpeed,
   speedFit,
   speedTag,
   type ModelSpeed,
@@ -215,7 +216,18 @@ describe("before 開始", () => {
     expect(slowModels(asr, models)).toEqual([{ path: "final", model: "large-v3" }]);
     expect(slowModels(asr, [{ id: "large-v3", speed: { ...UNMEASURED, estimated_cpu_latency_ms: 6310 } }])).toEqual([]);
     expect(slowModels({ ...asr, fast_model: "large-v3" }, models)).toEqual([{ path: "final", model: "large-v3" }]);
-    expect(slowModels(asr, [{ id: "base", speed: measured("over") }])).toEqual([{ path: "fast", model: "base" }]);
+    // The measurement is of the final pass: it says nothing about base as the real-time model.
+    expect(slowModels(asr, [{ id: "base", speed: measured("over") }])).toEqual([]);
+  });
+
+  it("treats the real-time model as not measured", () => {
+    // speed.json measures the final pass only (hardware.md): a real-time model has no record of its own.
+    const fast = fastPathSpeed(measured("over"));
+    expect(fast).toEqual({ ...UNMEASURED });
+    expect(speedTag(fast).text).toBe("還沒測過");
+    // The registry's CPU estimate is still shown, labelled 估計.
+    expect(modelTags("ok", fast).map((tag) => tag.kind)).toEqual(["memory", "speed", "estimate"]);
+    expect(fastPathSpeed(null)).toBeNull();
   });
 
   it("asks once per combination", () => {

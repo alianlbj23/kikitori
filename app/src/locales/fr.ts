@@ -386,8 +386,7 @@ export const fr: Messages = {
   "startdl.stillMissing": "{model} a déjà été téléchargé, mais le moteur le signale toujours comme manquant.",
   "startdl.downloading": "Les sous-titres démarreront automatiquement une fois les téléchargements terminés.",
   "startdl.starting": "Téléchargements terminés\u00A0; démarrage.",
-  "startdl.failedHelp":
-    "Un téléchargement a échoué. Cliquez sur Réessayer ou choisissez d’autres modèles dans la page Modèles.",
+  "startdl.failedHelp": "Un téléchargement a échoué. Cliquez sur «\u00A0Télécharger à nouveau\u00A0» ou choisissez d’autres modèles dans la page Modèles.",
   "startdl.pullUnsupported":
     "Le serveur de traduction {url} n’est pas Ollama, kikitori ne peut donc pas télécharger de modèles de traduction pour vous. Installez vous-même {models} sur ce serveur ou choisissez un modèle installé dans la page Modèles. Vous pouvez aussi désactiver «\u00A0Afficher la traduction\u00A0» pour ne voir que l’original.",
   "startdl.serverUnreachable":
@@ -410,9 +409,8 @@ export const fr: Messages = {
     "Installé, mais aucun cuBLAS utilisable n’est détecté. Redémarrez le moteur, puis cliquez sur «\u00A0Détecter à nouveau\u00A0».",
   "gpu.sizeApprox": "environ {size}",
   "gpu.sizeUnknown": "quelques centaines de Mo",
-  "gpuReminder.text":
-    "Cet ordinateur a une carte graphique NVIDIA, mais le composant d’accélération GPU n’a pas encore été téléchargé : la reconnaissance vocale tourne sur le processeur, plus lentement. Acceptez la licence NVIDIA et téléchargez-le dans la page Modèles pour utiliser la carte graphique.",
-  "gpuReminder.open": "Aller aux Modèles",
+  "gpuReminder.text": "Cet ordinateur a une carte graphique NVIDIA, mais le composant d’accélération GPU n’a pas encore été téléchargé\u00A0: la reconnaissance vocale tourne sur le processeur, plus lentement. Acceptez la licence NVIDIA et téléchargez le composant ci-dessous pour utiliser la carte graphique.",
+  "gpuReminder.open": "Aller au composant GPU",
   "gpu.readLicense": "Lire la licence",
   "gpu.download": "Télécharger le composant d’accélération GPU",
   "gpu.consentNotice":
@@ -447,7 +445,7 @@ export const fr: Messages = {
   "download.done": "{model} téléchargé.",
   "download.failed": "Le téléchargement de {what} a échoué\u00A0: {error}",
   "download.ollamaOutdated":
-    "L’Ollama de cet ordinateur est trop ancien pour télécharger ce modèle de traduction. Mettez Ollama à jour depuis https://ollama.com/download, puis cliquez sur Réessayer.",
+    "L’Ollama de cet ordinateur est trop ancien pour télécharger ce modèle de traduction. Mettez Ollama à jour depuis https://ollama.com/download, puis cliquez sur «\u00A0Télécharger à nouveau\u00A0».",
 
   "tr.title": "Modèles de traduction",
   "tr.installedCount": {
@@ -1060,7 +1058,7 @@ export const fr: Messages = {
   "serve.translationModels": "Traduction : direct {fast} · définitive {final}",
   "serve.modelUnset": "non défini",
   "serve.loadHeading": "Charge de cet ordinateur",
-  "serve.stop": "Arrêter de fournir du calcul",
+  "serve.stop": "Arrêter de faire le travail d'autres ordinateurs",
   "serve.startBlocked": "Un autre ordinateur utilise la carte graphique de cet ordinateur. Les sous-titres pourront démarrer ici quand il aura fini.",
   "serve.what.asrFinal": "le modèle de reconnaissance définitive",
   "serve.what.asrFast": "le modèle de reconnaissance en direct",
@@ -1103,6 +1101,7 @@ export const fr: Messages = {
   "overlay.status.behind": "En retard (charge trop élevée)",
   "noAudio.title": "Aucun son ne parvient",
   "noAudio.body": "Vérifiez que la vidéo est en lecture et pas en sourdine, et que la bonne source audio est choisie. Ce message disparaît tout seul dès qu’il y a du son.",
+  "noAudio.bodyMic": "Vérifiez que le micro est branché et pas en sourdine, et qu’il est bien la source audio choisie. Ce message disparaît tout seul dès qu’il y a du son.",
   "modeBar.linkStandby": "Connexion au démarrage",
   "modeBar.linkConnecting": "Connexion…",
   "nav.suggestions": {
@@ -1162,6 +1161,11 @@ export const fr: Messages = {
   "ready.state.error": "Échec",
   "ready.state.off": "Désactivé",
   "ready.loading": "Chargement des modèles…",
+  "ready.loadingStep": "Chargement des modèles ({done}/{total}\u00A0: {step})…",
+  "ready.loadingCount": "Chargement des modèles ({done}/{total})…",
+  "ready.step.asr_fast": "modèle des sous-titres en direct",
+  "ready.step.asr_final": "modèle des sous-titres définitifs",
+  "ready.step.translation": "modèle de traduction",
   "ready.loadingBody": "La première fois peut prendre un moment\u00A0; l’écoute commence dès qu’ils sont chargés.",
   "ready.listening": "À l’écoute…",
   "ready.listeningBody": "Les paroles s’affichent ici dès qu’elles sont entendues, l’original au-dessus et la traduction en dessous.",
@@ -1272,7 +1276,7 @@ export const fr: Messages = {
   "perf.card.title": "Performances sur ce Mac",
   "perf.verdict.smooth": "Tourne de façon fluide",
   "perf.verdict.slower": "Utilisable, mais un peu lent",
-  "perf.verdict.unmeasured": "Utilisable\u00A0; la vitesse sera confirmée après la première utilisation",
+  "perf.verdict.unmeasured": "Mémoire suffisante\u00A0; la vitesse sera confirmée après la première utilisation",
   "perf.verdict.pairWithAnother": "À utiliser de préférence avec un autre ordinateur",
   "perf.card.useRecommended": "Utiliser la configuration recommandée",
   "perf.card.applying": "Application…",

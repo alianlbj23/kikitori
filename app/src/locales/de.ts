@@ -384,8 +384,7 @@ export const de: Messages = {
   "startdl.stillMissing": "{model} wurde bereits heruntergeladen, aber die Engine meldet es weiterhin als fehlend.",
   "startdl.downloading": "Die Untertitel starten automatisch, sobald die Downloads abgeschlossen sind.",
   "startdl.starting": "Downloads abgeschlossen; wird gestartet.",
-  "startdl.failedHelp":
-    "Ein Download ist fehlgeschlagen. Klicken Sie auf „Wiederholen“ oder wählen Sie auf der Seite „Modelle“ andere Modelle.",
+  "startdl.failedHelp": "Ein Download ist fehlgeschlagen. Klicken Sie auf „Erneut herunterladen“ oder wählen Sie auf der Seite „Modelle“ andere Modelle.",
   "startdl.pullUnsupported":
     "Der Übersetzungsserver {url} ist nicht Ollama, daher kann kikitori keine Übersetzungsmodelle für Sie herunterladen. Installieren Sie {models} selbst auf diesem Server oder wählen Sie auf der Seite „Modelle“ ein installiertes Modell. Sie können auch „Übersetzung anzeigen“ ausschalten, um nur das Original zu sehen.",
   "startdl.serverUnreachable":
@@ -408,9 +407,8 @@ export const de: Messages = {
     "Installiert, aber es wird kein nutzbares cuBLAS erkannt. Starten Sie die Engine neu und klicken Sie dann auf „Erneut erkennen“.",
   "gpu.sizeApprox": "etwa {size}",
   "gpu.sizeUnknown": "einige hundert MB",
-  "gpuReminder.text":
-    "Dieser Computer hat eine NVIDIA-Grafikkarte, aber die GPU-Beschleunigungskomponente ist noch nicht heruntergeladen. Die Spracherkennung läuft deshalb langsamer auf der CPU. Stimmen Sie auf der Seite „Modelle“ der NVIDIA-Lizenz zu und laden Sie sie herunter, um die Grafikkarte zu nutzen.",
-  "gpuReminder.open": "Zu den Modellen",
+  "gpuReminder.text": "Dieser Computer hat eine NVIDIA-Grafikkarte, aber die GPU-Beschleunigungskomponente ist noch nicht heruntergeladen. Die Spracherkennung läuft deshalb langsamer auf der CPU. Stimmen Sie weiter unten bei der GPU-Beschleunigungskomponente der NVIDIA-Lizenz zu und laden Sie sie herunter, um die Grafikkarte zu nutzen.",
+  "gpuReminder.open": "Zur GPU-Beschleunigungskomponente",
   "gpu.readLicense": "Lizenz lesen",
   "gpu.download": "GPU-Beschleunigungskomponente herunterladen",
   "gpu.consentNotice":
@@ -446,7 +444,7 @@ export const de: Messages = {
   "download.done": "{model} heruntergeladen.",
   "download.failed": "{what} konnte nicht heruntergeladen werden: {error}",
   "download.ollamaOutdated":
-    "Das Ollama auf diesem Computer ist zu alt, um dieses Übersetzungsmodell herunterzuladen. Aktualisieren Sie Ollama über https://ollama.com/download und klicken Sie dann auf „Erneut versuchen“.",
+    "Das Ollama auf diesem Computer ist zu alt, um dieses Übersetzungsmodell herunterzuladen. Aktualisieren Sie Ollama über https://ollama.com/download und klicken Sie dann auf „Erneut herunterladen“.",
 
   "tr.title": "Übersetzungsmodelle",
   "tr.installedCount": {
@@ -1055,7 +1053,7 @@ export const de: Messages = {
   "serve.translationModels": "Übersetzung: live {fast} · endgültig {final}",
   "serve.modelUnset": "nicht festgelegt",
   "serve.loadHeading": "Last dieses Computers",
-  "serve.stop": "Keine Rechenleistung mehr bereitstellen",
+  "serve.stop": "Keine Arbeit mehr für andere Computer übernehmen",
   "serve.startBlocked": "Ein anderer Computer nutzt die Grafikkarte dieses Computers. Untertitel können hier erst starten, wenn er aufhört.",
   "serve.what.asrFinal": "Modell für die endgültige Erkennung",
   "serve.what.asrFast": "Modell für die Live-Erkennung",
@@ -1098,6 +1096,7 @@ export const de: Messages = {
   "overlay.status.behind": "Kommt nicht mit (Last zu hoch)",
   "noAudio.title": "Kein Ton zu hören",
   "noAudio.body": "Prüfen Sie, ob das Video läuft und nicht stummgeschaltet ist und ob die richtige Audioquelle gewählt ist. Dieser Hinweis verschwindet von selbst, sobald Ton ankommt.",
+  "noAudio.bodyMic": "Prüfen Sie, ob das Mikrofon angeschlossen und nicht stummgeschaltet ist und ob es als Audioquelle gewählt ist. Dieser Hinweis verschwindet von selbst, sobald Ton ankommt.",
   "modeBar.linkStandby": "Verbindet beim Start",
   "modeBar.linkConnecting": "Verbindet…",
   "nav.suggestions": { one: "{count} Vorschlag", other: "{count} Vorschläge" },
@@ -1153,6 +1152,11 @@ export const de: Messages = {
   "ready.state.error": "Fehlgeschlagen",
   "ready.state.off": "Aus",
   "ready.loading": "Modelle werden geladen…",
+  "ready.loadingStep": "Modelle werden geladen ({done}/{total}: {step})…",
+  "ready.loadingCount": "Modelle werden geladen ({done}/{total})…",
+  "ready.step.asr_fast": "Modell für Live-Untertitel",
+  "ready.step.asr_final": "Modell für endgültige Untertitel",
+  "ready.step.translation": "Übersetzungsmodell",
   "ready.loadingBody": "Beim ersten Mal kann das etwas dauern; sobald sie geladen sind, beginnt das Zuhören.",
   "ready.listening": "Hört zu…",
   "ready.listeningBody": "Was gesagt wird, erscheint hier, sobald es gehört wird: oben das Original, unten die Übersetzung.",
@@ -1255,7 +1259,7 @@ export const de: Messages = {
   "perf.card.title": "Leistung auf diesem Mac",
   "perf.verdict.smooth": "Läuft flüssig",
   "perf.verdict.slower": "Nutzbar, aber etwas langsam",
-  "perf.verdict.unmeasured": "Nutzbar; die Geschwindigkeit wird nach der ersten Sitzung bestätigt",
+  "perf.verdict.unmeasured": "Genug Speicher; die Geschwindigkeit wird nach der ersten Sitzung bestätigt",
   "perf.verdict.pairWithAnother": "Besser mit einem zweiten Computer",
   "perf.card.useRecommended": "Empfehlung verwenden",
   "perf.card.applying": "Wird übernommen…",

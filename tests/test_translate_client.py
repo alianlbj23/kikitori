@@ -792,6 +792,30 @@ class KeepAliveTest(ClientTestCase):
         self.assertEqual(parts, ["早安"])
         self.assertNotIn("keep_alive", self.server.requests[1].body)
 
+    def test_rejected_field_is_remembered_by_the_client(self) -> None:
+        # 被拒一次後這個 client 不再送：否則每句翻譯都要多一趟被拒的請求
+        self.server.script += [
+            error(400, "Unrecognized request argument supplied: keep_alive"),
+            completion("早安"),
+            completion("晚安"),
+            sse([chunk("午安", finish="stop")]),
+        ]
+        translator = self.make(keep_alive="30m")
+        translator.translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(
+            translator.translate(TranslationRequest("こんばんは", "ja")), "晚安"
+        )
+        self.assertEqual(
+            list(translator.stream(TranslationRequest("こんにちは", "ja"))), ["午安"]
+        )
+        self.assertEqual(len(self.server.requests), 4)
+        for request in self.server.requests[1:]:
+            self.assertNotIn("keep_alive", request.body)
+        # 另一個 client（例如改了設定後重建）重新嘗試
+        self.server.script.append(completion("早安"))
+        self.make(keep_alive="30m").translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(self.server.requests[-1].body["keep_alive"], "30m")
+
     def test_other_client_errors_are_not_retried(self) -> None:
         self.server.script.append(error(400, "bad request"))
         with self.assertRaises(TranslationHTTPError):

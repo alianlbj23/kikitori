@@ -226,9 +226,11 @@ class _RetryableHTTPError(TranslationHTTPError):
 class OpenAICompatibleTranslator:
     """透過 OpenAI 相容 Chat Completions API 翻譯，實作 `Translator`。
 
-    不保存跨請求狀態，可以被多個執行緒同時使用。設定了 `keep_alive` 而伺服器以
-    400／422 拒絕、錯誤訊息又提到 keep_alive 時，同一個請求不帶它重送一次：嚴格驗證欄位
-    的相容伺服器不能因為一個保溫用的欄位就讓每句翻譯都失敗。
+    可以被多個執行緒同時使用。設定了 `keep_alive` 而伺服器以 400／422 拒絕、錯誤訊息又提到
+    keep_alive 時，同一個請求不帶它重送一次：嚴格驗證欄位的相容伺服器不能因為一個保溫用的
+    欄位就讓每句翻譯都失敗。被拒過一次後這個 client 記住、之後都不送（唯一跨請求的狀態；
+    只會從 False 變 True，多執行緒同時寫也無妨），免得每句都多一趟被拒的請求；設定改了會
+    重建 client，屆時重新嘗試。
     """
 
     def __init__(
@@ -252,6 +254,7 @@ class OpenAICompatibleTranslator:
         self.glossary = glossary
         self._endpoint = _parse_base_url(config.base_url)
         self._sleep = sleep
+        self._keep_alive_rejected = False
 
     def __repr__(self) -> str:
         return f"OpenAICompatibleTranslator(model={self.config.model!r}, base_url={redact_url(self.config.base_url)!r})"
@@ -331,8 +334,10 @@ class OpenAICompatibleTranslator:
     def _send(
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        """送出請求；伺服器明確拒絕 `keep_alive` 時不帶它重送一次。"""
-        include_keep_alive = self.config.keep_alive is not None
+        """送出請求；伺服器明確拒絕 `keep_alive` 時不帶它重送一次，並記住之後不再送。"""
+        include_keep_alive = (
+            self.config.keep_alive is not None and not self._keep_alive_rejected
+        )
         try:
             return self._open(
                 self._payload(prepared, stream, include_keep_alive), stream
@@ -345,9 +350,11 @@ class OpenAICompatibleTranslator:
             ):
                 raise
             logger.info(
-                "translation server rejected keep_alive (HTTP %d); retrying without it",
+                "translation server rejected keep_alive (HTTP %d); "
+                "retrying and continuing without it",
                 exc.status,
             )
+            self._keep_alive_rejected = True
         return self._open(self._payload(prepared, stream, False), stream)
 
     def _payload(

@@ -4,16 +4,18 @@
 （registry 的 `approx_cpu_latency_ms`）只在一台 Ryzen 上量過；Apple Silicon 與其他 CPU 沒有
 實測，所以不主動跑測速，而是記下使用者實際開過的 session：
 
-- `SpeedSampler`：session 執行中每秒收一次 metrics 的 `rtf`／`final_busy`（`MetricsReporter`
-  的 observer），結束時算出這場的代表值（`SessionSpeed`）；資料太少時不算。
+- `SpeedSampler`：session 執行中每秒收一次 metrics 的 `rtf`／`final_busy`／完整辨識句數
+  （`MetricsReporter` 的 observer），結束時算出這場的代表值（`SessionSpeed`）；時間太短或
+  完整字幕少於 `MIN_FINALS` 句時不算。
 - `SpeedStore`：依（完整辨識模型, 裝置, 精度）把最近幾場的結果存在設定資料夾的 `speed.json`；
-  檔案壞掉時忽略、下次覆寫，寫不進去只記 error（不影響字幕）。
+  檔案壞掉時忽略、下次覆寫，寫不進去只記 warning（不影響字幕，也不跳錯誤提醒）。
 - `speed_fit()`：實測值 → `ok`／`tight`／`over`，門檻與介面的負荷圖（`app/src/lib/load.ts`）
   相同。**沒有實測時沒有 speed_fit**：介面只能說記憶體夠不夠，不能說「順暢」。
 - `model_speed()`：`models.list`／`HostInfo` 每個模型的 `speed` 欄位。
 
 量的是完整辨識路徑（`rtf`、`final_busy` 都只看它），包含與即時路徑搶 CPU 的影響；即時路徑每次
-呼叫的延遲沒有量（介面對即時模型只給估計值，並標示「估計」）。
+呼叫的延遲沒有量，所以這裡的紀錄不能拿來判斷即時模型（介面對即時模型一律當「還沒測過」，
+只給估計值並標示「估計」）。
 """
 
 import json
@@ -39,6 +41,9 @@ SPEED_FILENAME = "speed.json"
 FILE_VERSION = 1
 MIN_SAMPLES = 30
 """一場至少要有幾個有完整辨識資料的 metrics（約幾秒）才存：太短的 session 量不準。"""
+MIN_FINALS = 5
+"""一場至少要有幾句完整字幕才存：只說了一兩句時 rtf 只是那一兩句的值、忙碌度幾乎都是 0，
+會把「太慢」的模型量成「順暢」。"""
 RECENT_SESSIONS = 5
 """每個（模型, 裝置, 精度）保留最近幾場；回報值是它們的中位數，一場異常不會帶偏。"""
 BUSY_PERCENTILE = 0.9
@@ -105,21 +110,32 @@ class SpeedSampler:
         self._lock = threading.Lock()
         self._busy: list[float] = []
         self._rtf: float | None = None
+        self._finals = 0
 
-    def add(self, rtf: float | None, final_busy: float | None) -> None:
-        """記一次 metrics；還沒有完整辨識（None）或超出範圍的值不算。"""
+    def add(self, rtf: float | None, final_busy: float | None, finals: int) -> None:
+        """記一次 metrics；還沒有完整辨識（None）或超出範圍的值不算。
+
+        Args:
+            rtf: metrics 的即時倍率。
+            final_busy: metrics 的完整辨識忙碌度。
+            finals: 到目前為止完成的完整辨識句數（`PipelineMetrics.finals`，整場累計）。
+        """
         with self._lock:
             if _valid_busy(final_busy):
                 self._busy.append(float(final_busy))  # type: ignore[arg-type]
             if _valid_rtf(rtf):
                 self._rtf = float(rtf)  # type: ignore[arg-type]
+            if isinstance(finals, int) and not isinstance(finals, bool):
+                # 累計值只增不減；取最大值，順序錯亂的回報不會讓句數變少
+                self._finals = max(self._finals, finals)
 
     def result(self) -> SessionSpeed | None:
-        """這場的代表值；資料不足（少於 `MIN_SAMPLES` 或沒有 rtf）時 None。"""
+        """這場的代表值；資料不足（少於 `MIN_SAMPLES`、少於 `MIN_FINALS` 句或沒有 rtf）時 None。"""
         with self._lock:
             busy = sorted(self._busy)
             rtf = self._rtf
-        if rtf is None or len(busy) < MIN_SAMPLES:
+            finals = self._finals
+        if rtf is None or len(busy) < MIN_SAMPLES or finals < MIN_FINALS:
             return None
         index = min(len(busy) - 1, int(BUSY_PERCENTILE * len(busy)))
         return SessionSpeed(
@@ -363,7 +379,8 @@ class SpeedStore:
             try:
                 write_json_atomic(self._path, payload)
             except OSError as exc:
-                logger.error(
+                # 速度校正只是輔助：記 warning 就好，error 會變成介面上的錯誤提醒
+                logger.warning(
                     "cannot save the speed measurement to %s: %s", self._path, exc
                 )
         return record

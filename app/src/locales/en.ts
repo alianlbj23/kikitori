@@ -355,7 +355,7 @@ export const en: Messages = {
   "startdl.stillMissing": "{model} was already downloaded, but the engine still reports it missing.",
   "startdl.downloading": "Subtitles start automatically once the downloads finish.",
   "startdl.starting": "Downloads finished; starting.",
-  "startdl.failedHelp": "A download failed. Press Retry, or choose other models on the Models page.",
+  "startdl.failedHelp": "A download failed. Press \"Download again\", or choose other models on the Models page.",
   "startdl.pullUnsupported": "The translation server {url} is not Ollama, so kikitori cannot download translation models for you. Install {models} on that server yourself, or choose an installed model on the Models page. You can also turn off \"Show translation\" to see the original only.",
   "startdl.serverUnreachable": "Cannot connect to the translation server {url}. If you use Ollama, start it first (open the Ollama app, or run ollama serve in a terminal), then press Retry. You can also turn off \"Show translation\" to see the original only.",
   "startdl.authFailed": "The translation server {url} rejected the request — check the API key (the environment variable named in Settings), then press Retry.",
@@ -374,9 +374,8 @@ export const en: Messages = {
   "gpu.noCublas": "Installed, but no usable cuBLAS is detected. Restart the engine, then press \"Detect again\".",
   "gpu.sizeApprox": "about {size}",
   "gpu.sizeUnknown": "a few hundred MB",
-  "gpuReminder.text":
-    "This computer has an NVIDIA graphics card, but the GPU acceleration component has not been downloaded, so speech recognition runs on the CPU, which is slower. Accept the NVIDIA license and download it on the Models page to use the graphics card.",
-  "gpuReminder.open": "Go to Models",
+  "gpuReminder.text": "This computer has an NVIDIA graphics card, but the GPU acceleration component has not been downloaded, so speech recognition runs on the CPU, which is slower. Accept the NVIDIA license and download the component below to use the graphics card.",
+  "gpuReminder.open": "Go to the GPU component",
   "gpu.readLicense": "Read the license",
   "gpu.download": "Download GPU acceleration component",
   "gpu.consentNotice":
@@ -410,7 +409,7 @@ export const en: Messages = {
   "download.done": "{model} downloaded.",
   "download.failed": "{what} failed to download: {error}",
   "download.ollamaOutdated":
-    "The Ollama on this computer is too old to download this translation model. Update Ollama from https://ollama.com/download, then press Retry.",
+    "The Ollama on this computer is too old to download this translation model. Update Ollama from https://ollama.com/download, then press \"Download again\".",
 
   "tr.title": "Translation models",
   "tr.installedCount": {
@@ -1005,7 +1004,7 @@ export const en: Messages = {
   "serve.translationModels": "Translation: real-time {fast} · full {final}",
   "serve.modelUnset": "not set",
   "serve.loadHeading": "This computer's load",
-  "serve.stop": "Stop providing compute",
+  "serve.stop": "Stop doing the work for other computers",
   "serve.startBlocked": "Another computer is using this computer's graphics card. Subtitles can start here once it stops.",
   "serve.what.asrFinal": "the full recognition model",
   "serve.what.asrFast": "the real-time recognition model",
@@ -1048,6 +1047,7 @@ export const en: Messages = {
   "overlay.status.behind": "Falling behind (load too high)",
   "noAudio.title": "No sound is coming in",
   "noAudio.body": "Make sure the video is playing and not muted, and that the right sound source is chosen. This goes away by itself once there is sound.",
+  "noAudio.bodyMic": "Make sure the microphone is connected and not muted, and that it is the chosen sound source. This goes away by itself once there is sound.",
   "modeBar.linkStandby": "Connects when you start",
   "modeBar.linkConnecting": "Connecting…",
   "nav.suggestions": {
@@ -1106,6 +1106,11 @@ export const en: Messages = {
   "ready.state.error": "Failed",
   "ready.state.off": "Off",
   "ready.loading": "Loading the models…",
+  "ready.loadingStep": "Loading the models ({done}/{total}: {step})…",
+  "ready.loadingCount": "Loading the models ({done}/{total})…",
+  "ready.step.asr_fast": "live subtitle model",
+  "ready.step.asr_final": "final subtitle model",
+  "ready.step.translation": "translation model",
   "ready.loadingBody": "The first time can take a while; listening starts once they are loaded.",
   "ready.listening": "Listening…",
   "ready.listeningBody": "What is said appears here as soon as it is heard, original above, translation below.",
@@ -1214,7 +1219,7 @@ export const en: Messages = {
   "perf.card.title": "Performance on this Mac",
   "perf.verdict.smooth": "Runs smoothly",
   "perf.verdict.slower": "Usable, but a little slow",
-  "perf.verdict.unmeasured": "Usable; the speed is confirmed after your first session",
+  "perf.verdict.unmeasured": "Enough memory; the speed is confirmed after your first session",
   "perf.verdict.pairWithAnother": "Best paired with another computer",
   "perf.card.useRecommended": "Use the recommended setup",
   "perf.card.applying": "Applying…",

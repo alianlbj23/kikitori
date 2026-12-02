@@ -586,7 +586,7 @@ class RemoteServer:
             return
         if hello.intent == "manage":
             try:
-                self._manage(connection, link, spki)
+                self._manage(connection, link, spki, hello)
             finally:
                 link.close(1000, "request handled")
                 link.join(5.0)
@@ -715,7 +715,9 @@ class RemoteServer:
 
     # --- 管理（compute-capacity 七） ------------------------------------------------
 
-    def _manage(self, connection: ServerConnection, link: Link, spki: bytes) -> None:
+    def _manage(
+        self, connection: ServerConnection, link: Link, spki: bytes, hello: rp.Hello
+    ) -> None:
         """`hello intent manage` 之後：讀一則請求、處理、回覆（呼叫端關閉連線）。不佔 GPU。"""
         link.send(self._welcome(detect=False))
         try:
@@ -734,7 +736,12 @@ class RemoteServer:
         if isinstance(request, rp.HostSetModels):
             link.send(self._set_models(by, request))
         elif isinstance(request, rp.HostDownload):
-            self._download(link, by, request.model)
+            self._download(
+                link,
+                by,
+                request.model,
+                with_codes=rp.understands_download_codes(hello.app_version),
+            )
         else:
             logger.warning(
                 "remote client sent %s on a manage connection", type(request).__name__
@@ -840,8 +847,13 @@ class RemoteServer:
         have = {normalize_model_name(str(name)) for name in installed}
         return [m for m in wanted if normalize_model_name(m) not in have]
 
-    def _download(self, link: Link, by: str, model: str) -> None:
-        """請宿主下載 `model`，把進度轉給 A 直到結束；A 離開就不再轉送（下載照常）。"""
+    def _download(
+        self, link: Link, by: str, model: str, *, with_codes: bool = False
+    ) -> None:
+        """請宿主下載 `model`，把進度轉給 A 直到結束；A 離開就不再轉送（下載照常）。
+
+        `with_codes`：A 認得下載錯誤代碼（0.5 起），失敗時附上；舊版 A 不送（它拒絕不認得的欄位）。
+        """
         if model not in MODELS:
             link.send(
                 rp.host_error(
@@ -888,6 +900,7 @@ class RemoteServer:
                     snapshot.total,
                     snapshot.state,
                     snapshot.error,
+                    snapshot.code if with_codes else None,
                 )
             )
             if snapshot.state != "downloading":
@@ -1102,8 +1115,8 @@ class RemoteServer:
             try:
                 recorder.save()
             except Exception:
-                # 速度校正只是輔助：記錄後照常釋放
-                logger.exception("saving the speed measurement failed")
+                # 速度校正只是輔助：記 warning 後照常釋放（error 會在 A 端變成錯誤提醒）
+                logger.warning("saving the speed measurement failed", exc_info=True)
         components, session.components = session.components, None
         if components is not None:
             release_components(components)

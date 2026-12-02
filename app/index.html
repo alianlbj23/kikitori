@@ -119,8 +119,10 @@
         </details>
         </div>
 
+        <!-- 開始 stays put (R3/N1): what comes and goes — the start note, the load line — is above it, and the
+             engine footer below keeps its height (the metrics row is reserved, main.css), so the button is where
+             it was when the pointer comes back to press 停止. -->
         <div class="rail-foot">
-        <button type="button" id="start" class="start" data-state="idle" aria-describedby="start-note"></button>
         <!-- Why Start waits and, where it can be fixed here, the fix (lib/start-readiness.ts; R4/R5/T12). The only
              「重新啟動引擎」 in the rail is this line's button. -->
         <div class="rail-hint start-note" id="start-note" hidden>
@@ -148,6 +150,8 @@
         </details>
         <!-- 跟不上 for a minute (hardware.md 效能告知 ④): one line to the models page, at most once a session. -->
         <button type="button" class="link-button load-help" id="load-help" data-i18n="perf.running.link" hidden></button>
+
+        <button type="button" id="start" class="start" data-state="idle" aria-describedby="start-note"></button>
 
         <!-- Only the state line is live: the meter and latency below change every second (X-10). -->
         <footer class="engine">
@@ -280,7 +284,8 @@
           <!-- Nothing heard for a while after Start (lib/metrics.ts no_audio); gone once there is sound. -->
           <section class="no-audio" id="no-audio" role="status" aria-labelledby="no-audio-title" hidden>
             <p class="no-audio-title" id="no-audio-title" data-i18n="noAudio.title"></p>
-            <p data-i18n="noAudio.body"></p>
+            <!-- The words depend on the mode (N4): a video in 影片翻譯, the microphone in 即時口譯. -->
+            <p id="no-audio-body"></p>
             <button type="button" class="ghost" id="no-audio-source" data-i18n="noAudio.stopAndChange"></button>
           </section>
           <!-- Speaker labels (docs/specs/speaker-labels.md): moved into the row whose chip was clicked. -->
@@ -293,6 +298,8 @@
           <div class="empty" id="transcript-empty">
             <p class="empty-title" id="empty-title" tabindex="-1"></p>
             <p class="empty-body" id="empty-body" hidden></p>
+            <!-- T2: how far loading got (status loading's step/done/total); no value before the first step. -->
+            <progress class="empty-progress" id="empty-progress" max="2" data-i18n-aria-label="ready.loading" hidden></progress>
             <ol class="ready-list" id="ready-list" hidden></ol>
             <p class="ready-first-run" id="ready-first-run" hidden></p>
           </div>

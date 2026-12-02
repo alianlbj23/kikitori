@@ -248,11 +248,13 @@ body {
   color: var(--on-ai-dim);
 }
 
+/* The border is the only edge of the field on the indigo rail: 0.42 white keeps it ≥ 3:1 against the rail in
+   both themes (N10, WCAG 1.4.11; 0.18 was 1.77:1). */
 .rail-select {
   width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-s);
-  border: 1px solid rgb(255 255 255 / 0.18);
+  border: 1px solid rgb(255 255 255 / 0.42);
   background: var(--ai-deep);
   color: var(--on-ai);
   /* Linux WebKitGTK draws <select> natively and ignores the background above, so
@@ -363,6 +365,13 @@ body {
   font-size: var(--t-xs);
   color: var(--on-ai-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* Hidden while idle but its row is kept, so the footer below 開始 has one height and the button does not
+   move when a session starts (R3/N1). Hidden content is not read out either way (visibility). */
+.metrics[hidden] {
+  display: flex !important;
+  visibility: hidden;
 }
 
 .meter {
@@ -1181,6 +1190,14 @@ input[type="range"] {
   margin: 0;
 }
 
+/* T2: the loading steps under 「正在載入模型（1/2：…）…」. */
+.empty-progress {
+  display: block;
+  width: min(320px, 100%);
+  margin-top: 12px;
+  accent-color: var(--primary-bg);
+}
+
 /* The ready-to-start checklist (lib/ready-checklist.ts): a mark, the words, the fix. */
 .ready-list {
   list-style: none;
@@ -1951,7 +1968,7 @@ textarea {
   margin-top: 6px;
   padding: 8px 10px;
   border-radius: var(--radius-s);
-  border: 1px solid rgb(255 255 255 / 0.18);
+  border: 1px solid rgb(255 255 255 / 0.42);
   background: var(--ai-deep);
   color: var(--on-ai);
   font: inherit;

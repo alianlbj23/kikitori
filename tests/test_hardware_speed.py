@@ -20,10 +20,12 @@ def _store(tmp: str, when: str = "2026-12-02T08:00:00+00:00") -> sp.SpeedStore:
     )
 
 
-def _sampler(rtf: float, busy: list[float]) -> sp.SpeedSampler:
+def _sampler(
+    rtf: float, busy: list[float], finals: int = sp.MIN_FINALS
+) -> sp.SpeedSampler:
     sampler = sp.SpeedSampler()
     for value in busy:
-        sampler.add(rtf, value)
+        sampler.add(rtf, value, finals)
     return sampler
 
 
@@ -47,12 +49,23 @@ class SamplerTest(unittest.TestCase):
         self.assertEqual(result.samples, sp.MIN_SAMPLES)
         self.assertEqual(result.rtf, 0.4)
 
+    def test_needs_enough_final_sentences(self) -> None:
+        # 只說了一兩句的 session：rtf 只是一兩句的值，忙碌度幾乎都是 0，不算一次有效樣本
+        self.assertEqual(sp.MIN_FINALS, 5)
+        busy = [0.5] * (sp.MIN_SAMPLES * 2)
+        self.assertIsNone(_sampler(0.4, busy, finals=sp.MIN_FINALS - 1).result())
+        self.assertIsNotNone(_sampler(0.4, busy, finals=sp.MIN_FINALS).result())
+        # 句數取整場最大值（之後的 metrics 不會讓它變少）
+        sampler = _sampler(0.4, busy, finals=sp.MIN_FINALS)
+        sampler.add(0.4, 0.5, 0)
+        self.assertIsNotNone(sampler.result())
+
     def test_busy_is_the_sustained_peak_and_rtf_the_last_median(self) -> None:
         # 忙碌度取 90 百分位（說話稀疏的時段不該把整場拉低）；rtf 已是最近 10 句的中位數，取最後一個
         sampler = sp.SpeedSampler()
         for i in range(100):
-            sampler.add(0.2 + i / 1000, i / 100)
-        sampler.add(None, None)  # 還沒有完整辨識的時刻不算
+            sampler.add(0.2 + i / 1000, i / 100, i)
+        sampler.add(None, None, 0)  # 還沒有完整辨識的時刻不算
         result = sampler.result()
         assert result is not None
         self.assertEqual(result.samples, 100)
@@ -62,14 +75,18 @@ class SamplerTest(unittest.TestCase):
     def test_rejects_values_out_of_range(self) -> None:
         sampler = sp.SpeedSampler()
         for _ in range(sp.MIN_SAMPLES):
-            sampler.add(float("nan"), 1.5)
-            sampler.add(-1.0, -0.1)
+            sampler.add(float("nan"), 1.5, sp.MIN_FINALS)
+            sampler.add(-1.0, -0.1, sp.MIN_FINALS)
         self.assertIsNone(sampler.result())
 
     def test_thread_safe(self) -> None:
         sampler = sp.SpeedSampler()
         threads = [
-            threading.Thread(target=lambda: [sampler.add(0.5, 0.5) for _ in range(200)])
+            threading.Thread(
+                target=lambda: [
+                    sampler.add(0.5, 0.5, sp.MIN_FINALS) for _ in range(200)
+                ]
+            )
             for _ in range(4)
         ]
         for t in threads:
@@ -205,12 +222,14 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([r.to_dict() for r in records], [good])
 
     def test_write_failure_is_logged_and_kept_in_memory(self) -> None:
-        # 存不進去（例如資料夾唯讀）不影響字幕：記 error，這次執行期間仍回報實測值
+        # 存不進去（例如資料夾唯讀）不影響字幕：只記 warning（速度校正是輔助，介面不該跳錯誤
+        # 提醒），這次執行期間仍回報實測值
         blocker = Path(self.tmp) / "file"
         blocker.write_text("x", encoding="utf-8")
         store = sp.SpeedStore(blocker / sp.SPEED_FILENAME)
-        with self.assertLogs(sp.logger, "ERROR"):
+        with self.assertLogs(sp.logger, "WARNING") as logs:
             record = self._record(store, 0.3, 0.4)
+        self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
         self.assertEqual(store.get("small", "cpu", "int8"), record)
 
 

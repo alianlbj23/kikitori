@@ -340,7 +340,7 @@ export const ko: Messages = {
   "startdl.stillMissing": "{model} 모델은 이미 다운로드했지만 엔진이 여전히 이 모델이 없다고 보고합니다.",
   "startdl.downloading": "다운로드가 끝나면 자막이 자동으로 시작됩니다.",
   "startdl.starting": "다운로드가 완료되어 시작하는 중입니다.",
-  "startdl.failedHelp": "일부 모델을 다운로드하지 못했습니다. '다시 시도'를 누르거나 '모델' 페이지에서 다른 모델을 선택하세요.",
+  "startdl.failedHelp": "일부 모델을 다운로드하지 못했습니다. '다시 다운로드'를 누르거나 '모델' 페이지에서 다른 모델을 선택하세요.",
   "startdl.pullUnsupported":
     "번역 서비스({url})가 Ollama가 아니므로 kikitori에서 번역 모델을 대신 다운로드할 수 없습니다. 해당 서비스에 {models} 모델을 직접 설치하거나 '모델' 페이지에서 설치된 모델을 선택하세요. '번역 표시'를 끄고 원문만 볼 수도 있습니다.",
   "startdl.serverUnreachable":
@@ -362,9 +362,8 @@ export const ko: Messages = {
   "gpu.noCublas": "설치되었지만 사용 가능한 cuBLAS를 감지하지 못했습니다. 엔진을 다시 시작한 후 '다시 감지'를 누르세요.",
   "gpu.sizeApprox": "약 {size}",
   "gpu.sizeUnknown": "수백 MB",
-  "gpuReminder.text":
-    "이 컴퓨터에는 NVIDIA 그래픽 카드가 있지만 'GPU 가속 구성 요소'를 아직 다운로드하지 않아 음성 인식이 CPU로 실행되어 느립니다. '모델' 페이지에서 NVIDIA 라이선스에 동의하고 다운로드하면 그래픽 카드로 가속할 수 있습니다.",
-  "gpuReminder.open": "모델 페이지로 이동",
+  "gpuReminder.text": "이 컴퓨터에는 NVIDIA 그래픽 카드가 있지만 'GPU 가속 구성 요소'를 아직 다운로드하지 않아 음성 인식이 CPU로 실행되어 느립니다. 아래 'GPU 가속 구성 요소'에서 NVIDIA 라이선스에 동의하고 다운로드하면 그래픽 카드로 가속할 수 있습니다.",
+  "gpuReminder.open": "GPU 가속 구성 요소로 이동",
   "gpu.readLicense": "라이선스 조항 읽기",
   "gpu.download": "GPU 가속 구성 요소 다운로드",
   "gpu.consentNotice":
@@ -398,7 +397,7 @@ export const ko: Messages = {
   "download.done": "{model} 다운로드를 완료했습니다.",
   "download.failed": "{what} 다운로드 실패: {error}",
   "download.ollamaOutdated":
-    "이 컴퓨터의 Ollama 버전이 오래되어 이 번역 모델을 다운로드할 수 없습니다. https://ollama.com/download 에서 Ollama를 업데이트한 뒤 '다시 시도'를 누르세요.",
+    "이 컴퓨터의 Ollama 버전이 오래되어 이 번역 모델을 다운로드할 수 없습니다. https://ollama.com/download 에서 Ollama를 업데이트한 뒤 '다시 다운로드'를 누르세요.",
 
   "tr.title": "번역 모델",
   "tr.installedCount": { other: "번역 서비스 {url}에 모델 {count}개가 설치되어 있습니다." },
@@ -987,7 +986,7 @@ export const ko: Messages = {
   "serve.translationModels": "번역: 실시간 {fast} · 최종 {final}",
   "serve.modelUnset": "설정 안 됨",
   "serve.loadHeading": "이 컴퓨터의 처리 부하",
-  "serve.stop": "처리 제공 중지",
+  "serve.stop": "다른 컴퓨터의 처리 돕기 중지",
   "serve.startBlocked": "다른 컴퓨터가 이 컴퓨터의 그래픽카드를 사용하고 있습니다. 그 컴퓨터가 멈춘 뒤에 이 컴퓨터에서 자막을 시작할 수 있습니다.",
   "serve.what.asrFinal": "최종 인식 모델",
   "serve.what.asrFast": "실시간 인식 모델",
@@ -1030,6 +1029,7 @@ export const ko: Messages = {
   "overlay.status.behind": "따라가지 못함(부하 과다)",
   "noAudio.title": "소리가 들리지 않습니다",
   "noAudio.body": "영상이 재생 중이고 음소거되지 않았는지, 오디오 소스를 제대로 선택했는지 확인하세요. 소리가 들리면 이 안내는 저절로 사라집니다.",
+  "noAudio.bodyMic": "마이크가 연결되어 있고 음소거되지 않았는지, 오디오 소스로 그 마이크를 선택했는지 확인하세요. 소리가 들리면 이 안내는 저절로 사라집니다.",
   "modeBar.linkStandby": "시작할 때 연결",
   "modeBar.linkConnecting": "연결하는 중…",
   "nav.suggestions": {
@@ -1087,6 +1087,11 @@ export const ko: Messages = {
   "ready.state.error": "실패",
   "ready.state.off": "꺼짐",
   "ready.loading": "모델을 불러오는 중…",
+  "ready.loadingStep": "모델을 불러오는 중({done}/{total}: {step})…",
+  "ready.loadingCount": "모델을 불러오는 중({done}/{total})…",
+  "ready.step.asr_fast": "실시간 자막 모델",
+  "ready.step.asr_final": "최종 자막 모델",
+  "ready.step.translation": "번역 모델",
   "ready.loadingBody": "처음에는 시간이 조금 걸릴 수 있습니다. 불러오기가 끝나면 듣기 시작합니다.",
   "ready.listening": "듣는 중…",
   "ready.listeningBody": "말소리가 들리면 여기에 나타납니다. 위가 원문, 아래가 번역입니다.",
@@ -1193,7 +1198,7 @@ export const ko: Messages = {
   "perf.card.title": "이 Mac의 성능",
   "perf.verdict.smooth": "원활하게 쓸 수 있음",
   "perf.verdict.slower": "쓸 수 있지만 조금 느림",
-  "perf.verdict.unmeasured": "쓸 수 있음. 속도는 처음 사용한 뒤 확인됩니다",
+  "perf.verdict.unmeasured": "메모리 충분. 속도는 처음 사용한 뒤 확인됩니다",
   "perf.verdict.pairWithAnother": "다른 컴퓨터와 함께 쓰기를 권장",
   "perf.card.useRecommended": "권장 구성 사용",
   "perf.card.applying": "적용하는 중…",

@@ -49,6 +49,7 @@ import {
 import {
   computeTypeLabel,
   describeStatus,
+  loadingText,
   describeStatusError,
   deviceLabel,
   formatBytes,
@@ -175,6 +176,8 @@ import {
   formatHostPort,
   hostInfoActions,
   hostInfoErrorText,
+  isExpectedHostInfoFailure,
+  trustedNames,
   hostInfoShortError,
   hostSummary,
   isPairDialogFinished,
@@ -235,6 +238,7 @@ import {
   firstCardVerdict,
   measuredRows,
   modelTags,
+  fastPathSpeed,
   needsStartConfirm,
   showsFirstCard,
   slowModels,
@@ -312,6 +316,7 @@ import type {
   HardwareReport,
   LanguageInfo,
   LanguagePreview,
+  LoadProgress,
   LicenseFolder,
   MetricsEvent,
   Mode,
@@ -329,6 +334,7 @@ import { watchLineStart } from "../lib/line-start";
 import {
   NOTICE_KEYS,
   downloadDoneNotice,
+  downloadFailedKey,
   downloadFailedNotice,
   engineFailedNotice,
   engineInterruptedNotice,
@@ -529,6 +535,8 @@ interface State {
   serving: ServingState;
   /** The running remote session lost its link and is reconnecting (the mode bar's dot). */
   reconnecting: boolean;
+  /** The last loading step of the starting session (`status loading` data, T2); null otherwise. */
+  loadProgress: LoadProgress | null;
   /** The last session's subtitles stopped without the user (T4; lib/session-health.ts); cleared by the next start. */
   interrupted: boolean;
   /** What a download, cancel or delete did, said in that model's own row of the models page (M2, M15). */
@@ -688,6 +696,7 @@ const state: State = {
   hostDownloads: new Map(),
   serving: emptyServing(),
   reconnecting: false,
+  loadProgress: null,
   rowNotes: new Map(),
   translationPulls: new Map(),
   translationNotes: new Map(),
@@ -733,6 +742,7 @@ const el = {
   transcriptUndo: byId<HTMLButtonElement>("transcript-undo"),
   emptyTitle: byId("empty-title"),
   emptyBody: byId("empty-body"),
+  emptyProgress: byId<HTMLProgressElement>("empty-progress"),
   readyList: byId("ready-list"),
   readyFirstRun: byId("ready-first-run"),
   newLines: byId<HTMLButtonElement>("transcript-new-lines"),
@@ -777,6 +787,7 @@ const el = {
   transcript: byId<HTMLOListElement>("transcript"),
   transcriptEmpty: byId("transcript-empty"),
   noAudio: byId("no-audio"),
+  noAudioBody: byId("no-audio-body"),
   noAudioSource: byId<HTMLButtonElement>("no-audio-source"),
   modelsSuggestions: byId("models-suggestions"),
   overlayVisible: byId<HTMLInputElement>("overlay-visible"),
@@ -1073,7 +1084,32 @@ const sessionEnd = new SessionEndSave(() => saveAtSessionEnd(), {
  * clear can no longer be undone, so it never locks in the emptied log (T3).
  */
 function saveAtSessionEnd(): void {
-  if (!clearUndo.deferSave(() => void autoSaveTranscript())) void autoSaveTranscript();
+  if (!clearUndo.deferSave(runAutoSave)) runAutoSave();
+  syncCloseGuard();
+}
+
+/** The session-end auto-save in progress, so closing the window can wait for it (item 4). */
+let autoSaveRun: Promise<void> = Promise.resolve();
+
+function runAutoSave(): void {
+  autoSaveRun = autoSaveTranscript();
+  syncCloseGuard();
+}
+
+/** How long quitting waits for the session-end auto-save before it goes anyway. */
+const CLOSE_SAVE_WAIT_MS = 5000;
+
+/**
+ * Quitting: a session-end save waiting out the 10 s undo window of 「清除整份紀錄」
+ * (or the 2 s for the last final) would be lost with the window. Nobody can press
+ * 復原 once the window is gone, so the clear is kept and the save runs now. The
+ * close guard (syncCloseGuard) is up while such a save waits, so the close
+ * request comes here instead of quitting at once.
+ */
+async function finishAutoSaveBeforeClosing(): Promise<void> {
+  sessionEnd.flush();
+  clearUndo.keepClear();
+  await Promise.race([autoSaveRun, new Promise((r) => window.setTimeout(r, CLOSE_SAVE_WAIT_MS))]);
 }
 
 /**
@@ -1087,6 +1123,8 @@ function setSessionState(next: EngineState, fromEngine: boolean): void {
   state.sessionState = next;
   if (wasActive && !sessionActive()) sessionEnd.ended(fromEngine);
   else if (fromEngine && !sessionActive()) sessionEnd.engineIdle();
+  // A save waiting for the engine's idle: closing the window lets it run first (item 4).
+  syncCloseGuard();
   if (!sessionActive()) {
     // A remote session that ended cannot be reconnecting any more, and its round trip is history.
     notices.removeByKey(NOTICE_KEYS.reconnect);
@@ -1149,7 +1187,7 @@ function runStartNoteAction(): void {
 }
 
 function renderStatus(): void {
-  const view = describeStatus(state.bridge, state.sessionState);
+  const view = describeStatus(state.bridge, state.sessionState, state.reconnecting);
   el.statusDot.dataset.tone = view.tone;
   el.statusLabel.textContent = view.label;
   const phase = state.bridge?.phase;
@@ -1264,7 +1302,7 @@ function renderMetrics(): void {
       },
     });
   }
-  renderNoAudio(view.warnings.includes("no_audio"));
+  renderNoAudio(view.warnings.includes("no_audio") && !state.reconnecting);
   renderSessionHealth();
 
   window.clearTimeout(noAudioTimer);
@@ -1342,6 +1380,8 @@ async function startAgain(): Promise<void> {
 
 /** 「沒有聽到聲音」 in the transcript (lib/metrics.ts no_audio); it goes away by itself once there is sound. */
 function renderNoAudio(show: boolean): void {
+  // 即時口譯 listens to a microphone: 「確認影片正在播放」 would be the wrong advice there (N4).
+  setIfChanged(el.noAudioBody, "textContent", t(state.mode === "interpret" ? "noAudio.bodyMic" : "noAudio.body"));
   if (el.noAudio.hidden === !show) return;
   el.noAudio.hidden = !show;
   // 「正在聆聽…」 gives way to 「沒有聽到聲音」 instead of saying the opposite next to it.
@@ -1416,10 +1456,16 @@ async function setDevice(deviceId: string | null): Promise<void> {
 
 async function toggleSession(): Promise<void> {
   if (state.busy) return;
-  const stopping = sessionActive();
-  // Before 啟動中… and before any download: a combination with a model measured too slow here asks
-  // first (hardware.md 效能告知 ③); a model never run here has no measurement and asks nothing.
-  if (!stopping && !(await confirmSlowStart())) return;
+  let stopping = sessionActive();
+  if (!stopping) {
+    // Before 啟動中… and before any download: a combination with a model measured too slow here asks
+    // first (hardware.md 效能告知 ③); a model never run here has no measurement and asks nothing.
+    if (!(await confirmSlowStart())) return;
+    // The question waited for an answer: a session may have started meanwhile (a shortcut, a notice's
+    // 開始). The answer was 「開始」, so a running session is left alone, never stopped.
+    stopping = sessionActive();
+    if (stopping) return;
+  }
   if (state.busy) return;
   state.busy = true;
   startBusy.start(t(stopping ? "start.stopping" : "start.starting"));
@@ -1612,6 +1658,7 @@ function renderStartDownloads(): void {
   );
   el.startDownloadsMessage.textContent = view.message;
   el.startDownloadsRetry.hidden = !view.canRetry;
+  setIfChanged(el.startDownloadsRetry, "textContent", view.retryLabel);
   el.startDownloadsRetry.disabled = !engineReady();
   el.startDownloadsCancel.hidden = !view.canCancel;
 }
@@ -1798,10 +1845,13 @@ function renderTranscriptEmpty(): void {
   if (!show) return;
   const loading = state.sessionState === "loading";
   const running = state.sessionState === "running";
+  renderLoadingProgress(loading);
   if (loading || running) {
-    setIfChanged(el.emptyTitle, "textContent", t(running ? "ready.listening" : "ready.loading"));
+    // N5: the compute host is gone: 「正在聆聽」 would not be true.
+    const title = loading ? loadingText(state.loadProgress) : state.reconnecting ? t("remote.reconnecting") : t("ready.listening");
+    setIfChanged(el.emptyTitle, "textContent", title);
     setIfChanged(el.emptyBody, "textContent", t(running ? "ready.listeningBody" : "ready.loadingBody"));
-    el.emptyBody.hidden = false;
+    el.emptyBody.hidden = running && state.reconnecting;
     el.readyList.hidden = true;
     el.readyFirstRun.hidden = true;
     return;
@@ -1811,6 +1861,22 @@ function renderTranscriptEmpty(): void {
   el.readyList.hidden = false;
   renderReadyChecklist();
   renderFirstRunSummary();
+}
+
+/**
+ * The bar under 「正在載入模型（1/2：即時字幕模型）…」 (T2): moving with each finished
+ * step; without a step yet it has no value (the browser shows it as working).
+ */
+function renderLoadingProgress(loading: boolean): void {
+  el.emptyProgress.hidden = !loading;
+  if (!loading) return;
+  const p = state.loadProgress;
+  if (p) {
+    el.emptyProgress.max = p.total;
+    el.emptyProgress.value = p.done;
+  } else {
+    el.emptyProgress.removeAttribute("value");
+  }
 }
 
 /** The checklist rows as last drawn, so a redraw with the same rows keeps the buttons (and focus). */
@@ -2941,11 +3007,11 @@ function renderCurrent(): void {
   const rec = state.hardware?.recommendation ?? null;
   replace(el.currentList, ...currentUseRows(s, rec).flatMap((row) => [h("dt", {}, row.label), h("dd", {}, row.value)]));
   const preview = state.preview;
-  const changes = preview && preview.differs ? recommendationChanges(preview.patch, s) : [];
+  const changes = preview && preview.differs ? recommendationChanges(preview.patch, s, autoDevice()) : [];
   const parts: (HTMLElement | string)[] = [];
   // The suggestion cards right below say the same with their own buttons: not twice.
-  const offered = notices.byKey(NOTICE_KEYS.offer) !== undefined;
-  const gpuOffered = notices.byKey(NOTICE_KEYS.gpuReminder) !== undefined;
+  const offered = notices.byKey(NOTICE_KEYS.offer) !== null;
+  const gpuOffered = notices.byKey(NOTICE_KEYS.gpuReminder) !== null;
   if (preview && !(changes.length && offered)) {
     parts.push(changes.length ? t("models.current.differs", { changes: changesText(changes) }) : t("models.current.matches"));
   }
@@ -2959,6 +3025,9 @@ function renderCurrent(): void {
     parts.push(" ", t("rec.gpuRuntimeMissing"), " ", go);
   }
   replace(el.currentMatch, ...parts);
+  // The offer card has its own 套用: 「套用建議組合」 next to it would be the same button twice (M5).
+  // Not while it is busy or showing its result, so focus and 復原 stay where they are.
+  el.applyRecommendation.hidden = offered && !applyBusy.busy && !state.recUndo;
   if (!applyBusy.busy) el.applyRecommendation.setAttribute("aria-disabled", String(!engineReady() || !rec));
   renderRecStatus();
 }
@@ -3088,7 +3157,10 @@ function renderPerfCard(): void {
         : t("perf.card.chipShort", { chip, gb });
   const tagsOf = (id: string) => {
     const model = state.models?.asr.find((m) => m.id === id);
-    return model ? t("perf.card.modelTags", { model: id, tags: joinList(modelTags(model.fit, model.speed).map((tag) => tag.text)) }) : null;
+    if (!model) return null;
+    // speed.json is the final pass's: as the real-time model only, it is 還沒測過.
+    const speed = id === rec.final_asr.model ? model.speed : fastPathSpeed(model.speed);
+    return t("perf.card.modelTags", { model: id, tags: joinList(modelTags(model.fit, speed).map((tag) => tag.text)) });
   };
   const ids = [...new Set([rec.fast_asr.model, rec.final_asr.model])];
   replace(
@@ -3174,7 +3246,8 @@ async function confirmSlowStart(): Promise<boolean> {
   el.perfConfirmDontAsk.checked = false;
   perfConfirmFocus = rememberFocus(document, () => [el.start]);
   el.perfConfirm.showModal();
-  el.perfConfirmStart.focus();
+  // Like the other confirmations, the safe choice has focus (N6): Enter does not start a slow combination.
+  el.perfConfirmRecommended.focus();
   const choice = await new Promise<PerfConfirmChoice>((resolve) => {
     perfConfirmAnswer = resolve;
   });
@@ -3366,6 +3439,11 @@ async function dismissGpuReminder(): Promise<void> {
   }
 }
 
+/** The device 自動 uses on this computer now: the recommendation's (models-page.ts deviceText). */
+function autoDevice(): string | null {
+  return state.preview?.recommendation.final_asr.device ?? state.hardware?.recommendation.final_asr.device ?? null;
+}
+
 function renderOffer(): void {
   renderGpuReminder();
   const preview = state.preview;
@@ -3376,7 +3454,7 @@ function renderOffer(): void {
   if (
     state.perfCard !== null ||
     !preview ||
-    !shouldOfferRecommendation(preview, dismissed, remote, settings) ||
+    !shouldOfferRecommendation(preview, dismissed, remote, settings, autoDevice()) ||
     state.closedOffers.has(preview.fingerprint)
   ) {
     notices.removeByKey(NOTICE_KEYS.offer);
@@ -3677,6 +3755,21 @@ async function downloadGpuRuntime(): Promise<void> {
   }
 }
 
+/**
+ * A failed download's 「重新下載」 in the notice bar (N3). The GPU component needs the NVIDIA license accepted
+ * on the models page; without it the button takes the user there instead.
+ */
+function redownloadFromNotice(what: NoticeText, model: string): void {
+  notices.removeByKey(downloadFailedKey(what));
+  if (model !== GPU_RUNTIME_ID) {
+    void downloadModel(model);
+  } else if (state.gpuLicenseAccepted) {
+    void downloadGpuRuntime();
+  } else {
+    void openGpuRuntime();
+  }
+}
+
 /** The ASR layer will not retry CUDA in this engine process: restart it when safe. */
 function onGpuRuntimeInstalled(): void {
   // The agreement was for this download; another one asks again.
@@ -3722,14 +3815,25 @@ function downloadedCell(model: AsrModel): HTMLElement {
     const yes = h("button", { type: "button", class: "danger" }, t("asr.deleteYes"));
     yes.addEventListener("click", () => void deleteModel(model));
     const no = h("button", { type: "button", class: "ghost" }, t("asr.deleteNo"));
-    no.addEventListener("click", () => {
+    const cancel = () => {
       state.confirmDelete = null;
       renderModels();
       focusRow(model.id, ".delete-model");
-    });
-    wrap.append(
-      h("div", { class: "delete-confirm", role: "group" }, h("p", {}, deleteConfirmText(model, offer)), h("div", { class: "gpu-actions" }, yes, no)),
+    };
+    no.addEventListener("click", cancel);
+    const box = h(
+      "div",
+      { class: "delete-confirm", role: "group" },
+      h("p", {}, deleteConfirmText(model, offer)),
+      h("div", { class: "gpu-actions" }, yes, no),
     );
+    // Esc answers 取消, like the other in-place confirmations (N7).
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      cancel();
+    });
+    wrap.append(box);
     return wrap;
   }
   const del = h(
@@ -3845,14 +3949,18 @@ function roleNames(roles: readonly string[]): string {
   return joinList(roles.map((r) => (r === "fast" ? t("role.fast") : t("role.final"))));
 }
 
-/** The memory and speed labels of a model on this computer (hardware.md 效能告知), plus why a chosen one is too slow. */
-function fitCell(model: AsrModel, chosen: boolean): HTMLElement {
-  const tags = modelTags(model.fit, model.speed);
+/**
+ * The memory and speed labels of a model on this computer (hardware.md 效能告知), plus why a chosen one is
+ * too slow. The measurement is the final pass's: a model chosen only for the real-time slot is 還沒測過.
+ */
+function fitCell(model: AsrModel, chosen: boolean, onlyFast: boolean): HTMLElement {
+  const speed = onlyFast ? fastPathSpeed(model.speed) : model.speed;
+  const tags = modelTags(model.fit, speed);
   return h(
     "div",
     { class: "perf-tags" },
     ...tags.map((tag) => h("span", { class: "perf-tag", "data-kind": tag.kind, "data-tone": tag.tone }, tag.text)),
-    chosen && model.speed?.measured && model.speed.speed_fit === "over"
+    chosen && speed?.measured && speed.speed_fit === "over"
       ? h("p", { class: "field-help perf-over" }, t("perf.overReason", { model: model.id }))
       : null,
   );
@@ -3903,7 +4011,7 @@ function renderModels(): void {
           ),
         ),
         h("td", { class: "num" }, formatBytes(model.size_bytes)),
-        h("td", {}, fitCell(model, uses.length > 0)),
+        h("td", {}, fitCell(model, uses.length > 0, s?.asr.fast_model === model.id && s.asr.final_model !== model.id)),
         h("td", {}, downloadCell(model)),
       );
     }),
@@ -5605,6 +5713,7 @@ function renderRailSummary(): void {
       deviceName: deviceName(),
       compute: computeSettings(),
       rttMs: state.rttMs,
+      reconnecting: state.reconnecting,
     });
     // Runs every second with the metrics: rebuilt only when a line changed.
     const text = lines.join("\n");
@@ -5746,12 +5855,17 @@ function afterComputeChange(): void {
 function onReconnectStatus(next: EngineState, reconnecting: boolean | null): void {
   const action = reconnectNotice(next, reconnecting);
   if (action !== "keep") state.reconnecting = action === "show";
+  // The last round trip is history while the link is down (N5); the next metrics bring a new one.
+  if (action === "show") state.rttMs = null;
   if (action === "clear") notices.removeByKey(NOTICE_KEYS.reconnect);
   else if (action === "show" && !notices.byKey(NOTICE_KEYS.reconnect)) {
-    // Stays while it lasts; the mode bar's dot says it too.
-    confirmNotice(msg("remote.reconnecting"), { key: NOTICE_KEYS.reconnect, autoDismiss: false });
+    // A problem with the session, not a confirmation (N5): it stays until the link is back and is an alert.
+    notices.add({ kind: "error", key: NOTICE_KEYS.reconnect, text: msg("remote.reconnecting") });
   }
   renderModeBar();
+  // The status line, the rail's summary and the transcript say it too; 「沒有聽到聲音」 is not the reason.
+  renderStatus();
+  renderMetrics();
 }
 
 /** 「打開系統設定」 for a macOS permission error (docs/specs/capture.md 權限被拒); none elsewhere. */
@@ -5874,12 +5988,13 @@ function renderTrustedList(
     replace(list, h("li", { class: "remote-empty" }, t(empty)));
     return;
   }
-  replace(list, ...entries.map((entry) => trustedRow(entry, role)));
+  // Two computers with the same name: the fingerprint's start tells them apart (item 9).
+  const names = trustedNames(entries, t("pair.unknownPeer"));
+  replace(list, ...entries.map((entry) => trustedRow(entry, role, names.get(entry.spki) ?? entry.name)));
 }
 
-function trustedRow(entry: TrustedEntry, role: UnpairRole): HTMLLIElement {
+function trustedRow(entry: TrustedEntry, role: UnpairRole, name: string): HTMLLIElement {
   const key = `${role}:${entry.spki}`;
-  const name = entry.name.trim() === "" ? t("pair.unknownPeer") : entry.name;
   const info = h(
     "div",
     { class: "remote-entry" },
@@ -6073,10 +6188,12 @@ async function refreshHostInfo(): Promise<void> {
   try {
     next = { status: "ready", host: await api.remoteHostInfo(), error: null, code: null };
   } catch (e) {
-    console.error("remote_host_info failed:", describeError(e), e);
+    const code = engineCode(e);
+    // Not paired yet, the compute host off: the page says so in plain words; only faults are errors (N8).
+    if (isExpectedHostInfoFailure(code)) console.info("remote_host_info:", describeError(e));
+    else console.error("remote_host_info failed:", describeError(e), e);
     // A report from before the failure may no longer be true (the compute host changed or went away):
     // it is kept only as 「上次的資訊」, locked (M12).
-    const code = engineCode(e);
     next = { status: "error", host: null, error: hostInfoErrorText(code, describeError(e)), code };
   }
   if (!hostReads.isCurrent(token)) return;
@@ -6390,7 +6507,13 @@ function hostDownloadList(host: HostInfo, locked: boolean): HTMLElement {
         h("span", {}, downloadText(p)),
       );
     } else {
-      const button = h("button", { type: "button", class: "ghost", "aria-label": t("asr.downloadLabel", { model: row.id }) }, t("hostModels.download"));
+      const failed = p?.state === "error";
+      // After a failure the sentence says 「重新下載」: the button is called that too (N3).
+      const button = h(
+        "button",
+        { type: "button", class: "ghost", "aria-label": t(failed ? "asr.redownloadLabel" : "asr.downloadLabel", { model: row.id }) },
+        failed ? t("common.redownload") : t("hostModels.download"),
+      );
       button.disabled = locked || hostLocked();
       button.addEventListener("click", () => void downloadOnHost(row.id, false));
       action = h("div", {}, p?.state === "error" ? h("p", { class: "field-error" }, downloadText(p)) : null, button);
@@ -6505,6 +6628,7 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
     total_bytes: 0,
     state: "downloading",
     error: null,
+    code: null,
   });
   renderHostInfo();
   try {
@@ -7206,8 +7330,9 @@ function onMac(): boolean {
 }
 
 function renderAbout(): void {
-  // PLAN 修訂・macOS: not verified on a real Mac yet; 複製診斷資訊 is right under it.
-  el.aboutPreview.hidden = !onMac();
+  // PLAN 修訂・macOS: not verified on a real Mac yet; 複製診斷資訊 is right under it. The app's own
+  // platform (app_about) needs no engine: the label is there even when the engine does not start.
+  el.aboutPreview.hidden = !(state.about?.platform === "macos" || onMac());
   const a = state.about;
   el.aboutLicense.textContent = a ? t("about.license", { license: a.license }) : "";
   const app = a?.app_licenses ?? null;
@@ -7491,15 +7616,19 @@ let closeGuardSent: boolean | null = null;
 
 /**
  * Closing the window asks this page first while something here is not saved:
- * a typed field not committed, a field being saved, 語言 or 術語表 not applied
- * (Rust close_guard.rs). Otherwise closing quits at once, as before.
+ * a typed field not committed, a field being saved, 語言 or 術語表 not applied,
+ * or a session-end auto-save still waiting (Rust close_guard.rs). Otherwise
+ * closing quits at once, as before.
  */
 function syncCloseGuard(): void {
   const guard =
     unappliedSections().length > 0 ||
     settingsEdits.uncommitted().length > 0 ||
     settingsEdits.failedFields().length > 0 ||
-    settingsSaves.anyBusy();
+    settingsSaves.anyBusy() ||
+    // The session-end auto-save waiting for the engine or for 復原's window (item 4, finishAutoSaveBeforeClosing).
+    sessionEnd.waiting ||
+    clearUndo.waitingSave;
   if (guard === closeGuardSent) return;
   closeGuardSent = guard;
   api.closeGuard(guard).catch((e: unknown) => {
@@ -7632,6 +7761,7 @@ async function onCloseRequested(request: number): Promise<void> {
       if (state.page !== page) await openPage(page);
       if (!(await mayLeavePage(page, true))) return;
     }
+    await finishAutoSaveBeforeClosing();
     await api.exitApp();
   } catch (e) {
     console.error("closing the window failed:", describeError(e), e);
@@ -8078,6 +8208,22 @@ function wireRailScroll(): void {
 /** The subtitle page's own controls: 新字幕 (T8) and the export panel (T13). */
 function wireTranscriptTools(): void {
   el.newLines.addEventListener("click", jumpToNewest);
+  // N12: a notice appearing above the page makes the log shorter without scrolling it; when it sat at the
+  // newest row, it goes back there instead of leaving that row below the window until the next subtitle.
+  // Scrolling sets `transcriptAtBottom`; a resize does not scroll, so it still holds the state from before.
+  let transcriptAtBottom = true;
+  el.content.addEventListener(
+    "scroll",
+    () => {
+      transcriptAtBottom = nearBottom(el.content);
+    },
+    { passive: true },
+  );
+  new ResizeObserver(() => {
+    if (state.page === "transcript" && transcriptAtBottom && !nearBottom(el.content)) {
+      el.content.scrollTop = el.content.scrollHeight;
+    }
+  }).observe(el.content);
   el.content.addEventListener(
     "scroll",
     () => {
@@ -8116,6 +8262,8 @@ async function subscribe(): Promise<void> {
       statusSeen.note(s.session_id);
       if (s.session_id !== null) state.sessionId = s.session_id;
       const previous = state.sessionState;
+      // T2: each finished loading step (the first loading has none); gone once it runs or ends.
+      state.loadProgress = s.state === "loading" ? s.progress : null;
       setSessionState(s.state, true);
       if (interruptedByStatus(previous, s.state)) markInterrupted(false);
       if (s.state === "error") recentLog.push("status", `${s.code ?? "error"}: ${s.detail ?? ""}`);
@@ -8185,8 +8333,8 @@ async function subscribe(): Promise<void> {
         });
       } else if (p.state === "error" && !quiet) {
         const what = p.model === GPU_RUNTIME_ID ? msg("gpu.name") : raw(p.model);
-        const { error, code } = p;
-        notices.add(downloadFailedNotice(what, error, () => downloadErrorText(error, code)));
+        const { error, code, model } = p;
+        notices.add(downloadFailedNotice(what, error, () => downloadErrorText(error, code), () => redownloadFromNotice(what, model)));
       }
       if (state.page === "models") renderModels();
       renderTranscriptEmpty();

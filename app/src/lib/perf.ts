@@ -10,7 +10,9 @@
  * engine calibrates passively from real sessions). An unmeasured model never
  * reads 「順暢」; it says 「還沒測過」 and, on a CPU, may add the registry's
  * estimate, always labelled 估計. Memory (fits / tight / does not fit) is a
- * separate label, never merged with speed into one 「跑得動」.
+ * separate label, never merged with speed into one 「跑得動」. The engine measures
+ * the final pass only, so a model in the real-time slot is always 「還沒測過」
+ * (`fastPathSpeed`): its record says how it does as the final model, not live.
  */
 
 import { getLocale, t, type StringKey } from "./i18n";
@@ -206,6 +208,15 @@ export function estimateTag(speed: ModelSpeed | null): PerfTag | null {
   };
 }
 
+/**
+ * `speed` as seen from the real-time slot: never measured (speed.json is the final
+ * pass's), but the registry's CPU estimate still applies (labelled 估計).
+ */
+export function fastPathSpeed(speed: ModelSpeed | null): ModelSpeed | null {
+  if (!speed) return null;
+  return { ...speed, measured: false, speed_fit: null, rtf: null, final_busy: null, sessions: 0, measured_at: null };
+}
+
 /** Every label of one model, in reading order: memory, speed, estimate. */
 export function modelTags(fit: SpeedFit | null, speed: ModelSpeed | null): PerfTag[] {
   return [memoryTag(fit), speedTag(speed), estimateTag(speed)].filter((tag): tag is PerfTag => tag !== null);
@@ -346,7 +357,8 @@ export interface SlowModel {
 /**
  * The models of the combination this computer measured as 太慢 (each once);
  * empty when 開始 needs no question. Only measured speeds count, and the user
- * may still start: this asks, it never blocks.
+ * may still start: this asks, it never blocks. Only the final model is judged:
+ * the real-time model has no measurement of its own (`fastPathSpeed`).
  */
 export function slowModels(
   asr: ComboKeyInput,
@@ -356,10 +368,7 @@ export function slowModels(
     const speed = models.find((m) => m.id === id)?.speed ?? null;
     return speed?.measured === true && speed.speed_fit === "over";
   };
-  const result: SlowModel[] = [];
-  if (slow(asr.final_model)) result.push({ path: "final", model: asr.final_model });
-  if (asr.fast_model !== asr.final_model && slow(asr.fast_model)) result.push({ path: "fast", model: asr.fast_model });
-  return result;
+  return slow(asr.final_model) ? [{ path: "final", model: asr.final_model }] : [];
 }
 
 /** Ask before 開始: something is measured 太慢 and this combination was not confirmed before. */

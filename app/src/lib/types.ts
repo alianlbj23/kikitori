@@ -116,6 +116,18 @@ export interface StatusEvent {
    * being re-established, false once it is back (`data.reconnecting`); null otherwise.
    */
   reconnecting: boolean | null;
+  /**
+   * `loading` only: the step that just finished (`data.step`/`done`/`total`,
+   * pipeline-engine.md 載入進度); null on the first loading and when not said.
+   */
+  progress: LoadProgress | null;
+}
+
+/** One finished loading step: `done` of `total` steps, `step` the one just done (asr_fast, asr_final, translation). */
+export interface LoadProgress {
+  step: string;
+  done: number;
+  total: number;
 }
 
 export type DownloadState = "downloading" | "done" | "error";
@@ -674,7 +686,11 @@ export interface AboutInfo {
   app_licenses: string | null;
   /** Bundled engine's third-party license folder; null in development builds. */
   engine_licenses: string | null;
+  /** The platform the app was built for (Rust `std::env::consts::OS`); null when unknown. Needs no engine. */
+  platform: AppPlatform | null;
 }
+
+export type AppPlatform = "windows" | "macos" | "linux";
 
 /** `update_check` result: a newer version announced by `latest.json`. */
 export interface UpdateInfo {

@@ -895,6 +895,7 @@ class LatencyMetricsTest(unittest.TestCase):
         m = h.pipeline.metrics()
         self.assertIsNone(m.final_busy)
         self.assertIsNone(m.rtf)
+        self.assertEqual(m.finals, 0)
         h.pipeline.feed(ONE_UTTERANCE)
         h.pipeline.run_pending()
         audio_secs = h.final.calls[0].samples / SR
@@ -902,6 +903,8 @@ class LatencyMetricsTest(unittest.TestCase):
         m = h.pipeline.metrics()
         self.assertAlmostEqual(m.final_busy, 0.5, places=3)
         self.assertAlmostEqual(m.rtf, 5.0 / audio_secs, places=3)
+        # 整場完成的完整辨識句數：速度校正要至少幾句才算數
+        self.assertEqual(m.finals, 1)
 
     def test_final_failure_still_ends_the_busy_period(self) -> None:
         now = [0.0]
@@ -917,9 +920,10 @@ class LatencyMetricsTest(unittest.TestCase):
         self.assertEqual(h.statuses[-1][0], "error")
         now[0] += 5.0
         m = h.pipeline.metrics()
-        # 失敗的那次算過忙碌（之後不再算），但沒有結果就不算進倍率
+        # 失敗的那次算過忙碌（之後不再算），但沒有結果就不算進倍率與句數
         self.assertAlmostEqual(m.final_busy, 0.5, places=3)
         self.assertIsNone(m.rtf)
+        self.assertEqual(m.finals, 0)
 
     def test_cleared_final_has_latency_but_is_not_in_the_median(self) -> None:
         h = Harness()

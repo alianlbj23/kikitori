@@ -380,7 +380,7 @@ export const es: Messages = {
   "startdl.stillMissing": "{model} ya se había descargado, pero el motor sigue indicando que falta.",
   "startdl.downloading": "Los subtítulos empezarán automáticamente cuando terminen las descargas.",
   "startdl.starting": "Descargas terminadas; iniciando.",
-  "startdl.failedHelp": "Una descarga falló. Pulsa Reintentar o elige otros modelos en la página Modelos.",
+  "startdl.failedHelp": "Una descarga falló. Pulsa «Volver a descargar» o elige otros modelos en la página Modelos.",
   "startdl.pullUnsupported":
     "El servidor de traducción {url} no es Ollama, así que kikitori no puede descargar modelos de traducción por ti. Instala {models} tú mismo en ese servidor o elige un modelo instalado en la página Modelos. También puedes desactivar «Mostrar traducción» para ver solo el original.",
   "startdl.serverUnreachable":
@@ -403,9 +403,8 @@ export const es: Messages = {
     "Instalado, pero no se detecta ningún cuBLAS utilizable. Reinicia el motor y pulsa «Volver a detectar».",
   "gpu.sizeApprox": "unos {size}",
   "gpu.sizeUnknown": "unos cientos de MB",
-  "gpuReminder.text":
-    "Este equipo tiene una tarjeta gráfica NVIDIA, pero aún no se ha descargado el componente de aceleración por GPU, así que el reconocimiento de voz usa la CPU y es más lento. Acepte la licencia de NVIDIA y descárguelo en la página Modelos para usar la tarjeta gráfica.",
-  "gpuReminder.open": "Ir a Modelos",
+  "gpuReminder.text": "Este equipo tiene una tarjeta gráfica NVIDIA, pero aún no se ha descargado el componente de aceleración por GPU, así que el reconocimiento de voz usa la CPU y es más lento. Acepte la licencia de NVIDIA y descargue el componente más abajo para usar la tarjeta gráfica.",
+  "gpuReminder.open": "Ir al componente de GPU",
   "gpu.readLicense": "Leer la licencia",
   "gpu.download": "Descargar el componente de aceleración por GPU",
   "gpu.consentNotice":
@@ -440,7 +439,7 @@ export const es: Messages = {
   "download.done": "{model} descargado.",
   "download.failed": "No se pudo descargar {what}: {error}",
   "download.ollamaOutdated":
-    "El Ollama de este equipo es demasiado antiguo para descargar este modelo de traducción. Actualice Ollama desde https://ollama.com/download y pulse Reintentar.",
+    "El Ollama de este equipo es demasiado antiguo para descargar este modelo de traducción. Actualice Ollama desde https://ollama.com/download y pulse «Volver a descargar».",
 
   "tr.title": "Modelos de traducción",
   "tr.installedCount": {
@@ -1050,7 +1049,7 @@ export const es: Messages = {
   "serve.translationModels": "Traducción: tiempo real {fast} · definitiva {final}",
   "serve.modelUnset": "sin configurar",
   "serve.loadHeading": "Carga de este equipo",
-  "serve.stop": "Dejar de ofrecer cómputo",
+  "serve.stop": "Dejar de hacer el trabajo de otros equipos",
   "serve.startBlocked": "Otro equipo está usando la tarjeta gráfica de este equipo. Los subtítulos podrán iniciarse aquí cuando termine.",
   "serve.what.asrFinal": "el modelo de reconocimiento definitivo",
   "serve.what.asrFast": "el modelo de reconocimiento en tiempo real",
@@ -1093,6 +1092,7 @@ export const es: Messages = {
   "overlay.status.behind": "Se retrasa (carga demasiado alta)",
   "noAudio.title": "No se oye ningún sonido",
   "noAudio.body": "Comprueba que el video se esté reproduciendo, que no esté silenciado y que la fuente de audio sea la correcta. Este aviso desaparece solo cuando haya sonido.",
+  "noAudio.bodyMic": "Comprueba que el micrófono esté conectado y no silenciado, y que sea la fuente de audio elegida. Este aviso desaparece solo cuando haya sonido.",
   "modeBar.linkStandby": "Se conecta al iniciar",
   "modeBar.linkConnecting": "Conectando…",
   "nav.suggestions": {
@@ -1152,6 +1152,11 @@ export const es: Messages = {
   "ready.state.error": "Error",
   "ready.state.off": "Desactivado",
   "ready.loading": "Cargando los modelos…",
+  "ready.loadingStep": "Cargando los modelos ({done}/{total}: {step})…",
+  "ready.loadingCount": "Cargando los modelos ({done}/{total})…",
+  "ready.step.asr_fast": "modelo de subtítulos en tiempo real",
+  "ready.step.asr_final": "modelo de subtítulos definitivos",
+  "ready.step.translation": "modelo de traducción",
   "ready.loadingBody": "La primera vez puede tardar un poco; empezará a escuchar en cuanto se carguen.",
   "ready.listening": "Escuchando…",
   "ready.listeningBody": "Lo que se diga aparecerá aquí al oírlo: el original arriba y la traducción abajo.",
@@ -1262,7 +1267,7 @@ export const es: Messages = {
   "perf.card.title": "Rendimiento en este Mac",
   "perf.verdict.smooth": "Funciona con fluidez",
   "perf.verdict.slower": "Se puede usar, pero algo lento",
-  "perf.verdict.unmeasured": "Se puede usar; la velocidad se confirma tras el primer uso",
+  "perf.verdict.unmeasured": "Memoria suficiente; la velocidad se confirma tras el primer uso",
   "perf.verdict.pairWithAnother": "Mejor junto con otro equipo",
   "perf.card.useRecommended": "Usar lo recomendado",
   "perf.card.applying": "Aplicando…",

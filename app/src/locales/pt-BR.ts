@@ -379,7 +379,7 @@ export const ptBR: Messages = {
   "startdl.stillMissing": "{model} já foi baixado, mas o mecanismo ainda informa que ele está faltando.",
   "startdl.downloading": "As legendas começam automaticamente quando os downloads terminarem.",
   "startdl.starting": "Downloads concluídos; iniciando.",
-  "startdl.failedHelp": "Um download falhou. Clique em Tentar novamente ou escolha outros modelos na página Modelos.",
+  "startdl.failedHelp": "Um download falhou. Clique em \"Baixar novamente\" ou escolha outros modelos na página Modelos.",
   "startdl.pullUnsupported":
     "O servidor de tradução {url} não é um Ollama, então o kikitori não pode baixar modelos de tradução por você. Instale {models} nesse servidor por conta própria ou escolha um modelo instalado na página Modelos. Você também pode desativar “Mostrar tradução” para ver só o original.",
   "startdl.serverUnreachable":
@@ -402,9 +402,8 @@ export const ptBR: Messages = {
     "Instalado, mas nenhum cuBLAS utilizável foi detectado. Reinicie o mecanismo e clique em “Detectar novamente”.",
   "gpu.sizeApprox": "cerca de {size}",
   "gpu.sizeUnknown": "algumas centenas de MB",
-  "gpuReminder.text":
-    "Este computador tem uma placa de vídeo NVIDIA, mas o componente de aceleração por GPU ainda não foi baixado, então o reconhecimento de fala usa a CPU e fica mais lento. Aceite a licença da NVIDIA e baixe-o na página Modelos para usar a placa de vídeo.",
-  "gpuReminder.open": "Ir para Modelos",
+  "gpuReminder.text": "Este computador tem uma placa de vídeo NVIDIA, mas o componente de aceleração por GPU ainda não foi baixado, então o reconhecimento de fala usa a CPU e fica mais lento. Aceite a licença da NVIDIA e baixe o componente abaixo para usar a placa de vídeo.",
+  "gpuReminder.open": "Ir para o componente de GPU",
   "gpu.readLicense": "Ler a licença",
   "gpu.download": "Baixar componente de aceleração por GPU",
   "gpu.consentNotice":
@@ -440,7 +439,7 @@ export const ptBR: Messages = {
   "download.done": "{model} baixado.",
   "download.failed": "Falha ao baixar {what}: {error}",
   "download.ollamaOutdated":
-    "O Ollama deste computador é antigo demais para baixar este modelo de tradução. Atualize o Ollama em https://ollama.com/download e clique em Tentar novamente.",
+    "O Ollama deste computador é antigo demais para baixar este modelo de tradução. Atualize o Ollama em https://ollama.com/download e clique em \"Baixar novamente\".",
 
   "tr.title": "Modelos de tradução",
   "tr.installedCount": {
@@ -1051,7 +1050,7 @@ export const ptBR: Messages = {
   "serve.translationModels": "Tradução: ao vivo {fast} · final {final}",
   "serve.modelUnset": "não definido",
   "serve.loadHeading": "Carga deste computador",
-  "serve.stop": "Parar de oferecer processamento",
+  "serve.stop": "Parar de fazer o trabalho de outros computadores",
   "serve.startBlocked": "Outro computador está usando a placa de vídeo deste computador. As legendas podem iniciar aqui quando ele parar.",
   "serve.what.asrFinal": "o modelo de reconhecimento final",
   "serve.what.asrFast": "o modelo de reconhecimento ao vivo",
@@ -1094,6 +1093,7 @@ export const ptBR: Messages = {
   "overlay.status.behind": "Atrasando (carga alta demais)",
   "noAudio.title": "Nenhum som chegando",
   "noAudio.body": "Verifique se o vídeo está tocando e sem mudo, e se a fonte de áudio certa está escolhida. Este aviso some sozinho quando houver som.",
+  "noAudio.bodyMic": "Verifique se o microfone está conectado e sem mudo, e se ele é a fonte de áudio escolhida. Este aviso some sozinho quando houver som.",
   "modeBar.linkStandby": "Conecta quando você iniciar",
   "modeBar.linkConnecting": "Conectando…",
   "nav.suggestions": {
@@ -1153,6 +1153,11 @@ export const ptBR: Messages = {
   "ready.state.error": "Falhou",
   "ready.state.off": "Desligado",
   "ready.loading": "Carregando os modelos…",
+  "ready.loadingStep": "Carregando os modelos ({done}/{total}: {step})…",
+  "ready.loadingCount": "Carregando os modelos ({done}/{total})…",
+  "ready.step.asr_fast": "modelo das legendas ao vivo",
+  "ready.step.asr_final": "modelo das legendas finais",
+  "ready.step.translation": "modelo de tradução",
   "ready.loadingBody": "Na primeira vez pode demorar um pouco; a escuta começa assim que eles carregarem.",
   "ready.listening": "Ouvindo…",
   "ready.listeningBody": "O que for dito aparece aqui assim que for ouvido: original em cima, tradução embaixo.",
@@ -1263,7 +1268,7 @@ export const ptBR: Messages = {
   "perf.card.title": "Desempenho neste Mac",
   "perf.verdict.smooth": "Roda bem",
   "perf.verdict.slower": "Dá para usar, mas um pouco lento",
-  "perf.verdict.unmeasured": "Dá para usar; a velocidade é confirmada depois da primeira sessão",
+  "perf.verdict.unmeasured": "Memória suficiente; a velocidade é confirmada depois da primeira sessão",
   "perf.verdict.pairWithAnother": "Melhor usar com outro computador",
   "perf.card.useRecommended": "Usar a configuração recomendada",
   "perf.card.applying": "Aplicando…",

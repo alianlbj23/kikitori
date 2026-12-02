@@ -136,9 +136,16 @@ function translationName(name: string): string {
  * The models, device and translation models applying `patch` (the engine's
  * `settings.preview_recommendation`) would change, in the order they are
  * shown. Empty when only the precision or the thread counts differ: then the
- * offer is not worth showing.
+ * offer is not worth showing. `autoDevice` is the device 自動 uses on this
+ * computer now (the recommendation's): 自動 → that device changes nothing and
+ * is left out (M5) — pinning it would only stop 自動 from following the
+ * hardware later (e.g. once the GPU component is installed).
  */
-export function recommendationChanges(patch: Record<string, unknown>, settings: Settings): RecommendationChange[] {
+export function recommendationChanges(
+  patch: Record<string, unknown>,
+  settings: Settings,
+  autoDevice: string | null = null,
+): RecommendationChange[] {
   const asr = patchPart(patch, "asr");
   const translation = patchPart(patch, "translation");
   const pairs: [ChangeField, unknown, string, (v: string) => string][] = [
@@ -148,9 +155,11 @@ export function recommendationChanges(patch: Record<string, unknown>, settings: 
     ["translation_fast", translation.fast_model, settings.translation.fast_model, translationName],
     ["translation_final", translation.final_model, settings.translation.final_model, translationName],
   ];
-  return pairs.flatMap(([field, next, current, show]) =>
-    typeof next === "string" && next !== current ? [{ field, from: show(current), to: show(next) }] : [],
-  );
+  return pairs.flatMap(([field, next, current, show]) => {
+    if (typeof next !== "string" || next === current) return [];
+    if (field === "device" && current === "auto" && next === autoDevice) return [];
+    return [{ field, from: show(current), to: show(next) }];
+  });
 }
 
 /** 「運算：自動 → CPU；其餘不變」. */
@@ -276,10 +285,11 @@ export function shouldOfferRecommendation(
   dismissed: readonly string[],
   remote = false,
   settings: Settings | null = null,
+  autoDevice: string | null = null,
 ): boolean {
   if (remote || preview === null || !preview.differs || dismissed.includes(preview.fingerprint)) return false;
-  // M5: a difference only in precision or threads is not worth interrupting for.
-  return settings === null || recommendationChanges(preview.patch, settings).length > 0;
+  // M5: a difference only in precision or threads, or 自動 → the device it already uses, is not worth interrupting for.
+  return settings === null || recommendationChanges(preview.patch, settings, autoDevice).length > 0;
 }
 
 /**

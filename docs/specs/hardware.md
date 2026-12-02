@@ -591,14 +591,14 @@ GPU 執行環境實裝：下載 567,544,208 bytes 約 60 s、SHA-256 相符，�
 
 ### 被動校正：資料怎麼來
 
-- **量什麼**：完整辨識路徑的 `rtf`（最近 10 句「計算秒數 ÷ 音訊秒數」的中位數）與 `final_busy`（最近 30 秒的忙碌比例），也就是負荷圖用的同一份 metrics（compute-capacity「一」）。量的是「與即時路徑同時跑」的實際狀況；即時路徑每次呼叫的延遲沒有量。
+- **量什麼**：完整辨識路徑的 `rtf`（最近 10 句「計算秒數 ÷ 音訊秒數」的中位數）與 `final_busy`（最近 30 秒的忙碌比例），也就是負荷圖用的同一份 metrics（compute-capacity「一」）。量的是「與即時路徑同時跑」的實際狀況；即時路徑每次呼叫的延遲沒有量，所以**即時模型一律當「還沒測過」**：介面判斷即時模型時不得拿它當完整模型的紀錄（`app/src/lib/perf.ts` 的 `fastPathSpeed`；只留 CPU 估計值並標「估計」），開始前確認也只看完整模型。
 - **怎麼取樣**：`MetricsReporter` 每送一次 metrics，就把同一份 `PipelineMetrics` 交給 `SpeedRecorder.observe()`（`engine/events.py`）。一場結束時（`idle`／`error` 狀態送出前、metrics 停止之後）`SpeedRecorder.save()`：
-  - 有完整辨識資料的 metrics 少於 `MIN_SAMPLES = 30` 個（約 30 秒），或從沒有 `rtf`：這場不算（記 info）。
+  - 有完整辨識資料的 metrics 少於 `MIN_SAMPLES = 30` 個（約 30 秒）、完成的完整辨識少於 `MIN_FINALS = 5` 句（`PipelineMetrics.finals`，整場累計；只說了一兩句時 rtf 只是那一兩句、忙碌度幾乎是 0，會把太慢的模型量成順暢），或從沒有 `rtf`：這場不算（記 info）。
   - 這場的代表值：`rtf` 取最後一次回報（本身已是中位數）；`final_busy` 取整場的 90 百分位（說話稀疏的時段不拉低，也不取偶發尖峰）。
 - **誰會記**：本機 session（`EngineServer`）與這台替別台跑的 session（`RemoteServer`，GUI 與無介面主機都是）。A 用遠端運算時不記（A 這台沒有辨識；那是 B 的速度，記在 B）。只記實際載入的 Whisper：transcriber 沒有 `device`／`compute_type`（`KIKITORI_ENGINE_FAKE` 的假元件）時不記，假速度不會寫進使用者的設定資料夾。
 - **鍵**：（完整辨識模型 id, 實際裝置 `cpu`／`cuda`, 實際精度）。`asr.device = auto` 時用實際載入的裝置。
 - **合併**：每個鍵保留最近 `RECENT_SESSIONS = 5` 場，回報它們的中位數；完整路徑實際的執行緒數（`cpu_threads`：設定值，自動時是 `auto_cpu_threads()` 算出的值；CUDA 時 null）變了就從這場重新累積（`sessions` 也從 1 算起）。寫檔在 store 的鎖內；GUI 與無介面主機同時記錄同一個資料夾時以最後寫入的為準。
-- **存哪**：設定資料夾的 `speed.json`（與 `settings.json` 同一層，`speed_path_for()`），`write_json_atomic` 寫入。讀不到、不是 JSON、版本不是 1：整份忽略（記 warning），下次覆寫；個別不合格的紀錄逐筆丟掉。存不進去只記 error，這次執行期間仍回報新值。不含任何字幕內容或路徑以外的個資。
+- **存哪**：設定資料夾的 `speed.json`（與 `settings.json` 同一層，`speed_path_for()`），`write_json_atomic` 寫入。讀不到、不是 JSON、版本不是 1：整份忽略（記 warning），下次覆寫；個別不合格的紀錄逐筆丟掉。存不進去只記 warning（速度校正是輔助；error 會變成介面上的錯誤提醒），這次執行期間仍回報新值；`save()` 本身失敗、observer 出錯也一樣只記 warning。不含任何字幕內容或路徑以外的個資。
 
 ```jsonc
 // speed.json
@@ -665,8 +665,8 @@ GPU 執行環境實裝：下載 567,544,208 bytes 約 60 s、SHA-256 相符，�
 
 WP3 實作（`app/src/lib/perf.ts`）：模型頁的表格與運算主機「還沒下載的模型」用上表；**選單**（運算主機的辨識模型）只標
 「建議」與問題「⚠ 可能吃緊」「⚠ 超出負荷」（記憶體 `fit` 或完整模型的實測速度），沒問題的模型不加字（M13）。
-首次卡片多一種結論：推薦的完整模型實測 `tight` →「可以用，但會慢一點」。開始前確認只看**實測**太慢的模型（完整或即時模型，
-各列一行），估計值不跳確認（只在模型頁標「估計」）。
+首次卡片多一種結論：推薦的完整模型實測 `tight` →「可以用，但會慢一點」。開始前確認只看**實測**太慢的**完整**模型（即時模型
+沒有自己的紀錄，當「還沒測過」），估計值不跳確認（只在模型頁標「估計」）。模型頁表格中只當即時模型用的那一列也顯示「還沒測過」。
 
 - 「建議」標籤照舊（`recommended_for`）；記憶體與速度是兩個獨立標籤，不合併成一個「跑得動」。
 
@@ -675,7 +675,7 @@ WP3 實作（`app/src/lib/perf.ts`）：模型頁的表格與運算主機「還�
 - 一句結論（依序判斷，取第一個成立的）：
   1. 推薦組合含 `apple_low_memory`，或推薦的完整模型已實測 `over` → **「建議搭配另一台電腦」**
   2. 推薦的完整模型已實測 `ok`（重裝時 `speed.json` 還在）→ **「可以順暢使用」**
-  3. 其他（包括第一次、尚未實測）→ **「可以用，速度會在第一次使用後確認」**（不說順暢）
+  3. 其他（包括第一次、尚未實測）→ **「記憶體足夠；速度會在第一次使用後確認」**（只講記憶體，不說「可以用」或順暢）
 - 一顆主要按鈕：**「使用建議組合」**（＝`settings.apply_recommendation {"only_if_new": true}`；8 GB 時就是輕量組合）。次要的文字連結：「怎麼搭配另一台電腦」（跳設定頁「多台電腦一起用」並展開）。
 - 「詳細」（`<details>`，預設收合）：晶片與記憶體（`cpu.model`、`performance_cores`、`memory.total_bytes`）、建議組合的模型代號、每個模型的記憶體／速度標籤、「辨識在 Mac 上只用處理器；翻譯（Ollama）用 Mac 的 GPU」。
 - 記住：`ui.performance_notice_seen = <app 版本>`（`settings.ui` 不透明物件）；Mac 的「關於」頁與卡片都標「Preview：尚未在實機驗證」，附「複製診斷資訊」。
@@ -697,7 +697,7 @@ WP3 實作（`app/src/lib/perf.ts`）：模型頁的表格與運算主機「還�
 |---|---|---|
 | `perf.card.title` | 這台 Mac 的效能 | Performance on this Mac |
 | `perf.verdict.smooth` | 可以順暢使用 | Runs smoothly |
-| `perf.verdict.unmeasured` | 可以用，速度會在第一次使用後確認 | Usable; the speed is confirmed after your first session |
+| `perf.verdict.unmeasured` | 記憶體足夠；速度會在第一次使用後確認 | Enough memory; the speed is confirmed after your first session |
 | `perf.verdict.pairWithAnother` | 建議搭配另一台電腦 | Best paired with another computer |
 | `perf.card.useRecommended` | 使用建議組合 | Use the recommended setup |
 | `perf.card.howToPair` | 怎麼搭配另一台電腦 | How to use another computer |

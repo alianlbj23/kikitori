@@ -23,6 +23,7 @@ import {
   hostInfoErrorText,
   hostInfoShortError,
   hostSummary,
+  isExpectedHostInfoFailure,
   isPairDialogFinished,
   isPairingDigits,
   isValidHost,
@@ -47,6 +48,7 @@ import {
   parsePairingState,
   parsePort,
   parseRemoteEvent,
+  trustedNames,
   parseRemoteStatus,
   reconnectNotice,
   remoteErrorActions,
@@ -241,6 +243,39 @@ describe("compute host form", () => {
     expect(formatHostPort("10.0.0.2", DEFAULT_COMPUTE_PORT)).toBe("10.0.0.2");
     expect(formatHostPort("10.0.0.2", 47200)).toBe("10.0.0.2:47200");
     expect(formatHostPort("fd7a::1", 47200)).toBe("[fd7a::1]:47200");
+  });
+});
+
+describe("paired lists", () => {
+  const entry = (spki: string, name: string, fingerprint: string) => ({ spki, name, fingerprint, paired_at: "2026-11-20T03:04:05Z" });
+
+  it("adds the fingerprint's first characters only to names that repeat (item 9)", () => {
+    const names = trustedNames(
+      [entry("a", "DESKTOP-1", "ab12 cd34"), entry("b", "DESKTOP-1", "ef56 7890"), entry("c", "Laptop", "1111 2222")],
+      "?",
+    );
+    expect(names.get("a")).toBe("DESKTOP-1（ab12）");
+    expect(names.get("b")).toBe("DESKTOP-1（ef56）");
+    expect(names.get("c")).toBe("Laptop");
+  });
+
+  it("treats names that differ only in spaces or case as the same, and blank names as the placeholder", () => {
+    const names = trustedNames([entry("a", " Desktop ", "aaaa"), entry("b", "desktop", "bbbb"), entry("c", "", "cccc"), entry("d", "  ", "dddd")], "（未知）");
+    expect(names.get("a")).toBe("Desktop（aaaa）");
+    expect(names.get("b")).toBe("desktop（bbbb）");
+    expect(names.get("c")).toBe("（未知）（cccc）");
+    expect(names.get("d")).toBe("（未知）（dddd）");
+  });
+});
+
+describe("host info failures that are expected", () => {
+  it("are not console errors (N8)", () => {
+    for (const code of ["remote_not_paired", "remote_unreachable", "remote_not_configured", "remote_busy"]) {
+      expect(isExpectedHostInfoFailure(code), code).toBe(true);
+    }
+    for (const code of [null, "remote_error", "remote_identity_error", "remote_incompatible"]) {
+      expect(isExpectedHostInfoFailure(code), String(code)).toBe(false);
+    }
   });
 });
 
@@ -848,8 +883,12 @@ describe("compute host report: translation models (compute-capacity.md 七)", ()
 describe("engine://remote events of compute-capacity.md 七、八", () => {
   it("parses host_download progress", () => {
     const ev = { kind: "host_download", model: "large-v3", downloaded_bytes: 10, total_bytes: 100, state: "downloading", error: null };
-    expect(parseRemoteEvent(ev)).toEqual(ev);
-    expect(parseRemoteEvent({ ...ev, state: "error", error: "disk full" })).toMatchObject({ state: "error", error: "disk full" });
+    expect(parseRemoteEvent(ev)).toEqual({ ...ev, code: null });
+    expect(parseRemoteEvent({ ...ev, state: "error", error: "disk full" })).toMatchObject({ state: "error", error: "disk full", code: null });
+    // 0.5 compute hosts send the kind of failure; an unknown or misplaced one is dropped.
+    expect(parseRemoteEvent({ ...ev, state: "error", error: "x", code: "disk_full" })).toMatchObject({ code: "disk_full" });
+    expect(parseRemoteEvent({ ...ev, state: "error", error: "x", code: "melted" })).toMatchObject({ code: null });
+    expect(parseRemoteEvent({ ...ev, code: "network" })).toMatchObject({ code: null });
     for (const over of [{ model: "../x" }, { state: "paused" }, { downloaded_bytes: -1 }, { total_bytes: 1.5 }]) {
       expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
     }

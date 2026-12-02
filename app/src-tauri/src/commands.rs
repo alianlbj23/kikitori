@@ -1066,6 +1066,10 @@ pub struct AboutInfo {
     /// The bundled engine's third-party license folder, when it exists
     /// (release builds); development builds have no bundled engine.
     pub engine_licenses: Option<String>,
+    /// The platform this build is for (`std::env::consts::OS`: windows, macos,
+    /// linux). The about page marks the macOS build as a Preview from this,
+    /// so the label is there even when the engine does not start.
+    pub platform: &'static str,
 }
 
 /// `path` as users expect to read and paste it: without the Windows verbatim
@@ -1098,6 +1102,7 @@ pub fn about_info(resource_dir: Option<&Path>) -> AboutInfo {
         license: env!("CARGO_PKG_LICENSE"),
         app_licenses: license_folder(resource_dir, LicenseFolder::App),
         engine_licenses: license_folder(resource_dir, LicenseFolder::Engine),
+        platform: std::env::consts::OS,
     }
 }
 
@@ -1679,6 +1684,13 @@ mod tests {
             json!({"settings": {"asr": {"device": "cuda"}}})
         );
         assert!(models_validate_params(Some(&json!([1]))).is_err());
+    }
+
+    #[test]
+    fn about_reports_the_platform_it_was_built_for() {
+        // The about page's Preview label on macOS must not wait for the engine (item 5).
+        assert_eq!(about_info(None).platform, std::env::consts::OS);
+        assert!(["windows", "macos", "linux"].contains(&about_info(None).platform));
     }
 
     #[test]

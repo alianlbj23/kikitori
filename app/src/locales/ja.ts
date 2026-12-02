@@ -337,7 +337,7 @@ export const ja: Messages = {
   "startdl.stillMissing": "{model} はダウンロード済みですが、エンジンはまだこのモデルがないと報告しています。",
   "startdl.downloading": "ダウンロードが終わると自動的に字幕を開始します。",
   "startdl.starting": "ダウンロードが完了しました。開始しています。",
-  "startdl.failedHelp": "ダウンロードに失敗したモデルがあります。「再試行」を押すか、「モデル」ページで別のモデルを選んでください。",
+  "startdl.failedHelp": "ダウンロードに失敗したモデルがあります。「再ダウンロード」を押すか、「モデル」ページで別のモデルを選んでください。",
   "startdl.pullUnsupported":
     "翻訳サービス {url} は Ollama ではないため、kikitori では翻訳モデルをダウンロードできません。そのサービスに {models} を自分でインストールするか、「モデル」ページでインストール済みのモデルを選んでください。「翻訳を表示」をオフにして原文だけを表示することもできます。",
   "startdl.serverUnreachable":
@@ -359,9 +359,8 @@ export const ja: Messages = {
   "gpu.noCublas": "インストール済みですが、使用可能な cuBLAS が検出されません。エンジンを再起動してから「再検出」を押してください。",
   "gpu.sizeApprox": "約 {size}",
   "gpu.sizeUnknown": "数百 MB",
-  "gpuReminder.text":
-    "このパソコンには NVIDIA のグラフィックボードがありますが、「GPU 高速化コンポーネント」がまだダウンロードされていないため、音声認識は CPU で動いていて遅くなります。「モデル」ページで NVIDIA のライセンスに同意してダウンロードすると、グラフィックボードで高速化できます。",
-  "gpuReminder.open": "モデルページへ",
+  "gpuReminder.text": "このパソコンには NVIDIA のグラフィックボードがありますが、「GPU 高速化コンポーネント」がまだダウンロードされていないため、音声認識は CPU で動いていて遅くなります。下の「GPU 高速化コンポーネント」で NVIDIA のライセンスに同意してダウンロードすると、グラフィックボードで高速化できます。",
+  "gpuReminder.open": "GPU 高速化コンポーネントへ",
   "gpu.readLicense": "ライセンス条項を読む",
   "gpu.download": "GPU 高速化コンポーネントをダウンロード",
   "gpu.consentNotice":
@@ -393,9 +392,9 @@ export const ja: Messages = {
   "speed.slow": "遅い",
   "speed.slowest": "最も遅い",
   "download.done": "{model} のダウンロードが完了しました。",
-  "download.failed": "{what}のダウンロードに失敗しました：{error}",
+  "download.failed": "{what} のダウンロードに失敗しました：{error}",
   "download.ollamaOutdated":
-    "このパソコンの Ollama が古いため、この翻訳モデルをダウンロードできません。https://ollama.com/download から Ollama を更新してから「再試行」を押してください。",
+    "このパソコンの Ollama が古いため、この翻訳モデルをダウンロードできません。https://ollama.com/download から Ollama を更新してから「再ダウンロード」を押してください。",
 
   "tr.title": "翻訳モデル",
   "tr.installedCount": { other: "翻訳サービス {url} に {count} 個のモデルがインストールされています。" },
@@ -984,7 +983,7 @@ export const ja: Messages = {
   "serve.translationModels": "翻訳：リアルタイム {fast}・確定訳 {final}",
   "serve.modelUnset": "未設定",
   "serve.loadHeading": "このパソコンの処理の負荷",
-  "serve.stop": "処理の提供を停止",
+  "serve.stop": "ほかのパソコンの処理の手伝いをやめる",
   "serve.startBlocked": "ほかのパソコンがこのパソコンのグラフィックボードを使っています。それが終わるまで、このパソコンでは字幕を開始できません。",
   "serve.what.asrFinal": "確定訳の認識モデル",
   "serve.what.asrFast": "リアルタイム字幕の認識モデル",
@@ -1027,6 +1026,7 @@ export const ja: Messages = {
   "overlay.status.behind": "追いついていません（負荷が高すぎます）",
   "noAudio.title": "音声が聞こえません",
   "noAudio.body": "動画が再生中でミュートになっていないか、音声ソースが正しく選ばれているかを確認してください。音声が聞こえるとこの説明は自動で消えます。",
+  "noAudio.bodyMic": "マイクが接続されていてミュートになっていないか、音声ソースにそのマイクが選ばれているかを確認してください。音声が聞こえるとこの説明は自動で消えます。",
   "modeBar.linkStandby": "開始時に接続",
   "modeBar.linkConnecting": "接続中…",
   "nav.suggestions": {
@@ -1084,6 +1084,11 @@ export const ja: Messages = {
   "ready.state.error": "失敗",
   "ready.state.off": "オフ",
   "ready.loading": "モデルを読み込んでいます…",
+  "ready.loadingStep": "モデルを読み込んでいます（{done}/{total}：{step}）…",
+  "ready.loadingCount": "モデルを読み込んでいます（{done}/{total}）…",
+  "ready.step.asr_fast": "リアルタイム字幕のモデル",
+  "ready.step.asr_final": "確定字幕のモデル",
+  "ready.step.translation": "翻訳モデル",
   "ready.loadingBody": "初回は少し時間がかかることがあります。読み込みが終わると聞き取りを始めます。",
   "ready.listening": "聞き取り中…",
   "ready.listeningBody": "話し声が聞こえるとここに表示されます。上が原文、下が訳文です。",
@@ -1190,7 +1195,7 @@ export const ja: Messages = {
   "perf.card.title": "この Mac の性能",
   "perf.verdict.smooth": "快適に使えます",
   "perf.verdict.slower": "使えますが、少し遅くなります",
-  "perf.verdict.unmeasured": "使えます。速度は初回の使用後に確認されます",
+  "perf.verdict.unmeasured": "メモリは十分。速度は初回の使用後に確認されます",
   "perf.verdict.pairWithAnother": "別のパソコンとの併用をおすすめします",
   "perf.card.useRecommended": "推奨構成を使う",
   "perf.card.applying": "適用中…",

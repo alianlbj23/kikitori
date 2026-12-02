@@ -223,6 +223,7 @@ describe("downloads on the compute host", () => {
     total_bytes: 200,
     state: "downloading",
     error: null,
+    code: null,
     ...over,
   });
 
@@ -247,7 +248,12 @@ describe("downloads on the compute host", () => {
     expect(downloadText(progress({ total_bytes: 0 }))).toBe("運算主機下載中…");
     expect(downloadPercent(progress({ total_bytes: 0 }))).toBeNull();
     map = applyHostDownload(map, progress({ state: "error", error: "disk full" }));
+    // An older compute host sends no code: its own words are all there is.
     expect(downloadText(map.get("heavy")!)).toBe("運算主機下載 heavy 失敗：disk full");
+    // Item 10: with the code, the same plain sentence as this computer's own downloads.
+    expect(downloadText(progress({ state: "error", error: "x", code: "disk_full" }))).toBe(
+      "運算主機下載 heavy 失敗：硬碟空間不足。清出空間後按「重新下載」。",
+    );
     map = applyHostDownload(map, progress({ state: "done" }));
     expect(map.has("heavy")).toBe(false);
   });

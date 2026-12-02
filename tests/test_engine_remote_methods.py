@@ -37,6 +37,7 @@ from kikitori.remote.client import (
 )
 from kikitori.remote.identity import load_or_create_identity
 from kikitori.remote.manage import (
+    DOWNLOAD_FAILED_DETAIL,
     SETTINGS_INVALID_DETAIL,
     SETTINGS_SAVE_DETAIL,
     HostManageError,
@@ -670,12 +671,31 @@ class PeerDownloadTest(EngineCase):
         # 登記已撤銷：再要求一次照常下載（不是 download_in_progress）
         done = threading.Event()
 
-        def listener(downloaded: int, total: int, state: str, error: Any) -> None:
+        def listener(
+            downloaded: int, total: int, state: str, error: Any, code: Any = None
+        ) -> None:
             if state != "downloading":
                 done.set()
 
         self.engine._download_for_peer("medium", listener)
         self.assertTrue(done.wait(WAIT))
+
+    def test_the_peer_gets_the_failure_code_but_not_the_message(self) -> None:
+        # 例外原文可能含這台的路徑，只給通用字句；代碼不含個資，讓那台說得出下一步
+        reports: list[tuple[str, Any, Any]] = []
+        done = threading.Event()
+
+        def listener(
+            downloaded: int, total: int, state: str, error: Any, code: Any = None
+        ) -> None:
+            reports.append((state, error, code))
+            if state != "downloading":
+                done.set()
+
+        with self.assertLogs("kikitori.engine.server", "ERROR"):
+            self.engine._download_for_peer("fake-broken", listener)
+            self.assertTrue(done.wait(WAIT))
+        self.assertEqual(reports[-1], ("error", DOWNLOAD_FAILED_DETAIL, "network"))
 
 
 class ServingEventTest(EngineCase):

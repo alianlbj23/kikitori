@@ -357,7 +357,7 @@ export const th: Messages = {
   "startdl.stillMissing": "ดาวน์โหลด {model} แล้ว แต่เอนจินยังรายงานว่าขาดอยู่",
   "startdl.downloading": "คำบรรยายจะเริ่มโดยอัตโนมัติเมื่อดาวน์โหลดเสร็จ",
   "startdl.starting": "ดาวน์โหลดเสร็จแล้ว กำลังเริ่ม",
-  "startdl.failedHelp": "มีรายการที่ดาวน์โหลดไม่สำเร็จ โปรดกด “ลองอีกครั้ง” หรือเลือกโมเดลอื่นที่หน้าโมเดล",
+  "startdl.failedHelp": "มีรายการที่ดาวน์โหลดไม่สำเร็จ โปรดกด “ดาวน์โหลดอีกครั้ง” หรือเลือกโมเดลอื่นที่หน้าโมเดล",
   "startdl.pullUnsupported":
     "เซิร์ฟเวอร์แปลภาษา {url} ไม่ใช่ Ollama kikitori จึงดาวน์โหลดโมเดลแปลภาษาให้ไม่ได้ โปรดติดตั้ง {models} บนเซิร์ฟเวอร์นั้นด้วยตนเอง หรือเลือกโมเดลที่ติดตั้งไว้แล้วที่หน้าโมเดล หรือจะปิด “แสดงคำแปล” เพื่อดูเฉพาะต้นฉบับก็ได้",
   "startdl.serverUnreachable":
@@ -379,9 +379,8 @@ export const th: Messages = {
   "gpu.noCublas": "ติดตั้งแล้ว แต่ตรวจไม่พบ cuBLAS ที่ใช้งานได้ โปรดรีสตาร์ทเอนจิน แล้วกด “ตรวจหาอีกครั้ง”",
   "gpu.sizeApprox": "ประมาณ {size}",
   "gpu.sizeUnknown": "หลายร้อย MB",
-  "gpuReminder.text":
-    "คอมพิวเตอร์เครื่องนี้มีการ์ดจอ NVIDIA แต่ยังไม่ได้ดาวน์โหลดคอมโพเนนต์เร่งความเร็ว GPU การรู้จำเสียงจึงทำงานบน CPU และช้ากว่า ยอมรับสัญญาอนุญาตของ NVIDIA และดาวน์โหลดได้ที่หน้าโมเดลเพื่อใช้การ์ดจอเร่งความเร็ว",
-  "gpuReminder.open": "ไปที่หน้าโมเดล",
+  "gpuReminder.text": "คอมพิวเตอร์เครื่องนี้มีการ์ดจอ NVIDIA แต่ยังไม่ได้ดาวน์โหลดคอมโพเนนต์เร่งความเร็ว GPU การรู้จำเสียงจึงทำงานบน CPU และช้ากว่า ยอมรับสัญญาอนุญาตของ NVIDIA และดาวน์โหลดคอมโพเนนต์ด้านล่างเพื่อใช้การ์ดจอเร่งความเร็ว",
+  "gpuReminder.open": "ไปที่คอมโพเนนต์ GPU",
   "gpu.readLicense": "อ่านสัญญาอนุญาต",
   "gpu.download": "ดาวน์โหลดคอมโพเนนต์เร่งความเร็ว GPU",
   "gpu.consentNotice":
@@ -415,7 +414,7 @@ export const th: Messages = {
   "download.done": "ดาวน์โหลด {model} แล้ว",
   "download.failed": "ดาวน์โหลด {what} ไม่สำเร็จ: {error}",
   "download.ollamaOutdated":
-    "Ollama ในคอมพิวเตอร์เครื่องนี้เก่าเกินไปจึงดาวน์โหลดโมเดลแปลนี้ไม่ได้ อัปเดต Ollama ที่ https://ollama.com/download แล้วกดลองอีกครั้ง",
+    "Ollama ในคอมพิวเตอร์เครื่องนี้เก่าเกินไปจึงดาวน์โหลดโมเดลแปลนี้ไม่ได้ อัปเดต Ollama ที่ https://ollama.com/download แล้วกด “ดาวน์โหลดอีกครั้ง”",
 
   "tr.title": "โมเดลแปลภาษา",
   "tr.installedCount": {
@@ -1014,7 +1013,7 @@ export const th: Messages = {
   "serve.translationModels": "แปล: สด {fast} · ฉบับสมบูรณ์ {final}",
   "serve.modelUnset": "ยังไม่ได้ตั้งค่า",
   "serve.loadHeading": "ภาระการประมวลผลของเครื่องนี้",
-  "serve.stop": "หยุดให้บริการประมวลผล",
+  "serve.stop": "หยุดทำงานให้เครื่องอื่น",
   "serve.startBlocked": "เครื่องอื่นกำลังใช้การ์ดจอของเครื่องนี้ จะเริ่มคำบรรยายบนเครื่องนี้ได้เมื่อเครื่องนั้นหยุด",
   "serve.what.asrFinal": "โมเดลรู้จำเสียงฉบับสมบูรณ์",
   "serve.what.asrFast": "โมเดลรู้จำเสียงแบบสด",
@@ -1057,6 +1056,7 @@ export const th: Messages = {
   "overlay.status.behind": "ตามไม่ทัน (ภาระสูงเกินไป)",
   "noAudio.title": "ไม่ได้ยินเสียง",
   "noAudio.body": "ตรวจสอบว่าวิดีโอกำลังเล่นและไม่ได้ปิดเสียง รวมถึงเลือกแหล่งเสียงถูกต้อง ข้อความนี้จะหายไปเองเมื่อได้ยินเสียง",
+  "noAudio.bodyMic": "ตรวจสอบว่าไมโครโฟนเชื่อมต่ออยู่และไม่ได้ปิดเสียง รวมถึงเลือกไมโครโฟนนั้นเป็นแหล่งเสียง ข้อความนี้จะหายไปเองเมื่อได้ยินเสียง",
   "modeBar.linkStandby": "เชื่อมต่อเมื่อเริ่ม",
   "modeBar.linkConnecting": "กำลังเชื่อมต่อ…",
   "nav.suggestions": {
@@ -1114,6 +1114,11 @@ export const th: Messages = {
   "ready.state.error": "ไม่สำเร็จ",
   "ready.state.off": "ปิด",
   "ready.loading": "กำลังโหลดโมเดล…",
+  "ready.loadingStep": "กำลังโหลดโมเดล ({done}/{total}: {step})…",
+  "ready.loadingCount": "กำลังโหลดโมเดล ({done}/{total})…",
+  "ready.step.asr_fast": "โมเดลคำบรรยายสด",
+  "ready.step.asr_final": "โมเดลคำบรรยายฉบับสมบูรณ์",
+  "ready.step.translation": "โมเดลแปลภาษา",
   "ready.loadingBody": "ครั้งแรกอาจใช้เวลาสักครู่ เมื่อโหลดเสร็จจะเริ่มฟังทันที",
   "ready.listening": "กำลังฟัง…",
   "ready.listeningBody": "เมื่อได้ยินเสียงพูด ข้อความจะแสดงที่นี่ ต้นฉบับอยู่ด้านบน คำแปลอยู่ด้านล่าง",
@@ -1220,7 +1225,7 @@ export const th: Messages = {
   "perf.card.title": "ประสิทธิภาพของ Mac เครื่องนี้",
   "perf.verdict.smooth": "ใช้งานได้ลื่นไหล",
   "perf.verdict.slower": "ใช้ได้ แต่จะช้าลงเล็กน้อย",
-  "perf.verdict.unmeasured": "ใช้ได้ ความเร็วจะยืนยันหลังใช้งานครั้งแรก",
+  "perf.verdict.unmeasured": "หน่วยความจำพอ ความเร็วจะยืนยันหลังใช้งานครั้งแรก",
   "perf.verdict.pairWithAnother": "แนะนำให้ใช้ร่วมกับอีกเครื่อง",
   "perf.card.useRecommended": "ใช้ชุดที่แนะนำ",
   "perf.card.applying": "กำลังนำไปใช้…",

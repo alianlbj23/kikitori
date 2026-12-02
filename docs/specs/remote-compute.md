@@ -340,7 +340,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 - `{kind: "pairing", ...PairingState}`：配對狀態每一步。
 - `{kind: "server", listening: bool, peer: {name, fingerprint, state} | null, error: str | null}`：伺服器開關、有電腦連上／斷線／等待續接、一場開始或結束時。
 - `{kind: "host_changed", by: str, asr: {fast, final}, translation: {fast, final}}`（B；compute-capacity 七）：配對過的電腦（`by` 是配對時的名稱）改了這台設定檔裡的模型；值是套用後的設定。介面重讀設定並通知使用者。
-- `{kind: "host_download", model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null}`（A；compute-capacity 七）：`remote.host_download` 的進度，約每秒一則，最後一則一定是 done 或 error。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
+- `{kind: "host_download", model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null, code: str | null}`（A；compute-capacity 七）：`remote.host_download` 的進度，約每秒一則，最後一則一定是 done 或 error。`code` 是 B 送來的下載錯誤代碼（`download_progress` 的 network／integrity／disk_full／cancelled／other；0.4 以前的 B 不送，此時 null）。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`code: null`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
 - `{kind: "serving", peer: {name, fingerprint, state} | null, session: {started_at_ms, sentences, mode} | null, metrics: {final_busy, rtf, backlog, gpu} | null}`（B；compute-capacity 八）：提供運算時，有電腦連著（或它的 session 等待續接）每 1 秒、沒有時每 5 秒，狀態改變（連上、斷線、一場開始或結束、開始提供運算）時立即送一次；停止提供運算後不再送。`started_at_ms` 是 Unix 毫秒；`sentences` 是這一場送出的完整字幕句數（不含「清掉即時字幕」的空結果）；`mode` 是 `media`／`interpret`；`metrics` 只在 pipeline 執行中才有，`final_busy`／`rtf`／`gpu` 與 `metrics` 事件同範圍（`gpu` 是最近一次取樣，用 CPU 時 null）。**不含字幕內容**。
 
 **遠端 session 在既有事件上的差別**
@@ -388,7 +388,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
   | A → B | B → A |
   |---|---|
   | `host.set_models {asr?: {fast_model?, final_model?}, translation?: {fast_model?, final_model?}}`（格式同 `remote.host_set_models`） | `host.updated {host: HostInfo \| null}` 或 `host.error {code, detail}` |
-  | `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state, error}`（每秒一則，進度沒變也送；0–2⁵³ 的整數、`error` ≤ 500 字）直到 done／error，然後 1000 關閉；或 `host.error` |
+  | `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state, error, code?}`（每秒一則，進度沒變也送；0–2⁵³ 的整數、`error` ≤ 500 字；`code` 是下載錯誤代碼 `[a-z_]{1,32}`，只在 error 時、而且只送給 `hello.app_version` ≥ 0.5 的 A）直到 done／error，然後 1000 關閉；或 `host.error` |
 
   `host.error.code`：`unknown_model`、`model_not_downloaded`、`translation_model_missing`、`download_in_progress`、`settings_error`（`detail` ≤ 500 字）。A 的錯誤碼：前四個加 `remote_` 前綴，`settings_error` → `remote_error`。`settings_error` 包括：B 的設定檔壞掉（B 以預設值運作，**不寫入**，免得「預設值＋A 的修改」蓋掉 B 的設定；要在 B 上修好）、存檔失敗、下載執行緒開不起來（登記已撤銷，可以再要求）。`detail` 是固定的英文字句，**不含 B 的檔案路徑或例外原文**（完整內容只寫在 B 的 log）。B 的翻譯模型清單先看偵測快取（30 秒，不偵測）；要求的模型不在清單裡、或沒有快取時重新偵測一次再判斷——一個請求最多偵測一次，套用後的 `host.updated` 用同一份快取（只改 ASR 時，套用後才可能偵測那一次）。B 不因 `fit` 拒絕（超出負荷由 A 的介面警告）。
 - **已移除**（2026-11-24，被上一項取代）：`session.start` 的 `settings.asr`（現在帶了是協定錯誤，B 以 1008 關閉）與設定 `compute.remote_fast_model`／`compute.remote_final_model`（`settings.get` 不再有；開發版寫過的設定檔讀得進來、這兩欄被忽略，`settings.set` 帶了也只是忽略）。遠端 session 一律用 B 設定裡的模型。

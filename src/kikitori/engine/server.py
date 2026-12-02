@@ -792,14 +792,21 @@ class EngineServer:
             catalog.download(model, progress, cancel)
 
         def to_peer(
-            downloaded: int, total: int, state: DownloadState, error: str | None
+            downloaded: int,
+            total: int,
+            state: DownloadState,
+            error: str | None,
+            code: str | None = None,
+            /,
         ) -> None:
-            # 例外原文可能含這台的檔案路徑：那台只拿到通用字句（這台的介面與 log 仍有原文）
+            # 例外原文可能含這台的檔案路徑：那台只拿到通用字句（這台的介面與 log 仍有原文）；
+            # 代碼不含個資，照樣轉過去讓那台說得出下一步
             listener(
                 downloaded,
                 total,
                 state,
                 DOWNLOAD_FAILED_DETAIL if state == "error" else None,
+                code if state == "error" else None,
             )
 
         try:
@@ -1169,11 +1176,17 @@ class EngineServer:
         last_fraction = -1.0
         total = expected_total
 
-        def tell(downloaded: int, size: int, state: str, error: str | None) -> None:
+        def tell(
+            downloaded: int,
+            size: int,
+            state: str,
+            error: str | None,
+            code: DownloadErrorCode | None = None,
+        ) -> None:
             if listener is None:
                 return
             try:
-                listener(downloaded, size, cast(DownloadState, state), error)
+                listener(downloaded, size, cast(DownloadState, state), error, code)
             except Exception:
                 # 轉給另一台電腦的進度：失敗不能中斷這台的下載
                 logger.exception("cannot relay the progress of %s", download.model)
@@ -1185,7 +1198,7 @@ class EngineServer:
             error: str | None,
             code: DownloadErrorCode | None = None,
         ) -> None:
-            tell(downloaded, size, state, error)
+            tell(downloaded, size, state, error, code)
             self._send_event(
                 "download_progress",
                 {
@@ -1808,8 +1821,9 @@ class EngineServer:
         try:
             recorder.save()
         except Exception:
-            # 速度校正只是輔助：記錄後照常結束 session（存檔失敗本身已在 store 記 error）
-            logger.exception("saving the speed measurement failed")
+            # 速度校正只是輔助：記 warning 後照常結束 session（error 會變成介面上的錯誤提醒；
+            # 存檔失敗本身已在 store 記 warning）
+            logger.warning("saving the speed measurement failed", exc_info=True)
 
     def _release_components(self, session: _Session) -> None:
         """取走並釋放 session 的元件，最多等 `RELEASE_TIMEOUT` 秒（可重複呼叫）。

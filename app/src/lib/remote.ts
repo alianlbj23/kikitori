@@ -17,6 +17,7 @@
  * like `validate.ts`).
  */
 
+import { isDownloadErrorCode, type DownloadErrorCode } from "./download-error";
 import { describeStatusError } from "./format";
 import { t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
@@ -312,6 +313,36 @@ const SPKI_PATTERN = /^[0-9a-f]{64}$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{4}( [0-9a-f]{4}){0,15}$/;
 
 /**
+ * The names the paired lists show, by `spki` (item 9): two computers with the
+ * same name (ignoring case and spaces) get the fingerprint's first four
+ * characters after it, so 移除 is clearly about the right one. A blank name is
+ * `unnamed` (and counts as a repeat of other blank names).
+ */
+export function trustedNames(entries: readonly TrustedEntry[], unnamed: string): Map<string, string> {
+  const shown = (e: TrustedEntry) => (e.name.trim() === "" ? unnamed : e.name.trim());
+  const key = (e: TrustedEntry) => shown(e).toLocaleLowerCase();
+  const counts = new Map<string, number>();
+  for (const e of entries) counts.set(key(e), (counts.get(key(e)) ?? 0) + 1);
+  return new Map(
+    entries.map((e) => {
+      const name = shown(e);
+      if ((counts.get(key(e)) ?? 0) < 2) return [e.spki, name];
+      const short = e.fingerprint.replace(/\s+/g, "").slice(0, 4);
+      return [e.spki, t("common.parenthetical", { text: name, note: short })];
+    }),
+  );
+}
+
+/**
+ * Failures of `remote_host_info` that are an expected state, not a fault
+ * (N8): not paired yet, the compute host off or busy. The page says them in
+ * plain words; they are not console errors.
+ */
+export function isExpectedHostInfoFailure(code: string | null): boolean {
+  return code === "remote_not_paired" || code === "remote_unreachable" || code === "remote_not_configured" || code === "remote_busy";
+}
+
+/**
  * A SPKI hash (64 hex) as the contract's fingerprint: the first 16 bytes in
  * groups of four hex characters. An already grouped fingerprint is returned as is.
  */
@@ -406,6 +437,8 @@ export interface HostDownloadProgress {
   total_bytes: number;
   state: "downloading" | "done" | "error";
   error: string | null;
+  /** `error` only: the kind of failure from a 0.5+ compute host (lib/download-error.ts); null otherwise. */
+  code: DownloadErrorCode | null;
 }
 
 /** `serving.session`: another computer's subtitles running here; never their text. */
@@ -637,6 +670,8 @@ function parseHostDownload(o: Obj, p: string): HostDownloadProgress {
     total_bytes: count(o, "total_bytes", p, Number.MAX_SAFE_INTEGER),
     state: state as HostDownloadProgress["state"],
     error: optBoundedStr(o, "error", p, MAX_ERROR_CHARS),
+    // A code from a newer engine, or on another state, is "not said": the download itself is still reported.
+    code: state === "error" && isDownloadErrorCode(o.code) ? o.code : null,
   };
 }
 

@@ -41,6 +41,8 @@ export interface RailSummaryInput {
   readonly compute: ComputeSettings;
   /** Round trip to the compute host while a remote session runs; null otherwise. */
   readonly rttMs: number | null;
+  /** The remote session lost its compute host and is reconnecting: the last round trip is history (N5). */
+  readonly reconnecting?: boolean;
 }
 
 /**
@@ -60,9 +62,11 @@ export function railSummary(input: RailSummaryInput): string[] {
   if (role === "remote" && c.host !== "") {
     const where = t("compute.hintRemote", { host: formatHostPort(c.host, c.port) });
     lines.push(
-      input.rttMs === null
-        ? t("rail.summaryCompute", { compute: where })
-        : t("rail.summaryComputeRtt", { compute: where, rtt: t("compute.rtt", { ms: Math.round(input.rttMs) }) }),
+      input.reconnecting
+        ? t("rail.summaryComputeRtt", { compute: where, rtt: t("modeBar.linkReconnecting") })
+        : input.rttMs === null
+          ? t("rail.summaryCompute", { compute: where })
+          : t("rail.summaryComputeRtt", { compute: where, rtt: t("compute.rtt", { ms: Math.round(input.rttMs) }) }),
     );
   } else {
     lines.push(t("rail.summaryCompute", { compute: t(role === "remote" ? "compute.remote" : "compute.local") }));

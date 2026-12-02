@@ -308,8 +308,8 @@ class MetricsReporter:
         try:
             self._observer(snapshot)
         except Exception:
-            # 速度校正只是輔助：記錄後不再呼叫，metrics 照送
-            logger.exception("metrics observer failed; disabling it")
+            # 速度校正只是輔助：記 warning 後不再呼叫，metrics 照送（error 會變成介面上的錯誤提醒）
+            logger.warning("metrics observer failed; disabling it", exc_info=True)
             self._observer = None
 
 
@@ -334,7 +334,7 @@ class SpeedRecorder:
 
     def observe(self, metrics: PipelineMetrics) -> None:
         """`MetricsReporter` 的 observer。"""
-        self._sampler.add(metrics.rtf, metrics.final_busy)
+        self._sampler.add(metrics.rtf, metrics.final_busy, metrics.finals)
 
     def save(self) -> SpeedRecord | None:
         """存下這場的結果；資料不足（太短、沒有完整辨識）時不存、回傳 None。"""

@@ -365,7 +365,7 @@ export const id: Messages = {
   "startdl.stillMissing": "{model} sudah diunduh, tetapi mesin masih melaporkannya tidak ada.",
   "startdl.downloading": "Subtitle dimulai otomatis setelah unduhan selesai.",
   "startdl.starting": "Unduhan selesai; memulai.",
-  "startdl.failedHelp": "Ada unduhan yang gagal. Tekan Coba lagi, atau pilih model lain di halaman Model.",
+  "startdl.failedHelp": "Ada unduhan yang gagal. Tekan “Unduh ulang”, atau pilih model lain di halaman Model.",
   "startdl.pullUnsupported":
     "Server terjemahan {url} bukan Ollama, jadi kikitori tidak dapat mengunduhkan model terjemahan untuk Anda. Pasang {models} sendiri di server tersebut, atau pilih model yang sudah terpasang di halaman Model. Anda juga dapat menonaktifkan “Tampilkan terjemahan” untuk melihat teks asli saja.",
   "startdl.serverUnreachable":
@@ -388,9 +388,8 @@ export const id: Messages = {
     "Sudah terpasang, tetapi tidak terdeteksi cuBLAS yang dapat digunakan. Mulai ulang mesin, lalu tekan “Deteksi ulang”.",
   "gpu.sizeApprox": "sekitar {size}",
   "gpu.sizeUnknown": "beberapa ratus MB",
-  "gpuReminder.text":
-    "Komputer ini memiliki kartu grafis NVIDIA, tetapi komponen akselerasi GPU belum diunduh, sehingga pengenalan suara berjalan di CPU dan lebih lambat. Setujui lisensi NVIDIA dan unduh di halaman Model untuk memakai kartu grafis.",
-  "gpuReminder.open": "Buka halaman Model",
+  "gpuReminder.text": "Komputer ini memiliki kartu grafis NVIDIA, tetapi komponen akselerasi GPU belum diunduh, sehingga pengenalan suara berjalan di CPU dan lebih lambat. Setujui lisensi NVIDIA dan unduh komponennya di bawah untuk memakai kartu grafis.",
+  "gpuReminder.open": "Ke komponen GPU",
   "gpu.readLicense": "Baca lisensi",
   "gpu.download": "Unduh komponen akselerasi GPU",
   "gpu.consentNotice":
@@ -425,7 +424,7 @@ export const id: Messages = {
   "download.done": "{model} sudah diunduh.",
   "download.failed": "{what} gagal diunduh: {error}",
   "download.ollamaOutdated":
-    "Ollama di komputer ini terlalu lama untuk mengunduh model terjemahan ini. Perbarui Ollama dari https://ollama.com/download, lalu tekan Coba lagi.",
+    "Ollama di komputer ini terlalu lama untuk mengunduh model terjemahan ini. Perbarui Ollama dari https://ollama.com/download, lalu tekan “Unduh ulang”.",
 
   "tr.title": "Model terjemahan",
   "tr.installedCount": {
@@ -1028,7 +1027,7 @@ export const id: Messages = {
   "serve.translationModels": "Terjemahan: langsung {fast} · final {final}",
   "serve.modelUnset": "belum diatur",
   "serve.loadHeading": "Beban komputer ini",
-  "serve.stop": "Berhenti menyediakan komputasi",
+  "serve.stop": "Berhenti mengerjakan untuk komputer lain",
   "serve.startBlocked": "Komputer lain sedang memakai kartu grafis komputer ini. Subtitel bisa dimulai di sini setelah komputer itu berhenti.",
   "serve.what.asrFinal": "model pengenalan final",
   "serve.what.asrFast": "model pengenalan langsung",
@@ -1071,6 +1070,7 @@ export const id: Messages = {
   "overlay.status.behind": "Tertinggal (beban terlalu tinggi)",
   "noAudio.title": "Tidak ada suara yang masuk",
   "noAudio.body": "Pastikan video sedang diputar dan tidak dibisukan, serta sumber audio yang dipilih sudah benar. Pesan ini hilang sendiri setelah ada suara.",
+  "noAudio.bodyMic": "Pastikan mikrofon terhubung dan tidak dibisukan, serta dipilih sebagai sumber audio. Pesan ini hilang sendiri setelah ada suara.",
   "modeBar.linkStandby": "Terhubung saat dimulai",
   "modeBar.linkConnecting": "Menghubungkan…",
   "nav.suggestions": {
@@ -1128,6 +1128,11 @@ export const id: Messages = {
   "ready.state.error": "Gagal",
   "ready.state.off": "Mati",
   "ready.loading": "Memuat model…",
+  "ready.loadingStep": "Memuat model ({done}/{total}: {step})…",
+  "ready.loadingCount": "Memuat model ({done}/{total})…",
+  "ready.step.asr_fast": "model subtitle langsung",
+  "ready.step.asr_final": "model subtitle final",
+  "ready.step.translation": "model terjemahan",
   "ready.loadingBody": "Pertama kali mungkin agak lama; mulai mendengarkan setelah model selesai dimuat.",
   "ready.listening": "Mendengarkan…",
   "ready.listeningBody": "Ucapan yang terdengar akan muncul di sini: teks asli di atas, terjemahan di bawah.",
@@ -1234,7 +1239,7 @@ export const id: Messages = {
   "perf.card.title": "Performa Mac ini",
   "perf.verdict.smooth": "Bisa dipakai dengan lancar",
   "perf.verdict.slower": "Bisa dipakai, tetapi agak lambat",
-  "perf.verdict.unmeasured": "Bisa dipakai; kecepatannya dipastikan setelah pemakaian pertama",
+  "perf.verdict.unmeasured": "Memori cukup; kecepatannya dipastikan setelah pemakaian pertama",
   "perf.verdict.pairWithAnother": "Sebaiknya dibantu komputer lain",
   "perf.card.useRecommended": "Pakai konfigurasi yang disarankan",
   "perf.card.applying": "Menerapkan…",

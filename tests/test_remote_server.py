@@ -567,6 +567,29 @@ class SessionTest(RemoteServerCase):
         self.assertIs(stores[0], self.server._speed)
         self.assertTrue(observed)
 
+    def test_a_failing_speed_save_is_only_a_warning(self) -> None:
+        # 速度校正只是輔助：存檔失敗記 warning（error 會變成 A 端介面上的錯誤提醒）
+        saved = threading.Event()
+
+        class Broken:
+            def observe(self, metrics: Any) -> None:
+                pass
+
+            def save(self) -> None:
+                saved.set()
+                raise RuntimeError("bug")
+
+        with (
+            mock.patch.object(server_module, "speed_recorder_for", lambda *a: Broken()),
+            self.assertLogs("kikitori.remote.server", "WARNING") as logs,
+        ):
+            self.first_metrics()
+            self.assertTrue(saved.wait(WAIT))
+            self.assertTrue(self.wait_gpu_released())
+        speed_logs = [r for r in logs.records if "speed" in r.getMessage()]
+        self.assertTrue(speed_logs)
+        self.assertEqual({r.levelname for r in speed_logs}, {"WARNING"})
+
     def test_the_gpu_is_released_after_disconnect(self) -> None:
         with self.connect() as ws:
             self.hello(ws)
@@ -858,18 +881,31 @@ class HostDownloadTest(ManageCase):
         self.assertEqual(ctx.exception.rcvd.code, 1000)
         self.assertFalse(self.gate.held)
 
-    def test_a_failed_download_is_reported(self) -> None:
+    def failed_download(self, app_version: str) -> dict[str, Any]:
         with self.connect() as ws:
-            ws.send(rp.client_hello("0.3.1", "manage"))
+            ws.send(rp.client_hello(app_version, "manage"))
             rp.parse_server(ws.recv(timeout=WAIT))
             ws.send(rp.client_download("medium"))
             rp.parse_server(ws.recv(timeout=WAIT))
-            self.manager.progress["medium"](0, 100, "error", "OSError: disk full")
+            self.manager.progress["medium"](
+                0, 100, "error", "OSError: disk full", "disk_full"
+            )
             while (m := rp.parse_server(ws.recv(timeout=WAIT)))[
                 "state"
             ] == "downloading":
                 pass
+        return m
+
+    def test_a_failed_download_is_reported(self) -> None:
+        m = self.failed_download("0.3.1")
         self.assertEqual((m["state"], m["error"]), ("error", "OSError: disk full"))
+        # 舊版 A 不認得 code 欄位（會當成違反協定）：不送
+        self.assertNotIn("code", m)
+
+    def test_a_failed_download_carries_its_code_to_a_new_app(self) -> None:
+        # A 的介面依代碼說下一步（清出空間、重新下載…），與這台自己的下載一樣
+        m = self.failed_download("0.5.0")
+        self.assertEqual((m["state"], m["code"]), ("error", "disk_full"))
 
     def test_errors(self) -> None:
         replies, _ = self.manage(rp.client_download("huge-v9"))

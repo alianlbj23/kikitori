@@ -94,6 +94,13 @@ _MAX_STEP_CHARS = 64
 HOST_ERROR_CODES = ERROR_CODES
 """`host.error` 的 code（compute-capacity 七）；A 只接受這些。"""
 DOWNLOAD_STATES = ("downloading", "done", "error")
+DOWNLOAD_ERROR_CODES = ("network", "integrity", "disk_full", "cancelled", "other")
+"""`host.download_progress.code`：與 `engine.download_errors.DOWNLOAD_ERROR_CODES` 相同（本模組不匯入
+engine）。A 收到不認得的代碼時當成 `other`（較新的 B 可能多出新的種類）。"""
+_DOWNLOAD_CODE = re.compile(r"^[a-z_]{1,32}$")
+_DOWNLOAD_CODES_SINCE = (0, 5)
+"""從這個 app 版本起 A 認得 `host.download_progress.code`；更舊的 A 拒絕不認得的欄位。"""
+_LEADING_VERSION = re.compile(r"^(\d+)\.(\d+)")
 _MAX_BYTES = 2**53
 
 
@@ -583,21 +590,42 @@ def host_download_started(model: str) -> str:
     return json.dumps({"type": "host.download_started", "model": model})
 
 
+def understands_download_codes(app_version: str) -> bool:
+    """`hello.app_version` 的 A 認不認得 `host.download_progress.code`（0.5 起）。
+
+    版本號看不懂（例如開發版亂填）時當成不認得：少一個代碼只是說明比較籠統，送了不認得的
+    欄位卻會讓舊版 A 把整個下載當成失敗。
+    """
+    match = _LEADING_VERSION.match(app_version)
+    if match is None:
+        return False
+    return (int(match[1]), int(match[2])) >= _DOWNLOAD_CODES_SINCE
+
+
 def host_download_progress(
-    model: str, downloaded: int, total: int, state: str, error: str | None
+    model: str,
+    downloaded: int,
+    total: int,
+    state: str,
+    error: str | None,
+    code: str | None = None,
 ) -> str:
-    """B 的下載進度（約每秒一則，直到 done／error）。"""
-    return json.dumps(
-        {
-            "type": "host.download_progress",
-            "model": model,
-            "downloaded_bytes": downloaded,
-            "total_bytes": total,
-            "state": state,
-            "error": None if error is None else error[:MAX_DETAIL_CHARS],
-        },
-        ensure_ascii=False,
-    )
+    """B 的下載進度（約每秒一則，直到 done／error）。
+
+    `code`（下載錯誤代碼）只在有值時帶上：呼叫端只對認得它的 A（`understands_download_codes`）
+    傳入。
+    """
+    message: dict[str, Any] = {
+        "type": "host.download_progress",
+        "model": model,
+        "downloaded_bytes": downloaded,
+        "total_bytes": total,
+        "state": state,
+        "error": None if error is None else error[:MAX_DETAIL_CHARS],
+    }
+    if code is not None:
+        message["code"] = code
+    return json.dumps(message, ensure_ascii=False)
 
 
 def _check_status(data: dict[str, Any]) -> None:
@@ -903,7 +931,9 @@ def _check_host_reply(data: dict[str, Any]) -> None:
         _fields(data, ("model",))
         check_download_model(data.get("model"))
     elif kind == "host.download_progress":
-        _fields(data, ("model", "downloaded_bytes", "total_bytes", "state", "error"))
+        _fields(
+            data, ("model", "downloaded_bytes", "total_bytes", "state", "error", "code")
+        )
         check_download_model(data.get("model"))
         _int(data.get("downloaded_bytes"), "downloaded_bytes", 0, _MAX_BYTES)
         _int(data.get("total_bytes"), "total_bytes", 0, _MAX_BYTES)
@@ -914,6 +944,11 @@ def _check_host_reply(data: dict[str, Any]) -> None:
             not isinstance(error, str) or len(error) > MAX_DETAIL_CHARS
         ):
             raise ProtocolViolation("host.download_progress.error must be short text")
+        code = data.get("code")
+        if code is not None and (
+            not isinstance(code, str) or not _DOWNLOAD_CODE.fullmatch(code)
+        ):
+            raise ProtocolViolation("host.download_progress.code must be an identifier")
     else:
         raise ProtocolViolation(f"unknown message type {kind[:40]!r}")
 

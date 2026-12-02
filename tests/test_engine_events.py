@@ -24,7 +24,7 @@ from kikitori.engine.events import (
     metrics_event,
 )
 from kikitori.hardware.nvidia import GpuUsage
-from kikitori.hardware.speed import MIN_SAMPLES, SpeedStore
+from kikitori.hardware.speed import MIN_FINALS, MIN_SAMPLES, SpeedStore
 from kikitori.pipeline.metrics import PipelineMetrics
 
 WAIT = 10.0
@@ -159,8 +159,10 @@ class ReporterTest(unittest.TestCase):
             calls.append(1)
             raise RuntimeError("bug in the observer")
 
-        with self.assertLogs("kikitori.engine.events", "ERROR"):
+        # 速度校正只是輔助：記 warning（error 會變成介面上的錯誤提醒）
+        with self.assertLogs("kikitori.engine.events", "WARNING") as logs:
             sent = self.run_reporter(observer=broken, count=3)
+        self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
         self.assertEqual(len(sent), 3)
         self.assertEqual(len(calls), 1)
 
@@ -308,8 +310,14 @@ class SpeedRecorderTest(unittest.TestCase):
             # 資料不足：不存
             with self.assertLogs("kikitori.engine.events", "INFO"):
                 self.assertIsNone(recorder.save())
+            # 時間夠長但只有 MIN_FINALS - 1 句完整字幕：仍不存
             for _ in range(MIN_SAMPLES):
-                recorder.observe(snapshot(final_busy=0.5, rtf=0.4))
+                recorder.observe(
+                    snapshot(final_busy=0.5, rtf=0.4, finals=MIN_FINALS - 1)
+                )
+            with self.assertLogs("kikitori.engine.events", "INFO"):
+                self.assertIsNone(recorder.save())
+            recorder.observe(snapshot(final_busy=0.5, rtf=0.4, finals=MIN_FINALS))
             with self.assertLogs("kikitori.engine.events", "INFO"):
                 record = recorder.save()
             assert record is not None

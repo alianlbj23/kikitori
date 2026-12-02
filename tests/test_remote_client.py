@@ -699,9 +699,24 @@ class ManageHostTest(RemoteClientCase):
                 "total_bytes": 100,
                 "state": "done",
                 "error": None,
+                "code": None,
             },
         )
         self.assertTrue(all(p["state"] == "downloading" for p in seen[:-1]))
+
+    def test_a_failed_download_passes_its_code_on(self) -> None:
+        # B 只對認得代碼的 A（0.5 起）送 code
+        download = self.download(app_version="0.5.0")
+        download.start()
+        seen: list[dict[str, Any]] = []
+        follower = threading.Thread(target=download.follow, args=(seen.append,))
+        follower.start()
+        self.assertTrue(
+            RecorderLike.wait_for(lambda: "large-v3" in self.manager.progress)
+        )
+        self.manager.progress["large-v3"](0, 100, "error", "e", "network")
+        follower.join(WAIT)
+        self.assertEqual((seen[-1]["state"], seen[-1]["code"]), ("error", "network"))
 
     def test_download_errors(self) -> None:
         with self.assertRaises(RemoteError) as ctx:
@@ -725,6 +740,7 @@ class ManageHostTest(RemoteClientCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual((seen[0]["state"], seen[0]["model"]), ("error", "large-v3"))
         self.assertIn("lost contact", seen[0]["error"])
+        self.assertIsNone(seen[0]["code"])
         # A 放棄不影響 B 的下載：B 的宿主照樣能回報到結束
         self.manager.progress["large-v3"](100, 100, "done", None)
 

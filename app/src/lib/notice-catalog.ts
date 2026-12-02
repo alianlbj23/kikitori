@@ -221,15 +221,24 @@ export function downloadDoneNotice(model: string): NoticeInput {
   return { kind: "confirm", text: msg("download.done", { model }), hideOnPages: [SUGGESTION_PAGE] };
 }
 
-/** A model download that failed: one plain sentence, the engine's words under 詳細資料 (M3); its row shows it on the models page. */
-export function downloadFailedNotice(what: NoticeText, error: string | null, plain: () => string): NoticeInput {
+/**
+ * A model download that failed: one plain sentence, the engine's words under 詳細資料 (M3); its row shows it on
+ * the models page. 「重新下載」 right in the notice (N3): the sentence tells the user to press it.
+ */
+export function downloadFailedNotice(what: NoticeText, error: string | null, plain: () => string, redownload: () => void): NoticeInput {
   return {
     kind: "error",
-    key: `download-failed:${resolveKeyPart(what)}`,
+    key: downloadFailedKey(what),
     text: msg("download.failed", { what, error: { lazy: plain } }),
     details: error ? raw(error) : undefined,
+    actions: [{ id: "redownload", label: msg("common.redownload"), run: redownload }],
     hideOnPages: [SUGGESTION_PAGE],
   };
+}
+
+/** The key of `downloadFailedNotice` for `what`, to take it away once the download starts again. */
+export function downloadFailedKey(what: NoticeText): string {
+  return `download-failed:${resolveKeyPart(what)}`;
 }
 
 function resolveKeyPart(text: NoticeText): string {

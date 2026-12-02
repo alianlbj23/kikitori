@@ -7,7 +7,7 @@
  */
 
 import { getLocale, joinList, languageName, regionName, t, tp, type StringKey } from "./i18n";
-import type { BridgeStatus, EngineState } from "./types";
+import type { BridgeStatus, EngineState, LoadProgress } from "./types";
 
 export { languageName } from "./i18n";
 
@@ -98,7 +98,7 @@ export interface StatusView {
  * What the status line says, combining the engine process (bridge) state and
  * the session state reported by the engine.
  */
-export function describeStatus(bridge: BridgeStatus | null, session: EngineState): StatusView {
+export function describeStatus(bridge: BridgeStatus | null, session: EngineState, reconnecting = false): StatusView {
   if (!bridge || bridge.phase === "starting") return { label: t("status.starting"), tone: "busy" };
   switch (bridge.phase) {
     case "restarting":
@@ -114,12 +114,31 @@ export function describeStatus(bridge: BridgeStatus | null, session: EngineState
     case "loading":
       return { label: t("status.loading"), tone: "busy" };
     case "running":
-      return { label: t("status.running"), tone: "live" };
+      // N5: a remote session whose compute host is gone hears nothing until the link is back.
+      return reconnecting ? { label: t("modeBar.linkReconnecting"), tone: "busy" } : { label: t("status.running"), tone: "live" };
     case "error":
       return { label: t("status.error"), tone: "bad" };
     case "idle":
       return { label: t("status.idle"), tone: "quiet" };
   }
+}
+
+const LOAD_STEP: Readonly<Record<string, StringKey>> = {
+  asr_fast: "ready.step.asr_fast",
+  asr_final: "ready.step.asr_final",
+  translation: "ready.step.translation",
+};
+
+/**
+ * 「正在載入模型（1/2：即時字幕模型）…」 (T2): how far the loading got, naming
+ * the step that just finished; plain 「正在載入模型…」 before the first one.
+ */
+export function loadingText(progress: LoadProgress | null): string {
+  if (!progress) return t("ready.loading");
+  const label = LOAD_STEP[progress.step];
+  return label
+    ? t("ready.loadingStep", { done: progress.done, total: progress.total, step: t(label) })
+    : t("ready.loadingCount", { done: progress.done, total: progress.total });
 }
 
 const STATUS_CODE: Readonly<Record<string, StringKey>> = {

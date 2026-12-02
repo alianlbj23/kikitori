@@ -155,6 +155,19 @@ describe("ClearUndo", () => {
     expect(timers.pending.size).toBe(0);
   });
 
+  it("says when a save is waiting, so closing the window can let it run first (item 4)", () => {
+    const { undo } = make();
+    const seen: boolean[] = [];
+    undo.start(logs);
+    expect(undo.waitingSave).toBe(false);
+    undo.deferSave(() => seen.push(undo.waitingSave));
+    expect(undo.waitingSave).toBe(true);
+    undo.keepClear();
+    // Inside the save it no longer counts as waiting.
+    expect(seen).toEqual([false]);
+    expect(undo.waitingSave).toBe(false);
+  });
+
   it("waits ten seconds by default", () => {
     expect(CLEAR_UNDO_MS).toBe(10_000);
   });

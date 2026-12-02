@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from kikitori.config import Settings
+from kikitori.engine.download_errors import DOWNLOAD_ERROR_CODES
 from kikitori.remote import protocol as rp
 
 
@@ -49,6 +50,21 @@ class ClientMessageTest(unittest.TestCase):
         self.assertIsInstance(m, rp.Hello)
         self.assertEqual(m.protocol_version, rp.PROTOCOL_VERSION)
         self.assertEqual(m.intent, "session")  # 省略＝session（舊版 A）
+
+    def test_which_app_versions_understand_download_codes(self) -> None:
+        # host.download_progress 的 code 從 0.5 起才有；舊版 A 拒絕不認得的欄位
+        for version, expected in (
+            ("0.5.0", True),
+            ("0.5.1-beta.1", True),
+            ("0.10.0", True),
+            ("1.0.0", True),
+            ("0.4.0", False),
+            ("0.3.1", False),
+            ("dev", False),
+            ("", False),
+        ):
+            with self.subTest(version=version):
+                self.assertEqual(rp.understands_download_codes(version), expected)
 
     def test_hello_intent(self) -> None:
         # compute-capacity 三：probe 只查能力（不佔 GPU）；session 省略不送，舊版 B 照樣接受
@@ -245,6 +261,15 @@ class ManageMessageTest(unittest.TestCase):
             rp.host_download_progress("base", 0, 100, "error", "e" * 5000)
         )
         self.assertEqual(len(failed["error"]), rp.MAX_DETAIL_CHARS)
+        # 沒有代碼時不帶 code 欄位（舊版 A 拒絕不認得的欄位）
+        self.assertNotIn("code", failed)
+        # 0.5 起失敗附上下載錯誤代碼，A 的介面才說得出下一步
+        coded = rp.parse_server(
+            rp.host_download_progress("base", 0, 100, "error", "x", "disk_full")
+        )
+        self.assertEqual(coded["code"], "disk_full")
+        # 與引擎的代碼相同（protocol 不匯入 engine，所以各自列一份）
+        self.assertEqual(rp.DOWNLOAD_ERROR_CODES, DOWNLOAD_ERROR_CODES)
 
     def test_bad_replies_are_violations(self) -> None:
         good = json.loads(rp.host_download_progress("base", 1, 2, "downloading", None))
@@ -258,6 +283,8 @@ class ManageMessageTest(unittest.TestCase):
             json.dumps(dict(good, downloaded_bytes=-1)),
             json.dumps(dict(good, total_bytes=True)),
             json.dumps(dict(good, error=5)),
+            json.dumps(dict(good, state="error", error="x", code=3)),
+            json.dumps(dict(good, state="error", error="x", code="Bad Code!")),
             json.dumps(dict(good, model="../x")),
             json.dumps(dict(good, extra=1)),
             msg(type="host.updated"),

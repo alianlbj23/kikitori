@@ -734,6 +734,32 @@ class RepoConfigTest(unittest.TestCase):
     def test_project_version_matches_tauri(self) -> None:
         self.assertEqual(rel.project_version(ROOT), rel.tauri_config(ROOT)["version"])
 
+    def test_readmes_name_the_current_version_and_its_notes(self) -> None:
+        # README 第一段的「目前版本」行要跟著發布更新，並連到這一版的更新說明
+        version = rel.project_version(ROOT)
+        notes = f"docs/release-notes/v{version}.md"
+        self.assertTrue((ROOT / notes).is_file())
+        readmes = sorted(ROOT.glob("README*.md"))
+        self.assertEqual(len(readmes), 13)
+        for path in readmes:
+            with self.subTest(file=path.name):
+                head = path.read_text(encoding="utf-8").splitlines()[:20]
+                line = next((x for x in head if f"]({notes})" in x), None)
+                self.assertIsNotNone(line, f"no link to {notes}")
+                assert line is not None
+                self.assertIn(version, line.split("](")[0])
+
+    def test_current_release_notes_are_not_truncated(self) -> None:
+        # App 內的更新提示（latest.json）超過上限會被截斷：這一版的說明要完整放得下
+        version = rel.project_version(ROOT)
+        body = rel.read_version_notes(ROOT, version)
+        self.assertIsNotNone(body)
+        assert body is not None
+        path = ROOT / "docs" / "release-notes" / f"v{version}.md"
+        self.assertLess(
+            len(path.read_text(encoding="utf-8")), rel.LATEST_NOTES_MAX_CHARS
+        )
+
 
 class CommandLineTest(unittest.TestCase):
     def setUp(self) -> None:

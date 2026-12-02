@@ -13,6 +13,7 @@
  * choice wins), so everything about load here is a warning, not a gate.
  */
 
+import { downloadErrorText } from "./download-error";
 import { describeStatusError } from "./format";
 import { t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
@@ -199,7 +200,10 @@ export function downloadPercent(p: HostDownloadProgress): number | null {
 /** The text next to a download's progress bar. */
 export function downloadText(p: HostDownloadProgress): string {
   if (p.state === "error") {
-    return t("hostModels.downloadFailed", { model: p.model, reason: p.error ?? t("common.unknownReason") });
+    // Item 10: with the compute host's code, the same plain sentence as this computer's own downloads;
+    // an older compute host sends none, and its own words are all there is.
+    const reason = p.code !== null ? downloadErrorText(p.error, p.code) : (p.error ?? t("common.unknownReason"));
+    return t("hostModels.downloadFailed", { model: p.model, reason });
   }
   const percent = downloadPercent(p);
   return percent === null ? t("hostModels.downloadingUnknown") : t("hostModels.downloading", { percent });

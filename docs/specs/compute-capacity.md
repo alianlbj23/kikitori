@@ -112,7 +112,7 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 | A → B | B → A |
 |---|---|
 | `host.set_models {asr?: {fast_model?, final_model?}, translation?: {fast_model?, final_model?}}` | `host.updated {host: HostInfo}` 或 `host.error {code, detail}` |
-| `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error}` 直到 done／error（約每秒一則），然後關閉 |
+| `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error, code?}` 直到 done／error（約每秒一則），然後關閉。`code`（下載錯誤代碼，與 `download_progress` 相同）只在 error 時、且 A 的 `hello.app_version` ≥ 0.5 時才帶（舊版 A 拒絕不認得的欄位）；A 收到不認得的代碼當成 `other` |
 
 - B 驗證：ASR id 必須在 registry 且已下載（`set_models`）；`download` 只接受 registry 的 ASR id；翻譯模型必須在 B 的翻譯伺服器已安裝清單裡。`host.error.code`：`unknown_model`、`model_not_downloaded`、`translation_model_missing`、`download_in_progress`、`settings_error`。A 斷線不中斷 B 的下載（B 自己的下載）。
 - `HostInfo` 新增：`current.translation: {fast, final}`、`translation_models: [string] | null`（B 的翻譯伺服器已安裝的模型，≤ 64 筆；連不上時 null）。
@@ -121,7 +121,7 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 **A 端引擎方法**（錯誤碼：既有 `remote_*`，另加 `remote_unknown_model`、`remote_model_not_downloaded`、`remote_translation_model_missing`、`remote_download_in_progress`、`remote_error`）：
 
 - `remote.host_set_models {asr?: {...}, translation?: {...}}` → `{host: HostInfo}`。
-- `remote.host_download {model}` → `{started: true}`；進度以 `remote` 事件 `{kind: "host_download", model, downloaded_bytes, total_bytes, state, error}` 送出。
+- `remote.host_download {model}` → `{started: true}`；進度以 `remote` 事件 `{kind: "host_download", model, downloaded_bytes, total_bytes, state, error, code}` 送出（`code` 是下載錯誤代碼 network／integrity／disk_full／cancelled／other，只有 error 且 B 有送時才不是 null）。
 - Tauri：`remote_host_set_models`、`remote_host_download`（只進 `main.json`）。
 
 **A 的介面**：模型頁在遠端模式改成「運算主機的模型」：主機摘要、即時與完整辨識模型選單（只列 B 已下載的，附「建議／跑得動／可能吃緊／超出負荷」）、B 還沒下載的模型列在下面並附「在運算主機下載」按鈕與進度條、翻譯模型選單（B 已安裝的）。選了就套用到運算主機（「超出負荷」要再確認）。左側欄的模型選單也改成這個行為（改 B 的完整辨識模型）。
@@ -133,7 +133,7 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 - **引擎**：B 在提供運算時，每秒送一次 `remote` 事件 `{kind: "serving", peer: {name, fingerprint, state} | null, session: {started_at_ms, sentences, mode} | null, metrics: {final_busy, rtf, backlog, gpu} | null}`（狀態改變時立即送一次；沒有連線時每 5 秒）。`sentences` 是這一場送出的完整字幕句數。
 - **介面**（角色是「讓別台電腦用這台處理」時）：
   - 視窗頂端常駐標示「運算主機模式」（顏色與一般模式不同）。
-  - 字幕頁上方的「運算主機」面板取代空白提示：狀態圓點與大字（「等別台電腦連進來」／「正在替〇〇處理・已處理 N 句・12:34」）、這台的運算負荷（與第五節同一個元件：色條、折線、白話）、目前用的辨識與翻譯模型、按鈕「配對新電腦」「停止提供運算」。
+  - 字幕頁上方的「運算主機」面板取代空白提示：狀態圓點與大字（「等別台電腦連進來」／「正在替〇〇處理・已處理 N 句・12:34」）、這台的運算負荷（與第五節同一個元件：色條、折線、白話）、目前用的辨識與翻譯模型、按鈕「配對新電腦」「停止幫別台處理」。
   - 有電腦連著時「開始」按鈕停用並說明「別台電腦正在使用這台的顯示卡」。
   - 收到 `host_changed` 時顯示通知。
 - 不顯示 A 的字幕內容（只顯示句數），避免運算主機的人看到別人的對話。

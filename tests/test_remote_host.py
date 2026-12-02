@@ -5,6 +5,7 @@
 與假的能力（`HostInfo`），不下載任何東西、不跑 nvidia-smi。
 """
 
+import errno
 import os
 import queue
 import socket
@@ -656,12 +657,19 @@ class Progress:
 
     def __init__(self) -> None:
         self.reports: list[tuple[int, int, str, str | None]] = []
+        self.codes: list[str | None] = []
         self.done = threading.Event()
 
     def __call__(
-        self, downloaded: int, total: int, state: str, error: str | None
+        self,
+        downloaded: int,
+        total: int,
+        state: str,
+        error: str | None,
+        code: str | None = None,
     ) -> None:
         self.reports.append((downloaded, total, state, error))
+        self.codes.append(code)
         if state != "downloading":
             self.done.set()
 
@@ -818,7 +826,9 @@ class HeadlessManagerTest(HostCase):
         self.manager.start_download("A", "large-v3", Progress())
 
     def test_a_failed_download(self) -> None:
-        self.download_asr.fail = OSError(r"disk full: C:\Users\b\.cache\kikitori")
+        self.download_asr.fail = OSError(
+            errno.ENOSPC, r"disk full: C:\Users\b\.cache\kikitori"
+        )
         progress = Progress()
         with self.assertLogs("kikitori.remote.host", "ERROR"):
             self.manager.start_download("A", "medium", progress)
@@ -826,8 +836,9 @@ class HeadlessManagerTest(HostCase):
             self.assertTrue(progress.done.wait(WAIT))
         state, error = progress.reports[-1][2:]
         self.assertEqual(state, "error")
-        # 回給那台的只有通用字句：例外原文可能含這台的檔案路徑
+        # 回給那台的只有通用字句：例外原文可能含這台的檔案路徑；代碼讓那台說得出下一步
         self.assertEqual(error, DOWNLOAD_FAILED_DETAIL)
+        self.assertEqual(progress.codes[-1], "disk_full")
         self.assertTrue(self.said("medium：下載失敗"))
 
     def test_the_error_reaches_the_asker_even_if_the_terminal_fails(self) -> None:

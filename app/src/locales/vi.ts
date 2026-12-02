@@ -354,7 +354,7 @@ export const vi: Messages = {
   "startdl.stillMissing": "{model} đã được tải, nhưng engine vẫn báo thiếu.",
   "startdl.downloading": "Phụ đề sẽ tự động bắt đầu khi tải xong.",
   "startdl.starting": "Đã tải xong; đang bắt đầu.",
-  "startdl.failedHelp": "Có mục tải thất bại. Hãy nhấn Thử lại, hoặc chọn mô hình khác ở trang Mô hình.",
+  "startdl.failedHelp": "Có mục tải thất bại. Hãy nhấn “Tải xuống lại”, hoặc chọn mô hình khác ở trang Mô hình.",
   "startdl.pullUnsupported":
     "Máy chủ dịch {url} không phải Ollama nên kikitori không thể tải mô hình dịch giúp bạn. Hãy tự cài {models} trên máy chủ đó, hoặc chọn một mô hình đã cài ở trang Mô hình. Bạn cũng có thể tắt “Hiển thị bản dịch” để chỉ xem bản gốc.",
   "startdl.serverUnreachable":
@@ -376,9 +376,8 @@ export const vi: Messages = {
   "gpu.noCublas": "Đã cài, nhưng không phát hiện cuBLAS dùng được. Hãy khởi động lại engine, rồi nhấn “Phát hiện lại”.",
   "gpu.sizeApprox": "khoảng {size}",
   "gpu.sizeUnknown": "vài trăm MB",
-  "gpuReminder.text":
-    "Máy tính này có card đồ họa NVIDIA nhưng chưa tải thành phần tăng tốc GPU, nên nhận dạng giọng nói đang chạy bằng CPU và chậm hơn. Hãy đồng ý giấy phép NVIDIA và tải về ở trang Mô hình để dùng card đồ họa.",
-  "gpuReminder.open": "Đến trang Mô hình",
+  "gpuReminder.text": "Máy tính này có card đồ họa NVIDIA nhưng chưa tải thành phần tăng tốc GPU, nên nhận dạng giọng nói đang chạy bằng CPU và chậm hơn. Hãy đồng ý giấy phép NVIDIA và tải thành phần ở bên dưới để dùng card đồ họa.",
+  "gpuReminder.open": "Đến thành phần GPU",
   "gpu.readLicense": "Đọc giấy phép",
   "gpu.download": "Tải thành phần tăng tốc GPU",
   "gpu.consentNotice":
@@ -413,7 +412,7 @@ export const vi: Messages = {
   "download.done": "Đã tải {model}.",
   "download.failed": "Tải {what} thất bại: {error}",
   "download.ollamaOutdated":
-    "Ollama trên máy tính này quá cũ để tải mô hình dịch này. Hãy cập nhật Ollama tại https://ollama.com/download rồi nhấn Thử lại.",
+    "Ollama trên máy tính này quá cũ để tải mô hình dịch này. Hãy cập nhật Ollama tại https://ollama.com/download rồi nhấn “Tải xuống lại”.",
 
   "tr.title": "Mô hình dịch",
   "tr.installedCount": {
@@ -1016,7 +1015,7 @@ export const vi: Messages = {
   "serve.translationModels": "Dịch: trực tiếp {fast} · hoàn chỉnh {final}",
   "serve.modelUnset": "chưa thiết lập",
   "serve.loadHeading": "Tải xử lý của máy này",
-  "serve.stop": "Ngừng cung cấp xử lý",
+  "serve.stop": "Ngừng làm việc giúp máy khác",
   "serve.startBlocked": "Một máy khác đang dùng card đồ họa của máy này. Chỉ có thể bắt đầu phụ đề ở đây khi máy đó dừng.",
   "serve.what.asrFinal": "mô hình nhận dạng hoàn chỉnh",
   "serve.what.asrFast": "mô hình nhận dạng trực tiếp",
@@ -1059,6 +1058,7 @@ export const vi: Messages = {
   "overlay.status.behind": "Không theo kịp (tải quá cao)",
   "noAudio.title": "Không nghe thấy âm thanh",
   "noAudio.body": "Hãy kiểm tra video đang phát, không bị tắt tiếng và đã chọn đúng nguồn âm thanh. Thông báo này sẽ tự biến mất khi có âm thanh.",
+  "noAudio.bodyMic": "Hãy kiểm tra micrô đã được kết nối, không bị tắt tiếng và đã được chọn làm nguồn âm thanh. Thông báo này sẽ tự biến mất khi có âm thanh.",
   "modeBar.linkStandby": "Kết nối khi bắt đầu",
   "modeBar.linkConnecting": "Đang kết nối…",
   "nav.suggestions": {
@@ -1116,6 +1116,11 @@ export const vi: Messages = {
   "ready.state.error": "Thất bại",
   "ready.state.off": "Tắt",
   "ready.loading": "Đang tải mô hình…",
+  "ready.loadingStep": "Đang tải mô hình ({done}/{total}: {step})…",
+  "ready.loadingCount": "Đang tải mô hình ({done}/{total})…",
+  "ready.step.asr_fast": "mô hình phụ đề trực tiếp",
+  "ready.step.asr_final": "mô hình phụ đề hoàn chỉnh",
+  "ready.step.translation": "mô hình dịch",
   "ready.loadingBody": "Lần đầu có thể mất một lúc; tải xong sẽ bắt đầu nghe.",
   "ready.listening": "Đang nghe…",
   "ready.listeningBody": "Nghe thấy lời nói là phụ đề sẽ hiện ở đây: bản gốc ở trên, bản dịch ở dưới.",
@@ -1222,7 +1227,7 @@ export const vi: Messages = {
   "perf.card.title": "Hiệu năng của máy Mac này",
   "perf.verdict.smooth": "Dùng mượt mà",
   "perf.verdict.slower": "Dùng được nhưng hơi chậm",
-  "perf.verdict.unmeasured": "Dùng được; tốc độ sẽ được xác nhận sau lần dùng đầu tiên",
+  "perf.verdict.unmeasured": "Đủ bộ nhớ; tốc độ sẽ được xác nhận sau lần dùng đầu tiên",
   "perf.verdict.pairWithAnother": "Nên dùng kèm một máy khác",
   "perf.card.useRecommended": "Dùng tổ hợp đề xuất",
   "perf.card.applying": "Đang áp dụng…",

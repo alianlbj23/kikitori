@@ -73,8 +73,31 @@ describe("other events", () => {
       code: null,
       missing_translation_models: [],
       reconnecting: null,
+      progress: null,
     });
     expect(() => parseStatus({ state: "napping" })).toThrow(ValidationError);
+  });
+
+  it("keeps the loading steps (T2, pipeline-engine.md 載入進度)", () => {
+    expect(parseStatus({ state: "loading", data: { step: "asr_fast", done: 1, total: 2 } }).progress).toEqual({
+      step: "asr_fast",
+      done: 1,
+      total: 2,
+    });
+    // The first loading has no data; other states never carry progress.
+    expect(parseStatus({ state: "loading" }).progress).toBeNull();
+    expect(parseStatus({ state: "running", data: { step: "asr_fast", done: 1, total: 2 } }).progress).toBeNull();
+    // Anything malformed is "not said", not a broken event.
+    for (const data of [
+      { step: "asr_fast", done: 3, total: 2 },
+      { step: "asr_fast", done: 0, total: 0 },
+      { step: "asr_fast", done: 1.5, total: 2 },
+      { step: "ASR FAST!", done: 1, total: 2 },
+      { step: "asr_fast", done: 1, total: 99 },
+      { done: 1, total: 2 },
+    ]) {
+      expect(parseStatus({ state: "loading", data }).progress, JSON.stringify(data)).toBeNull();
+    }
   });
 
   it("reads data.reconnecting of a remote session's running status (remote-compute.md T13)", () => {
@@ -249,7 +272,13 @@ describe("command results", () => {
       license: "MIT",
       app_licenses: null,
       engine_licenses: null,
+      platform: null,
     });
+    // The platform Tauri was built for (item 5: the about page's Preview label needs no engine).
+    expect(parseAbout({ license: "MIT", platform: "macos" }).platform).toBe("macos");
+    expect(parseAbout({ license: "MIT", platform: "windows" }).platform).toBe("windows");
+    expect(parseAbout({ license: "MIT", platform: "plan9" }).platform).toBeNull();
+    expect(parseAbout({ license: "MIT", platform: 3 }).platform).toBeNull();
     expect(
       parseAbout({
         license: "MIT",
@@ -260,6 +289,7 @@ describe("command results", () => {
       license: "MIT",
       app_licenses: "C:/k/licenses",
       engine_licenses: "C:/k/kikitori-engine/THIRD_PARTY_LICENSES",
+      platform: null,
     });
     // A release built without one of the folders still parses.
     expect(parseAbout({ license: "MIT", app_licenses: "/usr/lib/kikitori/licenses" }).engine_licenses).toBeNull();

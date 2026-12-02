@@ -10,6 +10,7 @@
 
 import type {
   AboutInfo,
+  AppPlatform,
   AsrChoice,
   AsrModel,
   BridgeStatus,
@@ -25,6 +26,7 @@ import type {
   GpuUsage,
   HardwareInfo,
   HardwareReport,
+  LoadProgress,
   LogEvent,
   MetricsEvent,
   ModelDeleteResult,
@@ -211,7 +213,21 @@ export function parseStatus(v: unknown): StatusEvent {
     missing_translation_models: [...new Set(missing)],
     // A hint of remote sessions: anything but a boolean on `running` means "not said".
     reconnecting: o.state === "running" && typeof data.reconnecting === "boolean" ? data.reconnecting : null,
+    progress: o.state === "loading" ? loadProgress(data) : null,
   };
+}
+
+/** At most this many loading steps (the engine has 2 or 3). */
+const MAX_LOAD_STEPS = 10;
+const LOAD_STEP = /^[a-z_]{1,32}$/;
+
+/** `status loading`'s `data`; anything malformed is "not said" (the state itself is still good). */
+function loadProgress(data: Obj): LoadProgress | null {
+  const { step, done, total } = data;
+  if (typeof step !== "string" || !LOAD_STEP.test(step)) return null;
+  if (!Number.isInteger(total) || (total as number) < 1 || (total as number) > MAX_LOAD_STEPS) return null;
+  if (!Number.isInteger(done) || (done as number) < 1 || (done as number) > (total as number)) return null;
+  return { step, done: done as number, total: total as number };
 }
 
 const DOWNLOAD_KINDS: readonly DownloadKind[] = ["asr", "gpu_runtime", "translation", "furigana", "speaker"];
@@ -812,8 +828,11 @@ export function parseAbout(v: unknown): AboutInfo {
     license: str(o, "license", p, 100),
     app_licenses: optStr(o, "app_licenses", p),
     engine_licenses: optStr(o, "engine_licenses", p),
+    platform: APP_PLATFORMS.find((x) => x === o.platform) ?? null,
   };
 }
+
+const APP_PLATFORMS: readonly AppPlatform[] = ["windows", "macos", "linux"];
 
 /** `update_check` result; `null` means no newer version. */
 export function parseUpdateInfo(v: unknown): UpdateInfo | null {

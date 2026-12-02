@@ -49,6 +49,10 @@ describe("railSummary", () => {
     expect(railSummary({ mode: "interpret", settings: ja, deviceName: "Mic", compute: remote, rttMs: null })[2]).toBe(
       "運算：由 192.168.1.5 處理",
     );
+    // N5: while the link is down the last latency is history.
+    expect(
+      railSummary({ mode: "interpret", settings: ja, deviceName: "Mic", compute: remote, rttMs: 1, reconnecting: true })[2],
+    ).toBe("運算：由 192.168.1.5 處理・重新連線中");
   });
 
   it("follows the interface language", () => {

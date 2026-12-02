@@ -114,7 +114,7 @@ describe("the notice bar keeps what matters", () => {
 
   it("leaves download results to the models page's own rows, and suggestions to its card and the nav dot", () => {
     const store = new NoticeStore({ timers: fakeTimers() });
-    const failed = store.add(downloadFailedNotice(raw("large-v3"), "RuntimeError: simulated network failure", () => "network"));
+    const failed = store.add(downloadFailedNotice(raw("large-v3"), "RuntimeError: simulated network failure", () => "network", noop));
     const done = store.add(downloadDoneNotice("base"));
     const gpu = store.add(gpuReminderNotice(noop, noop, noop));
     const offer = store.add(offerNotice("abc123", () => "better", noop, noop, noop));
@@ -123,6 +123,18 @@ describe("the notice bar keeps what matters", () => {
     expect(ids(barNotices(store.list(), idle))).toEqual([done, failed]);
     expect(ids(suggestionsFor(store.list(), SUGGESTION_PAGE))).toEqual([offer, gpu]);
     expect(suggestionsFor(store.list(), "transcript")).toEqual([]);
+  });
+
+  it("a failed download offers to download it again (N3)", () => {
+    const store = new NoticeStore({ timers: fakeTimers() });
+    let again = 0;
+    const id = store.add(downloadFailedNotice(raw("large-v3"), "x", () => "network", () => (again += 1)));
+    const notice = store.get(id)!;
+    expect(notice.actions?.map((a) => [a.id, resolveText(a.label)])).toEqual([["redownload", "重新下載"]]);
+    notice.actions![0]!.run();
+    expect(again).toBe(1);
+    // N9: a space between the model id and the Chinese text.
+    expect(resolveText(notice.text)).toBe("large-v3 下載失敗：network");
   });
 
   it("errors are alerts; the rest is read by the bar's polite live region", () => {
@@ -267,7 +279,7 @@ describe("what each notice says", () => {
   });
 
   it("puts the engine's download error under 詳細資料 and the plain sentence in the text (M3)", () => {
-    const notice = downloadFailedNotice(raw("large-v3"), "RuntimeError: simulated network failure", () => "the network dropped");
+    const notice = downloadFailedNotice(raw("large-v3"), "RuntimeError: simulated network failure", () => "the network dropped", noop);
     expect(resolveText(notice.text)).toContain("the network dropped");
     expect(resolveText(notice.text)).not.toContain("RuntimeError");
     expect(notice.details && resolveText(notice.details)).toBe("RuntimeError: simulated network failure");

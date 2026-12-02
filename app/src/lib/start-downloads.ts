@@ -241,6 +241,8 @@ export interface StartDownloadsView {
   message: string;
   tone: "busy" | "bad";
   canRetry: boolean;
+  /** The retry button's words: 「重新下載」 after a failed download (the message says to press it), else 「重試」 (N3). */
+  retryLabel: string;
   canCancel: boolean;
 }
 
@@ -277,11 +279,11 @@ export function startDownloadsView(state: StartDownloadsState, serverUrl: string
   const translation = state.items.filter((i) => i.kind === "translation" && i.state === "error").map((i) => i.model);
   switch (state.phase) {
     case "downloading":
-      return { items, message: t("startdl.downloading"), tone: "busy", canRetry: false, canCancel: true };
+      return { items, message: t("startdl.downloading"), tone: "busy", canRetry: false, retryLabel: t("startdl.retry"), canCancel: true };
     case "starting":
-      return { items, message: t("startdl.starting"), tone: "busy", canRetry: false, canCancel: false };
+      return { items, message: t("startdl.starting"), tone: "busy", canRetry: false, retryLabel: t("startdl.retry"), canCancel: false };
     case "failed":
-      return { items, message: t("startdl.failedHelp"), tone: "bad", canRetry: true, canCancel: true };
+      return { items, message: t("startdl.failedHelp"), tone: "bad", canRetry: true, retryLabel: t("common.redownload"), canCancel: true };
     case "blocked": {
       const models = joinList(translation);
       const message =
@@ -290,7 +292,7 @@ export function startDownloadsView(state: StartDownloadsState, serverUrl: string
           : state.blocker === "auth_failed"
             ? t("startdl.authFailed", { url: serverUrl })
             : t("startdl.serverUnreachable", { url: serverUrl });
-      return { items, message, tone: "bad", canRetry: true, canCancel: true };
+      return { items, message, tone: "bad", canRetry: true, retryLabel: t("startdl.retry"), canCancel: true };
     }
   }
 }

@@ -226,6 +226,17 @@ describe("recommendation banner", () => {
     );
   });
 
+  it("does not count 自動 → the device 自動 already picks as a change (M5)", () => {
+    const p = preview();
+    const settings = parseSettingsResult(engine["settings.get"]).settings;
+    expect(settings.asr.device).toBe("auto");
+    // 自動 resolves to the recommendation's device: applying would change nothing now.
+    expect(recommendationChanges(p.patch, settings, "cpu")).toEqual([]);
+    expect(shouldOfferRecommendation(p, [], false, settings, "cpu")).toBe(false);
+    // 自動 would pick another device: that is a real change.
+    expect(recommendationChanges(p.patch, settings, "cuda").map((c) => c.field)).toEqual(["device"]);
+  });
+
   it("is not offered when only the precision or the threads differ", () => {
     const p = preview();
     const settings = parseSettingsResult(engine["settings.get"]).settings;

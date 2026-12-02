@@ -503,8 +503,13 @@ class _HeadlessManager:
             logger.exception("downloading %s for another computer failed", model)
             self._host.end_download(model)
             self._say(f"  {model}：下載失敗（{exc}）")
-            # 例外原文可能含這台的檔案路徑：回給那台只用通用字句（完整原因在上面的 log）
-            progress(0, total, "error", DOWNLOAD_FAILED_DETAIL)
+            # 例外原文可能含這台的檔案路徑：回給那台只用通用字句（完整原因在上面的 log）；
+            # 代碼不含個資，讓那台說得出下一步（清出空間、重新下載…）
+            # 延後匯入：kikitori.engine 套件匯入時會回頭匯入本模組（engine.remote_service）
+            from kikitori.engine.download_errors import classify_download_error
+
+            code = classify_download_error(exc, cancelled=cancel.is_set())
+            progress(0, total, "error", DOWNLOAD_FAILED_DETAIL, code)
             return
         self._host.end_download(model)
         self._say(f"  {model}：完成")

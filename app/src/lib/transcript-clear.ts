@@ -72,6 +72,11 @@ export class ClearUndo {
     return this.cleared !== null;
   }
 
+  /** An end-of-session save waits for the decision (closing the window must let it run first). */
+  get waitingSave(): boolean {
+    return this.deferred !== null;
+  }
+
   /** How many lines 「已清除 N 句」 names (0 when nothing is pending). */
   get clearedLines(): number {
     return this.cleared ? this.count : 0;
