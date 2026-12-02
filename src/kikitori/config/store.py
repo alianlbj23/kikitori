@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kikitori.config.settings import Settings, SettingsError
+from kikitori.config.settings import Settings, SettingsError, new_install_settings
 
 MAX_SETTINGS_BYTES = 1024 * 1024
 INVALID_SUFFIX = ".invalid"
@@ -104,6 +104,7 @@ class SettingsStore:
         """
         self.path = path
         self._lock = threading.Lock()
+        # load() 之前不知道是不是新安裝：用一般預設值（不是 new_install_settings()），與 is_new 一致
         self._settings = Settings()
         self._file_invalid = False
         # load() 之前不知道檔案在不在：當成「不是新的」，UI 不會因此自動改設定
@@ -150,7 +151,8 @@ class SettingsStore:
             logger.warning("%s", message)
             return message
         with self._lock:
-            self._settings = loaded if loaded is not None else Settings()
+            # 還沒有設定檔＝新安裝：用新安裝的初值（不是 Settings()，見 new_install_settings）
+            self._settings = loaded if loaded is not None else new_install_settings()
             self._file_invalid = False
             self._is_new = loaded is None
             self._revision += 1

@@ -113,11 +113,6 @@ export function formatGb(mb: number): string {
   return String(Math.round((mb / 1024) * 10) / 10);
 }
 
-/** The real-time factor as "0.4"; two decimals below 0.1 so a fast GPU does not read "0.0". */
-export function formatRtf(rtf: number): string {
-  return rtf < 0.1 ? rtf.toFixed(2) : rtf.toFixed(1);
-}
-
 /**
  * The small print, one fact per line: the speed in plain words (「每 1 秒聲音要
  * 0.78 秒辨識（小於 1 才跟得上）」, R13), the graphics card's memory, and what

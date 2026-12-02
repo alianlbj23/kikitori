@@ -147,7 +147,7 @@ export interface NoticeInput {
   readonly hideWhileRunning?: boolean;
   /** For suggestions: the page whose navigation item carries the dot. */
   readonly targetPage?: string;
-  /** Free-form state the caller compares later (e.g. the missing-models notice's "offer"/"failed"). */
+  /** Free-form state the caller compares later (e.g. the recommendation offer's fingerprint). */
   readonly tag?: string;
   /** Runs when the user closes the notice (close button or an action that dismisses it). */
   readonly onClose?: () => void;

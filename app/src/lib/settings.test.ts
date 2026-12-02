@@ -14,6 +14,7 @@ import {
   parseAppliedRecommendation,
   SETTINGS_FIELDS,
   defaultAppearancePatch,
+  NEW_INSTALL_ORIGINAL_SCALE_PERCENT,
   fieldEffect,
   isStyleField,
   parseSettingsResult,
@@ -91,7 +92,8 @@ describe("settings patch", () => {
         max_lines: 2,
         min_display_ms: 1500,
         idle_clear_secs: 8,
-        pace_by_length: false, max_line_em: 0, original_scale_percent: 62, original_position: "above", furigana_first_only: false,
+        // The form starts from DEFAULT_SETTINGS: a new install's 72 % (X-18).
+        pace_by_length: false, max_line_em: 0, original_scale_percent: 72, original_position: "above", furigana_first_only: false,
         obs_output: "off",
       },
       ui: { auto_save_transcripts: false },
@@ -217,6 +219,9 @@ describe("one field at a time (WP2)", () => {
 
   it("puts every appearance value back to its default, not the OBS choice", () => {
     expect(defaultAppearancePatch()).toEqual({ subtitle: DEFAULT_OVERLAY_STYLE });
+    // X-18: the default is the new install's 72 %, not the 62 % an old settings file without the field keeps.
+    expect(DEFAULT_OVERLAY_STYLE.original_scale_percent).toBe(NEW_INSTALL_ORIGINAL_SCALE_PERCENT);
+    expect(NEW_INSTALL_ORIGINAL_SCALE_PERCENT).toBe(72);
   });
 });
 
@@ -407,9 +412,13 @@ describe("parseSettingsResult", () => {
     expect(uiLocalePatch("system")).toEqual({ ui: { locale: "system" } });
   });
 
-  it("uses defaults for an empty subtitle object", () => {
-    expect(overlayStyleFromSubtitle({})).toEqual(DEFAULT_OVERLAY_STYLE);
-    expect(overlayStyleFromSubtitle(null)).toEqual(DEFAULT_OVERLAY_STYLE);
+  it("uses defaults for an empty subtitle object, keeping the old original size for an old file", () => {
+    // A settings file without original_scale_percent was saved before X-18: its overlay keeps looking the same.
+    const old = { ...DEFAULT_OVERLAY_STYLE, original_scale_percent: 62 };
+    expect(overlayStyleFromSubtitle({})).toEqual(old);
+    expect(overlayStyleFromSubtitle(null)).toEqual(old);
+    // A new install's file has it (the engine's NEW_INSTALL_SUBTITLE).
+    expect(overlayStyleFromSubtitle({ original_scale_percent: 72 }).original_scale_percent).toBe(72);
   });
 });
 

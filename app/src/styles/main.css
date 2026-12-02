@@ -28,6 +28,12 @@ select {
   color: inherit;
 }
 
+/* Every fold-out heading is a 24 px target (X-18); classes below may give it more padding. */
+summary {
+  min-height: 24px;
+  padding-block: 2px;
+}
+
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -657,6 +663,17 @@ legend {
   transform: translateX(14px);
 }
 
+/* Unavailable, or busy switching (aria-disabled keeps keyboard focus on it, X-01). */
+.switch input:disabled,
+.switch input[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.switch input[aria-busy="true"] {
+  cursor: progress;
+}
+
 input:not([type="checkbox"]):not([type="range"]),
 .content select {
   width: 100%;
@@ -814,6 +831,8 @@ input[type="range"] {
   padding: 0;
   display: grid;
   gap: 6px;
+  /* Percentages and sizes that change every second do not shift sideways (X-18). */
+  font-variant-numeric: tabular-nums;
 }
 
 .startdl-items li {
@@ -889,18 +908,23 @@ input[type="range"] {
 }
 
 /* 清除整份紀錄 sits apart from 匯出 (T3), after a thin divider. */
+/* The rule sits in the middle of the tools' 16 px gap, so it takes no room of its own; when the button
+   wraps to the start of a line (narrow or long languages) main.ts marks it and the rule goes away. */
 .tool-clear {
   position: relative;
-  margin-inline-start: 8px;
 }
 
 .tool-clear::before {
   content: "";
   position: absolute;
-  inset-inline-start: -13px;
+  inset-inline-start: -9px;
   top: 20%;
   bottom: 20%;
   border-inline-start: 1px solid var(--rule);
+}
+
+.tool-clear.is-line-start::before {
+  display: none;
 }
 
 /* Why 加入術語表 waits, shown when it is pressed without a selection (T17). */
@@ -1091,6 +1115,8 @@ input[type="range"] {
 /* Softer than the original by mixing, not opacity: a faded tail inside it then keeps its own contrast (X-15). */
 .utt-tr {
   margin: 2px 0 0;
+  /* Older WebKitGTK (Linux) has no color-mix(): it keeps the first declaration. */
+  color: var(--sumi);
   color: color-mix(in srgb, var(--sumi) 82%, var(--usuai));
   overflow-wrap: anywhere;
 }
@@ -1385,6 +1411,7 @@ input[type="range"] {
   align-items: center;
   gap: 8px;
   font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 progress {

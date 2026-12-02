@@ -30,7 +30,6 @@ export const NOTICE_KEYS = {
   gpuReminder: "gpu-reminder",
   guide: "translation-guide",
   hostChanged: "host-changed",
-  missing: "missing-models",
   offer: "recommendation-offer",
   reconnect: "remote-reconnecting",
   /** The previous role's compute-host error; cleared when the role changes (R9). */

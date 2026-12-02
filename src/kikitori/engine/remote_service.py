@@ -718,8 +718,9 @@ class RemoteService:
                     name=socket.gethostname(),
                     host=host,
                     port=pairing_port(port),
+                    # 清單名稱用運算主機自稱的名稱（label=None），與它那邊列出這台時一樣是電腦名稱；
+                    # 位址會變（區網 ↔ Tailscale），連線也不靠它（清單以 SPKI 為鍵）
                     on_update=lambda update: self._on_pairing("client", update, holder),
-                    label=host,
                 )
                 holder.append(client)
             except ValueError as exc:

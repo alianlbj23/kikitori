@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
-from kikitori.config import Settings, SettingsStore
+from kikitori.config import Settings, SettingsStore, new_install_settings
 from kikitori.engine.io import MessageWriter
 from kikitori.engine.server import EngineServer
 from kikitori.engine.services import (
@@ -157,7 +157,7 @@ class PreviewLanguagesTest(EngineCase):
             {"source_language": "ko", "target_language": "es"},
         )["result"]
         self.assertFalse(path.exists())
-        self.assertEqual(self.services.settings_store.get(), Settings())
+        self.assertEqual(self.services.settings_store.get(), new_install_settings())
         self.assertEqual(result["languages"]["source_language"], "ko")
         self.assertEqual(result["settings"]["target_language"], "es")
         self.assertTrue(result["differs"])

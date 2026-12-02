@@ -84,7 +84,7 @@
 
 - **新設定 `compute`**（不升 schema，缺少時用預設）：
   - `compute.mode`：`"local"`（預設）或 `"remote"`。
-  - `compute.host`：B 的位址（IP 或主機名稱），`compute.port`：要連的 B 的埠，預設 47100。
+  - `compute.host`：B 的位址（IP 或主機名稱），`compute.port`：要連的 B 的埠，預設 47100，1024–65534（就是 B 的監聽埠，範圍相同；2026-12 v0.5 由 65535 收緊，舊設定檔的 65535 讀成預設值，比照 `listen_port`，整份設定不因此讀不進來）。
   - `compute.server_enabled`：這台電腦是否接受其他電腦連線（B 端），預設關閉。
   - `compute.listen_host`／`compute.listen_port`：這台當 B 時監聽的位址與埠（配對埠＝監聽埠＋1，所以最大 65534）。`listen_port` 與 `port` 分開（2026-11-20）：同一台電腦連別台與被別台連的埠可以不同。舊設定檔沒有 `listen_port` 時沿用 `port`（當時兩者共用），`port` 是 65535 時用預設值。
   - 已配對清單與本機憑證存在設定資料夾的 `compute/`（不放進 settings.json，診斷資訊不包含）。
@@ -169,7 +169,7 @@ sequenceDiagram
 - **A 的憑證在訊息裡送**：Python 的 `ssl` 無法「要求用戶端憑證但不驗證」，B 端用 `CERT_NONE`。B 的金鑰由 TLS 握手證明；數字綁的是兩邊實際看到的 SPKI，中間人換掉任一邊就不同。`sig_A` 證明 A 持有私鑰（約 10 行）。憑證**只能**在 `pair.commit` 出現：B 送出 nonce 之後才給憑證的話，攻擊者能試百萬把金鑰湊出相同數字。
 - 配對窗口佔用期間又有連線進來：全部中止並關窗，提示「有多台電腦同時嘗試配對」。每一步 10 秒逾時、等使用者 120 秒。
 - B 已寫入而 `pair.result` 沒送到 A：B 單邊信任，無害（A 連不上，重新配對會覆蓋同一個 SPKI）。
-- **兩邊的信任清單都以 SPKI 為鍵**（重用 `TrustStore`）：B 的 `compute/trusted.json`、A 的 `compute/servers.json`；位址只是顯示用的提示。A 連線時 `CERT_REQUIRED`（已配對主機的憑證當信任錨）、`check_hostname=False`，握手後葉憑證的 SPKI 必須在清單上。換位址（區網 ↔ Tailscale）不必重新配對。
+- **兩邊的信任清單都以 SPKI 為鍵**（重用 `TrustStore`）：B 的 `compute/trusted.json`、A 的 `compute/servers.json`；清單裡的名稱只是顯示用，兩邊都是**對方自稱的電腦名稱**（配對時交換；2026-12 v0.5 起 A 也用 B 的名稱，之前 A 存的是當時連的位址）。A 連線時 `CERT_REQUIRED`（已配對主機的憑證當信任錨）、`check_hostname=False`，握手後葉憑證的 SPKI 必須在清單上。換位址（區網 ↔ Tailscale）不必重新配對。
 
 ### 一場遠端字幕的時序
 
@@ -410,7 +410,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 | `remote_host_set_models` | `asr?: {fastModel?, finalModel?}, translation?: {fastModel?, finalModel?}` | `remote.host_set_models`（結果再驗證 `HostInfo`） |
 | `remote_host_download` | `model: string` | `remote.host_download` |
 
-Rust 端驗證：`host` 1–253 字、只有 `[A-Za-z0-9.:-]`；`listenHost` 是 IP 位址；`port` 1024–65535；`digits` 去掉空白後 6 個 ASCII 數字（全形由介面先轉）；`spki` 64 個小寫十六進位；`role` 列舉。`remote` 事件：`kind`／`role`／`state`／`code` 列舉或識別字、`digits` 只能是 6 位數字、名稱 ≤ 64 字、`fingerprint` 只有十六進位與空白。
+Rust 端驗證：`host` 1–253 字、只有 `[A-Za-z0-9.:-]`；`listenHost` 是 IP 位址；`port` 1024–65534（配對埠是它＋1）；`digits` 去掉空白後 6 個 ASCII 數字（全形由介面先轉）；`spki` 64 個小寫十六進位；`role` 列舉。`remote` 事件：`kind`／`role`／`state`／`code` 列舉或識別字、`digits` 只能是 6 位數字、名稱 ≤ 64 字、`fingerprint` 只有十六進位與空白。
 
 ### 介面（T14）
 

@@ -639,6 +639,9 @@ def remove_superseded(spec: ModelSpec, cache_dir: Path, key: DerivedKey) -> None
     鍵含 CTranslate2 版本，升級後舊鍵的衍生檔不會再被使用，留著只佔磁碟（large-v3 一份約
     1.5 GB）。只在 `key` 的衍生檔發布之後呼叫：新的可用了才刪舊的。其他精度與不認得的項目
     不動。失敗只記 warning（不影響這次發布）。
+
+    不知道「另一版 kikitori 還在用」：新舊兩版在同一台電腦輪流執行時會互刪對方的衍生檔，
+    每次換版後都重新量化一次（結果仍正確，只是慢；docs/specs/asr.md「限制」）。
     """
     root = derived_root(spec, cache_dir)
     prefix = f"{key.source_sha256[:16]}-{key.compute_type}-ct2-"

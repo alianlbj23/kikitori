@@ -50,7 +50,7 @@ describe("resolveText", () => {
     expect(resolveText({ plural: "notice.settingsFieldsUnreadable", count: 2, params: { fields: "a, b" } }, FAKE)).toBe(
       'notice.settingsFieldsUnreadable#2{"fields":"a, b"}',
     );
-    expect(resolveText(msg("load.percent", { percent: 78 }), FAKE)).toBe('load.percent{"percent":78}');
+    expect(resolveText(msg("update.progress", { percent: 78 }), FAKE)).toBe('update.progress{"percent":78}');
   });
 
   it("is drawn again in the new language after a switch (the reason it stores keys)", () => {

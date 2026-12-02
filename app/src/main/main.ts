@@ -325,6 +325,7 @@ import type {
   ShortcutAction,
 } from "../lib/types";
 import { busyButton, isAriaDisabled } from "../lib/busy-button";
+import { watchLineStart } from "../lib/line-start";
 import {
   NOTICE_KEYS,
   downloadDoneNotice,
@@ -3292,7 +3293,7 @@ async function checkRecommendation(): Promise<void> {
   try {
     preview = await api.previewRecommendation();
   } catch (e) {
-    console.error("settings.preview_recommendation failed:", e);
+    console.error("settings.preview_recommendation failed:", describeError(e), e);
     return;
   }
   if (!previews.isCurrent(token)) return;
@@ -4471,8 +4472,27 @@ function renderCheck(): void {
   finishCheck();
 }
 
+/** A 套用 in flight (the button stays focusable meanwhile). */
+let comboSaving = false;
+
+/**
+ * 套用 is aria-disabled rather than disabled while it cannot apply, so pressing it
+ * (or Enter in the form) can say why instead of doing nothing (submitCombo).
+ */
 function finishCheck(): void {
-  el.comboSave.disabled = !canSave(state.check) || !engineReady();
+  if (comboSaving) return;
+  // 「還在檢查…」 answered a press during the check; the check's own result replaces it.
+  if (state.check.state !== "checking" && el.comboStatus.textContent === t("combo.waitCheck")) {
+    el.comboStatus.textContent = "";
+  }
+  setAttributeIfChanged(el.comboSave, "aria-disabled", String(!canSave(state.check) || !engineReady()));
+}
+
+/** Why 套用 waits, said when it is pressed anyway; null when it can apply. */
+function comboBlockedReason(): StringKey | null {
+  if (!engineReady()) return "check.engineNotReady";
+  if (canSave(state.check)) return null;
+  return state.check.state === "checking" ? "combo.waitCheck" : "combo.cannotApply";
 }
 
 const checks = new Latest();
@@ -4509,7 +4529,7 @@ async function runCheck(form: CombinationForm): Promise<void> {
       if (checks.isCurrent(token) && field) showComboErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
       next = { state: "rejected", message: ce.message };
     } else {
-      console.error("models.validate failed", e);
+      console.error("models.validate failed", describeError(e), e);
       next = { state: "unavailable", message: describeError(e) };
     }
   }
@@ -4520,11 +4540,20 @@ async function runCheck(form: CombinationForm): Promise<void> {
 }
 
 async function submitCombo(): Promise<void> {
+  if (comboSaving) {
+    el.comboStatus.textContent = t("common.saving");
+    return;
+  }
   const form = readCombo();
   const errors = validateCombinationForm(form);
   showComboErrors(errors);
-  if (Object.keys(errors).length > 0 || !canSave(state.check)) return;
-  el.comboSave.disabled = true;
+  const blocked = Object.keys(errors).length > 0 ? "check.fixFirst" : comboBlockedReason();
+  if (blocked !== null) {
+    el.comboStatus.textContent = t(blocked);
+    return;
+  }
+  comboSaving = true;
+  el.comboSave.setAttribute("aria-disabled", "true");
   el.comboStatus.textContent = t("common.saving");
   try {
     const { settings: saved, revision } = await api.settingsSet(combinationPatch(form));
@@ -4553,6 +4582,7 @@ async function submitCombo(): Promise<void> {
       el.comboStatus.textContent = describeError(e);
     }
   } finally {
+    comboSaving = false;
     renderCheck();
   }
 }
@@ -5424,7 +5454,7 @@ async function runLanguagePreview(form: LanguageForm): Promise<void> {
       showLanguageErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
       next = { state: "local_errors" };
     } else {
-      console.error("settings.preview_languages failed", e);
+      console.error("settings.preview_languages failed", describeError(e), e);
       next = { state: "error", message: describeError(e) };
     }
   }
@@ -5776,7 +5806,7 @@ async function refreshRemote(): Promise<void> {
     if (remoteReads.isCurrent(token)) adoptRemote(status);
   } catch (e) {
     if (!remoteReads.isCurrent(token)) return;
-    console.error("remote.status failed:", e);
+    console.error("remote.status failed:", describeError(e), e);
     state.remoteLoadError = describeError(e);
     renderRemote();
   }
@@ -6447,7 +6477,7 @@ async function applyHostModel(kind: ModelKind, slot: ModelSlot, id: string): Pro
     else reread = true;
     state.hostModelStatus = t("hostModels.applied");
   } catch (e) {
-    console.error("remote_host_set_models failed:", e);
+    console.error("remote_host_set_models failed:", describeError(e), e);
     notices.add(failureNotice("error.setHostModels", () => hostManageErrorText(engineCode(e), describeError(e))));
     state.hostModelStatus = null;
   } finally {
@@ -6480,7 +6510,7 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
   try {
     await api.remoteHostDownload(id);
   } catch (e) {
-    console.error("remote_host_download failed:", e);
+    console.error("remote_host_download failed:", describeError(e), e);
     const next = new Map(state.hostDownloads);
     next.delete(id);
     state.hostDownloads = next;
@@ -6676,7 +6706,11 @@ function renderServeSection(): void {
   el.servePort.disabled = !ready || state.serveBusy;
 
   el.serveEnabled.checked = r?.server.enabled ?? computeSettings().server_enabled;
-  el.serveEnabled.disabled = !ready || state.serveBusy;
+  // While switching: aria-disabled, not disabled, so keyboard focus stays on the switch (X-01);
+  // its click handler ignores presses meanwhile.
+  el.serveEnabled.disabled = !ready;
+  setAttributeIfChanged(el.serveEnabled, "aria-disabled", String(state.serveBusy));
+  setAttributeIfChanged(el.serveEnabled, "aria-busy", String(state.serveBusy));
   setIfChanged(el.serveState, "textContent", r ? serverStateText(r.server) : "");
   el.serveState.classList.toggle("field-error", Boolean(r?.server.error));
   // S4: pairing needs this computer to be accepting connections; until then the button says why.
@@ -7103,6 +7137,10 @@ function wireRemote(): void {
   el.remotePair.addEventListener("click", () => {
     if (!isAriaDisabled(el.remotePair)) void startClientPairing();
   });
+  el.serveEnabled.addEventListener("click", (e) => {
+    // Busy switching (aria-disabled): the press must not flip the box.
+    if (isAriaDisabled(el.serveEnabled)) e.preventDefault();
+  });
   el.serveEnabled.addEventListener("change", () => void applyServe(el.serveEnabled.checked));
   el.serveHost.addEventListener("change", () => {
     el.serveHost.dataset.touched = "1";
@@ -7219,7 +7257,7 @@ async function copyDiagnostics(status: HTMLElement = el.diagnosticsStatus): Prom
     el.diagnosticsText.hidden = true;
     status.textContent = t("about.diagnosticsCopied");
   } catch (e) {
-    console.error("clipboard write failed:", e);
+    console.error("clipboard write failed:", describeError(e), e);
     // The text to copy by hand lives on the 關於 section; go there when asked from elsewhere (the first card).
     if (status !== el.diagnosticsStatus) {
       await showPage("settings");
@@ -7472,6 +7510,13 @@ function syncCloseGuard(): void {
 
 type LeaveChoice = "apply" | "discard" | "stay";
 
+// The other two answers wait as long as 套用 looks busy (its spinner may outlast the work a little).
+const leaveBusy = busyButton(el.leaveApply, {
+  onIdle: () => {
+    for (const button of [el.leaveDiscard, el.leaveStay]) button.removeAttribute("aria-disabled");
+  },
+});
+
 /** The open question's answer, while the leave dialog is open. */
 let leaveAnswer: ((choice: LeaveChoice) => void) | null = null;
 let leaveFocus: FocusReturn | null = null;
@@ -7511,16 +7556,22 @@ function leavingPage(): Page {
   return el.leaveDialog.dataset.page === "models" ? "models" : "settings";
 }
 
-/** 套用後離開: applies each section; a section that could not be applied keeps the dialog open. */
+/**
+ * 套用後離開: applies each section; a section that could not be applied keeps the dialog open.
+ * Busy is aria-disabled (lib/busy-button.ts), so focus stays on the button instead of
+ * falling to <body> inside a modal dialog; the other two answers wait meanwhile.
+ */
 async function applyBeforeLeaving(): Promise<void> {
+  if (leaveBusy.busy) return;
   const page = leavingPage();
-  for (const button of [el.leaveApply, el.leaveDiscard, el.leaveStay]) button.disabled = true;
+  leaveBusy.start();
+  for (const button of [el.leaveDiscard, el.leaveStay]) button.setAttribute("aria-disabled", "true");
   try {
     if (page === "settings" && state.langDirty) await submitLanguages();
     if (page === "settings" && state.glossary.dirty) await submitGlossary();
     if (page === "models" && state.comboDirty) await submitCombo();
   } finally {
-    for (const button of [el.leaveApply, el.leaveDiscard, el.leaveStay]) button.disabled = false;
+    leaveBusy.stop();
   }
   if (unappliedSections(page).length === 0) answerLeave("apply");
   else {
@@ -7594,11 +7645,16 @@ async function onCloseRequested(request: number): Promise<void> {
 function wireSettingsPage(): void {
   trapTab(el.leaveDialog);
   el.leaveApply.addEventListener("click", () => void applyBeforeLeaving());
-  el.leaveDiscard.addEventListener("click", discardUnapplied);
-  el.leaveStay.addEventListener("click", () => answerLeave("stay"));
+  el.leaveDiscard.addEventListener("click", () => {
+    if (!leaveBusy.busy) discardUnapplied();
+  });
+  el.leaveStay.addEventListener("click", () => {
+    if (!leaveBusy.busy) answerLeave("stay");
+  });
   el.leaveDialog.addEventListener("cancel", (e) => {
     e.preventDefault();
-    answerLeave("stay");
+    // Esc while 套用 runs: let it finish (its answer decides whether the page may go).
+    if (!leaveBusy.busy) answerLeave("stay");
   });
   el.leaveDialog.addEventListener("close", () => {
     // Closed some other way (the browser): the safe answer is to stay.
@@ -7645,7 +7701,7 @@ async function detectHardwareQuietly(): Promise<void> {
     renderHardware();
     renderTranslationGuide();
   } catch (e) {
-    console.error("hardware.detect failed:", e);
+    console.error("hardware.detect failed:", describeError(e), e);
   }
 }
 
@@ -7661,7 +7717,7 @@ async function loadModelsQuietly(): Promise<void> {
     renderModels();
     renderTranscriptEmpty();
   } catch (e) {
-    console.error("models.list failed:", e);
+    console.error("models.list failed:", describeError(e), e);
   }
 }
 
@@ -7909,6 +7965,9 @@ function wire(): void {
     void submitLanguages();
   });
   el.clear.addEventListener("click", clearTranscript);
+  // Its separating rule goes away when the tools wrap it to the start of a line (lib/line-start.ts).
+  const tools = el.clear.parentElement;
+  if (tools) watchLineStart(el.clear, tools);
   el.transcriptUndo.addEventListener("click", undoClear);
   el.openTranscripts.addEventListener("click", () => void openOutputFolder("transcripts"));
   el.openObs.addEventListener("click", () => void openOutputFolder("obs"));
@@ -8107,7 +8166,7 @@ async function subscribe(): Promise<void> {
         if (p.model === GPU_RUNTIME_ID) {
           onGpuRuntimeInstalled();
         } else {
-          // Mark it now so the missing-models notice does not flash back to
+          // Mark it now so the ready checklist does not flash back to
           // "still needed" while the list is being reloaded.
           const listed = state.models?.asr.find((m) => m.id === p.model);
           if (listed) listed.downloaded = true;
@@ -8169,18 +8228,18 @@ async function init(): Promise<void> {
     state.appVersion = await getVersion();
     el.aboutVersion.textContent = `kikitori ${state.appVersion}`;
   } catch (e) {
-    console.error("getVersion failed:", e);
+    console.error("getVersion failed:", describeError(e), e);
   }
   try {
     state.output = await api.outputInfo();
   } catch (e) {
-    console.error("output_info failed:", e);
+    console.error("output_info failed:", describeError(e), e);
   }
   renderOutputPaths();
   try {
     state.about = await api.about();
   } catch (e) {
-    console.error("app_about failed:", e);
+    console.error("app_about failed:", describeError(e), e);
   }
   renderAbout();
   // Subscribe before asking for the current state so no transition is missed.
@@ -8203,6 +8262,6 @@ async function init(): Promise<void> {
 }
 
 init().catch((e: unknown) => {
-  console.error("main window failed to initialise", e);
+  console.error("main window failed to initialise", describeError(e), e);
   notices.add({ kind: "error", text: msg("notice.initFailed", { reason: { lazy: () => describeError(e) } }) });
 });

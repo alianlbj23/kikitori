@@ -143,8 +143,11 @@ describe("settings.compute", () => {
     };
     // An engine from before `listen_port` listened on `port`.
     expect(computeFromSettings({ port: 47200 }, quiet).listen_port).toBe(47200);
-    expect(computeFromSettings({ port: 65535 }, quiet).listen_port).toBe(DEFAULT_COMPUTE_PORT);
     const warnings: string[] = [];
+    // 65535 is out for both ports (the engine reads an old one as the default).
+    const edge = computeFromSettings({ port: 65535 }, (f) => warnings.push(f));
+    expect([edge.port, edge.listen_port]).toEqual([DEFAULT_COMPUTE_PORT, DEFAULT_COMPUTE_PORT]);
+    expect(warnings.splice(0)).toEqual(["compute.port"]);
     // 65535 is out: pairing listens on the next port.
     expect(computeFromSettings({ listen_port: 65535 }, (f) => warnings.push(f)).listen_port).toBe(DEFAULT_COMPUTE_PORT);
     expect(computeFromSettings({ listen_port: "47100" }, (f) => warnings.push(f)).listen_port).toBe(DEFAULT_COMPUTE_PORT);
@@ -199,11 +202,11 @@ describe("compute host form", () => {
     expect(isValidHost("a".repeat(253))).toBe(true);
   });
 
-  it("parses ports in 1024–65535 only", () => {
+  it("parses ports in 1024–65534 only", () => {
     expect(parsePort(" 47100 ")).toBe(47100);
     expect(parsePort("1024")).toBe(1024);
-    expect(parsePort("65535")).toBe(65535);
-    for (const raw of ["", "1023", "65536", "47100.5", "-1", "4e4", "port"]) expect(parsePort(raw), raw).toBeNull();
+    expect(parsePort("65534")).toBe(65534);
+    for (const raw of ["", "1023", "65535", "65536", "47100.5", "-1", "4e4", "port"]) expect(parsePort(raw), raw).toBeNull();
   });
 
   it("validates: an empty host is fine to save but not to pair", () => {

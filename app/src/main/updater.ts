@@ -11,7 +11,7 @@
 
 import { relaunch } from "@tauri-apps/plugin-process";
 
-import { api } from "../lib/api";
+import { api, describeError } from "../lib/api";
 import { t } from "../lib/i18n";
 import type { UpdateInfo } from "../lib/types";
 
@@ -41,7 +41,7 @@ export async function checkForUpdate(ui: UpdateUi, reportFailures: boolean): Pro
   try {
     update = await api.updateCheck(CHECK_TIMEOUT_MS);
   } catch (e) {
-    console.error("update check failed:", e);
+    console.error("update check failed:", describeError(e), e);
     if (reportFailures) ui.failed(t("update.checkFailed", { reason: describe(e) }));
     return null;
   }
@@ -61,7 +61,7 @@ export async function checkForUpdate(ui: UpdateUi, reportFailures: boolean): Pro
         }
       }, DOWNLOAD_TIMEOUT_MS);
     } catch (e) {
-      console.error("update install failed:", e);
+      console.error("update install failed:", describeError(e), e);
       ui.failed(t("update.failed", { reason: describe(e) }));
       return;
     }
@@ -71,7 +71,7 @@ export async function checkForUpdate(ui: UpdateUi, reportFailures: boolean): Pro
       try {
         await relaunch();
       } catch (e) {
-        console.error("relaunch failed:", e);
+        console.error("relaunch failed:", describeError(e), e);
         ui.failed(t("update.relaunchFailed", { reason: describe(e) }));
       }
     });

@@ -45,9 +45,13 @@ export interface ComputeSettings {
 }
 
 export const DEFAULT_COMPUTE_PORT = 47100;
-export const COMPUTE_PORT_RANGE: readonly [number, number] = [1024, 65535];
 /** The listening port's range: pairing listens on the next port, so 65535 itself is out. */
 export const LISTEN_PORT_RANGE: readonly [number, number] = [1024, 65534];
+/**
+ * The port this computer connects to is the compute host's listening port: the same
+ * range (the engine's `compute.port` too, since v0.5; an old 65535 reads as the default).
+ */
+export const COMPUTE_PORT_RANGE: readonly [number, number] = LISTEN_PORT_RANGE;
 export const MAX_HOST_CHARS = 253;
 /** Same character set as the engine (`_COMPUTE_HOST`) and Rust: no scheme, path, spaces or credentials. */
 const HOST_PATTERN = /^[A-Za-z0-9.:-]+$/;

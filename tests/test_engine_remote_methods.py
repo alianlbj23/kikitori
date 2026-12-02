@@ -825,6 +825,9 @@ class ClientSideTest(EngineCase):
         servers = self.ok("remote.status")["servers"]
         self.assertEqual(len(servers), 1)
         self.assertEqual(servers[0]["spki"], b_id.spki.hex())
+        # 清單用運算主機自己回報的名稱（和它那邊列出這台時一樣用電腦名稱），不是位址：
+        # 位址會變（區網 ↔ Tailscale），也看不出是哪台
+        self.assertEqual(servers[0]["name"], "alian-server")
         self.assertEqual(
             self.ok("remote.unpair", {"spki": b_id.spki.hex(), "role": "server"})[
                 "servers"

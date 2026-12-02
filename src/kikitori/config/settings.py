@@ -15,6 +15,7 @@ import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from kikitori.languages import UnknownLanguageError, get_language, normalize_language
@@ -266,9 +267,10 @@ class ShortcutSettings:
 
 
 COMPUTE_MODES: tuple[str, ...] = ("local", "remote")
-COMPUTE_PORT_RANGE = (1024, 65535)
-# 監聽埠＋1 是配對埠，所以監聽埠最大 65534
+# 監聽埠＋1 是配對埠，所以監聽埠最大 65534；要連的埠就是對方的監聽埠，範圍相同
+# （介面兩個欄位也是 1024–65534）
 COMPUTE_LISTEN_PORT_RANGE = (1024, 65534)
+COMPUTE_PORT_RANGE = COMPUTE_LISTEN_PORT_RANGE
 DEFAULT_COMPUTE_PORT = 47100
 MAX_COMPUTE_HOST_CHARS = 253
 # 主機名稱或 IP（IPv4、IPv6、Tailscale 的 MagicDNS 名稱）：只有英數字、點、連字號、冒號；
@@ -450,6 +452,25 @@ class Settings:
                 f"got {patch['schema_version']!r}"
             )
         return Settings.from_dict(_deep_merge(self.to_dict(), patch))
+
+
+NEW_INSTALL_SUBTITLE: Mapping[str, Any] = MappingProxyType(
+    {"original_scale_percent": 72}
+)
+"""新安裝（還沒有設定檔）時 `subtitle` 的初值。
+
+`subtitle` 是介面原樣保存的物件，引擎不解讀；這裡只放「新安裝和舊設定檔沒有這個欄位時
+不一樣」的值。字幕視窗的原文大小（譯文的百分比）舊預設 62%，有注音的日文偏小（v0.5
+X-18），新安裝改成 72%；舊設定檔沒有這個欄位時介面仍用 62%，已在用的人畫面不變。
+"""
+
+
+def new_install_settings() -> Settings:
+    """還沒有設定檔時使用的設定：預設值加上新安裝才有的初值（`NEW_INSTALL_SUBTITLE`）。
+
+    設定檔存在但無效時不用它（那是使用者存過的設定，用 `Settings()`）。
+    """
+    return Settings(subtitle=dict(NEW_INSTALL_SUBTITLE))
 
 
 def migrate(
@@ -969,7 +990,9 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
         ),
         host=host,
         port=_integer(
-            section.get("port", default.port), "compute.port", *COMPUTE_PORT_RANGE
+            _legacy_port(section.get("port", default.port), default),
+            "compute.port",
+            *COMPUTE_PORT_RANGE,
         ),
         server_enabled=_boolean(
             section.get("server_enabled", default.server_enabled),
@@ -989,6 +1012,21 @@ _RETIRED_COMPUTE_KEYS = ("remote_fast_model", "remote_final_model")
 
 開發中的版本寫過這兩欄：讀到時忽略、下次存檔就消失，不讓整份設定因為「未知欄位」讀不進來。
 """
+
+
+_LEGACY_MAX_PORT = 65535
+"""v0.5 之前 `compute.port` 的上限。"""
+
+
+def _legacy_port(value: object, default: ComputeSettings) -> object:
+    """舊設定檔的 `port` 是 65535（當時合法）：用預設值，不讓整份設定因此讀不進來。
+
+    65535 的運算主機配不了對（配對埠會超出範圍），所以這個值本來就連不上；與
+    `_legacy_listen_port` 相同的處理。其他值照常驗證。
+    """
+    if type(value) is int and value == _LEGACY_MAX_PORT:
+        return default.port
+    return value
 
 
 def _legacy_listen_port(section: Mapping[str, Any], default: ComputeSettings) -> int:

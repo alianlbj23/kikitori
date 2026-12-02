@@ -1,6 +1,7 @@
 /**
  * Automatic hardware recommendation: first-run auto-apply, the "better
- * combination" offer, and getting the chosen models downloaded.
+ * combination" offer, and which chosen models still need a download (the
+ * subtitle page's checklist, lib/ready-checklist.ts, offers it).
  *
  * Role: the decisions and wording behind these flows, kept out of `main.ts` so
  * they can be tested. The engine owns every rule about *what* to recommend and
@@ -10,15 +11,13 @@
  * builds the messages (in the interface language) from the engine's answers.
  */
 
-import { downloadErrorText } from "./download-error";
-import { deviceLabel, formatBytes, percent } from "./format";
-import { joinList, t, type StringKey } from "./i18n";
+import { deviceLabel } from "./format";
+import { t, type StringKey } from "./i18n";
 import type { NoticeText } from "./notices";
 import { MAX_DISMISSED } from "./settings";
 import type {
   AppliedRecommendation,
   AsrModel,
-  DownloadProgressEvent,
   HardwareInfo,
   HardwareReport,
   Recommendation,
@@ -314,68 +313,3 @@ export function missingModels(asr: AsrChoiceIds, models: readonly AsrModel[]): M
   });
 }
 
-export type MissingModelsState = "offer" | "downloading" | "failed" | "done";
-
-/** What the missing-models notice says, from the latest model list and download events. */
-export function missingModelsView(
-  required: readonly MissingModel[],
-  models: readonly AsrModel[] | null,
-  downloads: ReadonlyMap<string, DownloadProgressEvent>,
-): { state: MissingModelsState; text: string } {
-  const downloading: string[] = [];
-  const failed: string[] = [];
-  const pending: MissingModel[] = [];
-  for (const m of required) {
-    if (models?.find((x) => x.id === m.id)?.downloaded) continue;
-    const d = downloads.get(m.id);
-    if (d?.state === "downloading") downloading.push(`${m.id} ${percent(d.downloaded_bytes, d.total_bytes)}%`);
-    else if (d?.state === "error") {
-      failed.push(t("missing.itemFailed", { model: m.id, error: downloadErrorText(d.error, d.code) }));
-    } else pending.push(m);
-  }
-  if (downloading.length) {
-    return { state: "downloading", text: t("missing.downloading", { models: joinList(downloading) }) };
-  }
-  if (failed.length) return { state: "failed", text: t("missing.failed", { items: failed.join(t("common.strongSeparator")) }) };
-  if (pending.length) {
-    const total = pending.reduce((sum, m) => sum + m.size_bytes, 0);
-    return {
-      state: "offer",
-      text: t("missing.offer", { models: joinList(pending.map((m) => m.id)), size: formatBytes(total) }),
-    };
-  }
-  return { state: "done", text: t("missing.done") };
-}
-
-/**
- * A start ("開始") is downloading some of the missing models: its panel shows
- * their progress, so the missing-models notice steps aside instead of showing
- * the same progress a second time.
- */
-export function missingShownByStartPanel(required: readonly MissingModel[], tracks: (id: string) => boolean): boolean {
-  return required.some((m) => tracks(m.id));
-}
-
-/**
- * What the missing-models notice does, given whether the start panel shows the
- * downloads now (`inStartPanel`) and did when last rendered (`wasInStartPanel`):
- * - `panel`: hidden, the panel shows the same progress;
- * - `forget`: a start downloaded them; the session starts by itself, so no
- *   "models are ready, press 開始" notice;
- * - `notice`: shown as usual — including after the start was cancelled, when
- *   the engine may still be downloading and only this notice reports it.
- */
-export function missingNoticeMode(
-  viewState: MissingModelsState,
-  inStartPanel: boolean,
-  wasInStartPanel: boolean,
-): "panel" | "forget" | "notice" {
-  if (inStartPanel) return "panel";
-  if (wasInStartPanel && viewState === "done") return "forget";
-  return "notice";
-}
-
-/** Chosen models still downloading: starting now would fail with `model_not_downloaded`. */
-export function blockingDownloads(asr: AsrChoiceIds, downloads: ReadonlyMap<string, DownloadProgressEvent>): string[] {
-  return [...new Set([asr.fast_model, asr.final_model])].filter((id) => downloads.get(id)?.state === "downloading");
-}

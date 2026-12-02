@@ -342,7 +342,12 @@ export const DEFAULT_IDLE_CLEAR_SECS = 8;
 export const MAX_LINE_EM_RANGE = [10, 60] as const;
 /** Same bounds as Rust `ORIGINAL_SCALE_PERCENT_RANGE`. */
 export const ORIGINAL_SCALE_PERCENT_RANGE = [50, 150] as const;
-export const DEFAULT_ORIGINAL_SCALE_PERCENT = 62;
+/**
+ * Rust's default when the field is absent, and what a settings file saved before
+ * v0.5 X-18 (without the field) keeps; a new install starts at 72
+ * (lib/settings.ts `NEW_INSTALL_ORIGINAL_SCALE_PERCENT`).
+ */
+export const LEGACY_ORIGINAL_SCALE_PERCENT = 62;
 
 /** An optional boolean; `fallback` when absent (older Rust builds). */
 function boolOr(o: Obj, key: string, path: string, fallback: boolean): boolean {
@@ -387,7 +392,7 @@ export function parseOverlayStyle(v: unknown): OverlayStyle {
       "original_scale_percent",
       p,
       ORIGINAL_SCALE_PERCENT_RANGE,
-      DEFAULT_ORIGINAL_SCALE_PERCENT,
+      LEGACY_ORIGINAL_SCALE_PERCENT,
     ),
     original_position: o.original_position === undefined ? "above" : oneOf(o, "original_position", p, ["above", "below"] as const),
     furigana_first_only: boolOr(o, "furigana_first_only", p, false),

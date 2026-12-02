@@ -38,7 +38,7 @@ import type {
 import {
   DEFAULT_IDLE_CLEAR_SECS,
   DEFAULT_MIN_DISPLAY_MS,
-  DEFAULT_ORIGINAL_SCALE_PERCENT,
+  LEGACY_ORIGINAL_SCALE_PERCENT,
   FONT_SIZE_RANGE,
   IDLE_CLEAR_SECS_RANGE,
   MAX_LINE_EM_RANGE,
@@ -49,6 +49,15 @@ import {
   parseRecommendation,
 } from "./validate";
 
+/**
+ * The original line's size (percent of the translation) for 「恢復預設外觀」 and a new
+ * install. The engine writes the same value into a new install's `subtitle`
+ * (`NEW_INSTALL_SUBTITLE`): 62 % was small for Japanese with furigana (X-18), but a
+ * settings file without the field predates the change and keeps 62 %
+ * (`LEGACY_ORIGINAL_SCALE_PERCENT`), so nobody's overlay changes by itself.
+ */
+export const NEW_INSTALL_ORIGINAL_SCALE_PERCENT = 72;
+
 export const DEFAULT_OVERLAY_STYLE: OverlayStyle = {
   font_size: 32,
   background_opacity: 0.45,
@@ -58,7 +67,7 @@ export const DEFAULT_OVERLAY_STYLE: OverlayStyle = {
   idle_clear_secs: DEFAULT_IDLE_CLEAR_SECS,
   pace_by_length: false,
   max_line_em: 0,
-  original_scale_percent: DEFAULT_ORIGINAL_SCALE_PERCENT,
+  original_scale_percent: NEW_INSTALL_ORIGINAL_SCALE_PERCENT,
   original_position: "above",
   furigana_first_only: false,
 };
@@ -281,11 +290,8 @@ export function overlayStyleFromSubtitle(subtitle: unknown): OverlayStyle {
     idle_clear_secs: clampInt(o.idle_clear_secs, IDLE_CLEAR_SECS_RANGE, DEFAULT_OVERLAY_STYLE.idle_clear_secs),
     pace_by_length: o.pace_by_length === true,
     max_line_em: o.max_line_em === 0 ? 0 : clampInt(o.max_line_em, MAX_LINE_EM_RANGE, 0),
-    original_scale_percent: clampInt(
-      o.original_scale_percent,
-      ORIGINAL_SCALE_PERCENT_RANGE,
-      DEFAULT_OVERLAY_STYLE.original_scale_percent,
-    ),
+    // Absent = a file from before X-18 (a new install's has it): keep the size it always had.
+    original_scale_percent: clampInt(o.original_scale_percent, ORIGINAL_SCALE_PERCENT_RANGE, LEGACY_ORIGINAL_SCALE_PERCENT),
     original_position: o.original_position === "below" ? "below" : "above",
     furigana_first_only: o.furigana_first_only === true,
   };

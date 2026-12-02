@@ -72,14 +72,14 @@ describe("t and tp", () => {
   it("fills {name} placeholders and leaves unknown ones visible", () => {
     expect(format("{a} and {b}", { a: 1 })).toBe("1 and {b}");
     setLocale("en");
-    expect(t("device.defaultNamed", { name: "Speakers" })).toBe("Default: Speakers");
+    expect(t("compute.hintServeBusy", { name: "Laptop" })).toBe("Working for Laptop");
     setLocale("zh-TW");
-    expect(t("device.defaultNamed", { name: "喇叭" })).toBe("預設：喇叭");
+    expect(t("compute.hintServeBusy", { name: "筆電" })).toBe("正在替 筆電 處理");
   });
 
   it("does not interpret placeholder-like text inside parameter values", () => {
     setLocale("en");
-    expect(t("device.defaultNamed", { name: "{count}" })).toBe("Default: {count}");
+    expect(t("compute.hintServeBusy", { name: "{count}" })).toBe("Working for {count}");
   });
 
   it("picks plural forms with Intl.PluralRules", () => {

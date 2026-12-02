@@ -8,7 +8,6 @@ import {
   applyLoad,
   emptyLoad,
   formatGb,
-  formatRtf,
   loadDetail,
   loadLine,
   loadFraction,
@@ -142,8 +141,6 @@ describe("load words", () => {
   it("formats GPU memory and speed without jargon", () => {
     expect(formatGb(6246)).toBe("6.1");
     expect(formatGb(11264)).toBe("11");
-    expect(formatRtf(0.42)).toBe("0.4");
-    expect(formatRtf(0.04)).toBe("0.04");
     // R13: the speed as "seconds of work per second of sound", with the rule of thumb beside it.
     expect(loadDetail(metrics({ gpu: GPU, rtf: 0.42 }))).toBe(
       "每 1 秒聲音要 0.42 秒辨識（小於 1 才跟得上）\n顯示卡記憶體 6.1／11 GB",

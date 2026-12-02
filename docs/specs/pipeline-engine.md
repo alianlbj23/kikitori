@@ -297,7 +297,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `pipeline.context_lines` | 整數，[0, 10] |
 | `pipeline.asr_prompt_context` | 布林 |
 | `shortcuts` | 物件，只能有 `enabled`（布林，預設 **true**）：是否註冊全域快速鍵（`ui.md`「全域快速鍵」）。引擎只保存；主視窗讀到後呼叫 Tauri 的 `shortcuts_set_enabled`。缺少時用預設值，**不升 schema** |
-| `subtitle` | 任意 JSON 物件，引擎不解讀、原樣保存給 UI（字型、位置、顏色…）；巢狀 ≤ 5 層、序列化後 ≤ 16 KiB、不得有 NaN／Infinity |
+| `subtitle` | 任意 JSON 物件，引擎不解讀、原樣保存給 UI（字型、位置、顏色…）；巢狀 ≤ 5 層、序列化後 ≤ 16 KiB、不得有 NaN／Infinity。新安裝（還沒有設定檔）的初值是 `{"original_scale_percent": 72}`（`NEW_INSTALL_SUBTITLE`，2026-12 v0.5）：舊設定檔沒有這個欄位時介面照舊用 62，已在用的人的字幕視窗不變（`ui.md`「閱讀版面」） |
 | `ui` | UI 自己的狀態，限制與 `subtitle` 相同、引擎不解讀。目前只有 `dismissed_recommendations`（「不要再提醒」過的推薦指紋，最多 10 個，見 `settings.preview_recommendation`）。schema 2 之後新增、有預設值 `{}`，**不升 schema**（與 `keep_warm_secs` 相同） |
 
 - ASR 預設為「沒有 GPU 也跑得動」的組合（`asr.md` 的 `cpu` 等級——RAM ≥ 15 GiB 且實體核心 > 4：即時 `base`、完整 `small`），hardware 偵測之後推薦覆寫。
@@ -312,6 +312,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
   - **2 → 3**（多國語言）：補 `source_language: "ja"`、`translation.enabled: true`（已有時保留），其他欄位原樣保留；v2 的 `target_language`（zh-TW）與 `partner_language`（ja／en）在 v3 仍合法。注意 v2 的影片翻譯會在 ja／en 間自動偵測，遷移後固定聽日語；聽英文的使用者要改成 `en` 或 `auto`。
   - **1 → 2**（Milestone 6）：`asr.compute_type` 拆成 `asr.fast_compute_type` 與 `asr.final_compute_type`（v1 的值複製到兩邊）。新增的 `asr.fast_cpu_threads`、`asr.final_cpu_threads`（null）與 `translation.allow_restricted`（false）用預設值。v1 的欄位名稱在 v2 是未知欄位（`settings.set {"asr": {"compute_type": …}}` 回 `invalid_settings`）。
 - 寫：先寫同目錄的暫存檔（UTF-8、縮排 2、`ensure_ascii=False`）、`flush` + `fsync`，再 `os.replace` 成正式檔名，中途失敗刪掉暫存檔並往上拋 `OSError`。
+- 檔案不存在時的設定是 `new_install_settings()`（預設值＋新安裝才有的 `subtitle` 初值）；檔案存在但無效時是 `Settings()`。
 - `SettingsStore.is_new`：`load()` 時檔案不存在、且之後沒有成功的 `update()` → True（第一次執行）；檔案存在但無效 → False（那是使用者存過的設定，不自動覆寫）；`load()` 之前 → False。`update_if_new(patch)`：只在 `is_new` 時寫入，否則不動並回傳 None——檢查與寫入在同一把鎖內。
 - `SettingsStore`（執行緒安全）：`load()` 讀檔；檔案無效時保留預設值並回傳警告，**不覆寫**原檔；之後第一次 `update()` 存檔前把無效檔案改名為 `settings.json.invalid`（保留給使用者檢查）。`update(partial)`：深度合併（物件遞迴合併、其他值整個取代）→ 驗證 → 存檔 → 更新記憶體；驗證失敗時檔案與記憶體都不變。
 
