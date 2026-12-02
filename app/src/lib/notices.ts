@@ -168,7 +168,7 @@ export type NoticeChange =
 
 /** How many notices the bar holds before the oldest confirmation is dropped. */
 export const MAX_BAR_NOTICES = 3;
-/** Same delay as lib/auto-dismiss.ts: long enough to read two lines twice. */
+/** Long enough to read two lines twice (the delay the old lib/auto-dismiss.ts used). */
 export const NOTICE_AUTO_DISMISS_MS = 8000;
 
 const DEFAULT_TIMERS: Timers = {
