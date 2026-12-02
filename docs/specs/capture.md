@@ -145,7 +145,7 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 | （區域網路，連運算主機失敗時的提示用） | `x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork` |
 | `permission_denied`（分不出來） | 不給按鈕，只說明到系統設定檢查 |
 
-- 主視窗的 opener 只允許這三個網址加上原本兩個（`app/src-tauri/capabilities/main.json`；範圍是 glob，所以寫成 `security[?]Privacy_…`，`[?]` 只比對字面的 `?`）。`tests/test_release.py` 與 `app/src/lib/combination.test.ts` 檢查允許清單與上表一致。
+- 主視窗的 opener 只允許這三個網址加上原本兩個與翻譯模型預設組的授權條款頁（v0.5 WP3，模型頁的「授權條款」連結；`tests/test_release.py` 與 `translate/presets.py` 比對）（`app/src-tauri/capabilities/main.json`；範圍是 glob，所以寫成 `security[?]Privacy_…`，`[?]` 只比對字面的 `?`）。`tests/test_release.py` 與 `app/src/lib/combination.test.ts` 檢查允許清單與上表一致。
 - 文案（主線 WP3，見 `hardware.md` 的 locale 表）要說「只錄聲音、不錄畫面」，並提示「更新後若開關是開的卻沒有聲音，請關掉再打開一次」（ad-hoc 簽章每版不同，TCC 可能當成新程式；待實機確認）。
 
 - 輸入驗證：`kind` 必須是兩者之一；`device_id` 必須是 `None` 或非空字串；`timeout`、緩衝秒數等必須是有限正數；`ArraySource` 只接受一維 int16；`FileSource` 只接受 PCM WAV（8/16/24/32 位元整數）。

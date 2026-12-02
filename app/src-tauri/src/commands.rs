@@ -241,6 +241,48 @@ pub fn models_delete_params(model: &str) -> Result<Value, RequestError> {
     Ok(json!({ "model": model }))
 }
 
+/// What a download is (`download_progress.kind`); a speech recognition model
+/// and a translation model may share a name, so a cancel names the kind.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadKind {
+    Asr,
+    GpuRuntime,
+    Translation,
+    Furigana,
+    Speaker,
+}
+
+impl DownloadKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            DownloadKind::Asr => "asr",
+            DownloadKind::GpuRuntime => "gpu_runtime",
+            DownloadKind::Translation => "translation",
+            DownloadKind::Furigana => "furigana",
+            DownloadKind::Speaker => "speaker",
+        }
+    }
+}
+
+/// `models.cancel_download` parameters: translation models are server tags
+/// (`qwen3.5:9b`), the other kinds plain model ids. Without a kind the engine
+/// cancels every download of that name (the UI always sends it), so the name
+/// follows the wider translation rule, which every model id also passes.
+pub fn cancel_download_params(
+    model: &str,
+    kind: Option<DownloadKind>,
+) -> Result<Value, RequestError> {
+    match kind {
+        Some(DownloadKind::Translation) | None => validate_translation_model(model)?,
+        _ => validate_model_id(model)?,
+    }
+    Ok(match kind {
+        Some(kind) => json!({ "model": model, "kind": kind.as_str() }),
+        None => json!({ "model": model }),
+    })
+}
+
 /// `models.validate` parameters: the candidate partial settings, or none to
 /// check the saved settings.
 pub fn models_validate_params(settings: Option<&Value>) -> Result<Value, RequestError> {
@@ -285,6 +327,20 @@ pub async fn models_download(
 pub async fn models_delete(bridge: State<'_, EngineBridge>, model: String) -> CmdResult<Value> {
     let params = models_delete_params(&model)?;
     bridge.request("models.delete", params, BACKGROUND).await
+}
+
+/// Stops a download in progress; answers `{model, cancelled}` (`cancelled: false`
+/// when it had already finished). Its last `download_progress` says `code: cancelled`.
+#[tauri::command]
+pub async fn models_cancel_download(
+    bridge: State<'_, EngineBridge>,
+    model: String,
+    kind: Option<DownloadKind>,
+) -> CmdResult<Value> {
+    let params = cancel_download_params(&model, kind)?;
+    bridge
+        .request("models.cancel_download", params, QUICK)
+        .await
 }
 
 #[tauri::command]
@@ -1573,6 +1629,36 @@ mod tests {
             assert!(models_delete_params(bad).is_err(), "{bad:?}");
         }
         assert!(models_delete_params(&"m".repeat(MAX_MODEL_ID_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn cancel_params_check_the_name_by_kind() {
+        assert_eq!(
+            cancel_download_params("large-v3", Some(DownloadKind::Asr)).unwrap(),
+            json!({"model": "large-v3", "kind": "asr"})
+        );
+        assert_eq!(
+            cancel_download_params(GPU_RUNTIME_ID, Some(DownloadKind::GpuRuntime)).unwrap(),
+            json!({"model": "gpu-runtime", "kind": "gpu_runtime"})
+        );
+        assert_eq!(
+            cancel_download_params("qwen3.5:9b", Some(DownloadKind::Translation)).unwrap(),
+            json!({"model": "qwen3.5:9b", "kind": "translation"})
+        );
+        assert_eq!(
+            cancel_download_params("small", None).unwrap(),
+            json!({"model": "small"})
+        );
+        // A tag is not an ASR model id, and nothing path-like passes either rule.
+        assert!(cancel_download_params("qwen3.5:9b", Some(DownloadKind::Asr)).is_err());
+        assert!(cancel_download_params("../x", Some(DownloadKind::Translation)).is_err());
+        assert!(cancel_download_params("", None).is_err());
+        assert_eq!(
+            cancel_download_params("qwen3.5:9b", None).unwrap(),
+            json!({"model": "qwen3.5:9b"})
+        );
+        let kind: Result<DownloadKind, _> = serde_json::from_value(json!("video"));
+        assert!(kind.is_err());
     }
 
     #[test]

@@ -10,7 +10,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { NVIDIA_EULA_URL } from "./combination";
+import { NVIDIA_EULA_URL, canOpenTranslationLicense } from "./combination";
+import { MACOS_PRIVACY_SETTINGS_URLS } from "./format";
 import { t, tp, type StringKey } from "./i18n";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
 import type {
@@ -19,6 +20,7 @@ import type {
   BridgeStatus,
   CombinationCheck,
   DeviceInfo,
+  DownloadKind,
   DownloadProgressEvent,
   HardwareReport,
   LanguageChoice,
@@ -162,6 +164,14 @@ export const api = {
   async modelsPullTranslation(model: string): Promise<void> {
     await invoke("models_pull_translation", { model });
   },
+  /**
+   * Stops a download in progress (`models.cancel_download`); resolves to whether
+   * one was running. Its last `download_progress` says `code: "cancelled"`.
+   */
+  async modelsCancelDownload(model: string, kind: DownloadKind): Promise<boolean> {
+    const result = await invoke("models_cancel_download", { model, kind });
+    return typeof result === "object" && result !== null && (result as { cancelled?: unknown }).cancelled === true;
+  },
   /** The engine's listening / subtitle language list (the UI keeps no copy). */
   async languagesList(): Promise<LanguageInfo[]> {
     return parseLanguageList(await invoke("languages_list"));
@@ -238,6 +248,18 @@ export const api = {
   /** Opens Ollama's official download page (the other allowed URL). */
   async openOllamaDownload(): Promise<void> {
     await openUrl(OLLAMA_DOWNLOAD_URL);
+  },
+  /** Opens a translation preset's license page; anything else is refused here, before the opener. */
+  async openTranslationLicense(url: string): Promise<void> {
+    if (!canOpenTranslationLicense(url)) throw new Error(`not an allowed license page: ${url}`);
+    await openUrl(url);
+  },
+  /** Opens a macOS 「隱私權與安全性」 pane for a permission error (lib/format.ts privacySettingsUrl). */
+  async openPrivacySettings(url: string): Promise<void> {
+    if (!(Object.values(MACOS_PRIVACY_SETTINGS_URLS) as string[]).includes(url)) {
+      throw new Error(`not an allowed settings pane: ${url}`);
+    }
+    await openUrl(url);
   },
   /** Where transcripts and the OBS text file go. */
   async outputInfo(): Promise<OutputInfo> {

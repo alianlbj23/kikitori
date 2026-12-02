@@ -33,6 +33,7 @@ const progress = (over: Partial<DownloadProgressEvent> = {}): DownloadProgressEv
   total_bytes: 72_238_136,
   state: "downloading",
   error: null,
+  code: null,
   ...over,
 });
 

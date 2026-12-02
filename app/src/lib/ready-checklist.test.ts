@@ -23,6 +23,9 @@ function asr(id: string, downloaded: boolean, size = GB): AsrModel {
     vram_int8_mb: null,
     recommended_for: [],
     disk_bytes: null,
+    speed: null,
+    fit: null,
+    fit_as_fast: null,
   };
 }
 
@@ -95,7 +98,7 @@ describe("readyChecklist", () => {
   it("shows a download's progress, and a failure with 重新下載", () => {
     const missing = [asr("small", true), asr("large-v3-turbo", false)];
     const progress = (state: DownloadProgressEvent["state"], error: string | null = null) =>
-      new Map([["large-v3-turbo", { model: "large-v3-turbo", kind: "asr" as const, downloaded_bytes: 4e8, total_bytes: 8e8, state, error }]]);
+      new Map([["large-v3-turbo", { model: "large-v3-turbo", kind: "asr" as const, downloaded_bytes: 4e8, total_bytes: 8e8, state, error, code: null }]]);
     const busy = readyChecklist(input({ asrModels: missing, downloads: progress("downloading") }))[1];
     expect(busy?.state).toBe("busy");
     expect(busy?.text).toBe("正在下載 large-v3-turbo 50%");
@@ -129,8 +132,11 @@ describe("readyChecklist", () => {
   it("says a translation model is pulled on Start, and that translation is off when it is", () => {
     const pull = readyChecklist(input({ translationModels: [tr("qwen3:8b", false, 5.2)] }))[2];
     expect(pull?.state).toBe("done");
-    // approx_vram_gb is the memory it needs, not its download size: no size is claimed.
-    expect(pull?.detail).toBe("翻譯模型 qwen3:8b 會在按「開始」時下載。");
+    // The engine's own approximation of a pull (hardware.md preview_languages: approx_vram_gb × 10⁹), said as 約.
+    expect(pull?.detail).toBe("翻譯模型 qwen3:8b（約 5.2\u00A0GB）會在按「開始」時下載。");
+    // A model the engine knows no size of: no size is claimed.
+    const unknown = readyChecklist(input({ translationModels: [tr("qwen3:8b", false, null)] }))[2];
+    expect(unknown?.detail).toBe("翻譯模型 qwen3:8b 會在按「開始」時下載。");
     const off = readyChecklist(input({ settings: { ...settings, translation: { ...settings.translation, enabled: false } } }))[2];
     expect(off?.state).toBe("off");
     expect(off?.text).toBe("只顯示原文（不翻譯）");

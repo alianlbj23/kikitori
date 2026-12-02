@@ -275,6 +275,7 @@ pub fn run() {
             commands::models_validate,
             commands::models_pull_translation,
             commands::models_delete,
+            commands::models_cancel_download,
             commands::languages_list,
             commands::devices_list,
             commands::settings_get,

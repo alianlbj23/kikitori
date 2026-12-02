@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   Latest,
   NVIDIA_EULA_URL,
+  TRANSLATION_LICENSE_URLS,
+  canOpenTranslationLicense,
   afterGpuRuntimeInstalled,
   canOpenLicenseUrl,
   canSave,
@@ -71,6 +73,15 @@ describe("canOpenLicenseUrl", () => {
   });
 });
 
+describe("canOpenTranslationLicense", () => {
+  it("opens only the presets' license pages", () => {
+    expect(canOpenTranslationLicense("https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE")).toBe(true);
+    expect(canOpenTranslationLicense("https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE#x")).toBe(false);
+    expect(canOpenTranslationLicense("https://example.com/")).toBe(false);
+    expect(canOpenTranslationLicense(null)).toBe(false);
+  });
+});
+
 describe("opener permission", () => {
   it("is scoped to exactly the URLs the UI opens (NVIDIA EULA, Ollama download page, macOS privacy panes)", async () => {
     const capability = (await import("../../src-tauri/capabilities/main.json")).default as {
@@ -90,6 +101,8 @@ describe("opener permission", () => {
           { url: pane("Microphone") },
           { url: pane("ScreenCapture") },
           { url: pane("LocalNetwork") },
+          // The translation presets' license pages (M9), and nothing else.
+          ...TRANSLATION_LICENSE_URLS.map((url) => ({ url })),
         ],
       },
     ]);

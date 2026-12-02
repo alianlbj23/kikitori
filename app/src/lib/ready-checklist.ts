@@ -114,7 +114,7 @@ function modelsRow(input: ChecklistInput): ChecklistRow {
   if (downloading.length) return row("models", "busy", t("ready.modelsDownloading", { models: joinList(downloading) }));
   const failed = missing.flatMap((m) => {
     const d = input.downloads.get(m.id);
-    return d?.state === "error" ? [t("missing.itemFailed", { model: m.id, error: downloadErrorText(d.error) })] : [];
+    return d?.state === "error" ? [t("missing.itemFailed", { model: m.id, error: downloadErrorText(d.error, d.code) })] : [];
   });
   if (failed.length) {
     return row("models", "error", t("ready.modelsFailed"), ["download_models"], failed.join(t("common.strongSeparator")));
@@ -148,14 +148,14 @@ function translationRow(input: ChecklistInput): ChecklistRow {
   const chosen = [...new Set([s.translation.fast_model, s.translation.final_model])];
   const notPulled = (input.translationModels ?? []).filter((m) => chosen.includes(m.name) && m.installed === false);
   if (notPulled.length) {
-    // No size: the model list knows the memory a model needs, not how much it downloads.
-    return row(
-      "translation",
-      "done",
-      t("ready.translationReady"),
-      [],
-      t("ready.translationPull", { models: joinList(notPulled.map((m) => m.name)) }),
-    );
+    const models = joinList(notPulled.map((m) => m.name));
+    // The weights' size is the engine's own approximation of a pull (hardware.md: approx_vram_gb × 10⁹);
+    // without it for every model, no size is claimed.
+    const sizes = notPulled.map((m) => m.approx_vram_gb);
+    const detail = sizes.every((gb): gb is number => gb !== null)
+      ? t("ready.translationPullSize", { models, size: formatBytes(sizes.reduce((a, b) => a + b, 0) * 1e9) })
+      : t("ready.translationPull", { models });
+    return row("translation", "done", t("ready.translationReady"), [], detail);
   }
   return row("translation", "done", t("ready.translationReady"));
 }

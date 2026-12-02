@@ -11,8 +11,8 @@
  */
 
 import { downloadErrorText } from "./download-error";
-import { formatBytes, percent } from "./format";
-import { joinList, t } from "./i18n";
+import { deviceLabel, formatBytes, percent } from "./format";
+import { joinList, t, type StringKey } from "./i18n";
 import type { NoticeText } from "./notices";
 import { MAX_DISMISSED } from "./settings";
 import type {
@@ -99,9 +99,82 @@ export function defaultsKeptNotice(
   return t("firstRun.detectFailed", { reason: sentence(reason), fast: asr.fast_model, final: asr.final_model });
 }
 
-/** Text of the "better combination" offer. */
-export function offerText(preview: RecommendationPreview): string {
-  return t("offer.text", { summary: combinationSummary(preview.recommendation) });
+/** Text of the "better combination" offer: what would change when the saved settings are known. */
+export function offerText(preview: RecommendationPreview, settings: Settings | null = null): string {
+  const changes = settings ? recommendationChanges(preview.patch, settings) : [];
+  return t("offer.text", { summary: changes.length ? changesText(changes) : combinationSummary(preview.recommendation) });
+}
+
+// ---------------------------------------------------------------- what applying would change (M5)
+
+/** The settings a recommendation changes that are worth a word; precision and threads are not (M5). */
+export type ChangeField = "fast_model" | "final_model" | "device" | "translation_fast" | "translation_final";
+
+export interface RecommendationChange {
+  field: ChangeField;
+  from: string;
+  to: string;
+}
+
+const CHANGE_LABEL: Readonly<Record<ChangeField, StringKey>> = {
+  fast_model: "models.current.fast",
+  final_model: "models.current.final",
+  device: "models.current.device",
+  translation_fast: "hostModels.translationFast",
+  translation_final: "hostModels.translationFinal",
+};
+
+function patchPart(patch: Record<string, unknown>, key: string): Record<string, unknown> {
+  const part = patch[key];
+  return typeof part === "object" && part !== null && !Array.isArray(part) ? (part as Record<string, unknown>) : {};
+}
+
+function translationName(name: string): string {
+  return name === "" ? t("rec.translationNone") : name;
+}
+
+/**
+ * The models, device and translation models applying `patch` (the engine's
+ * `settings.preview_recommendation`) would change, in the order they are
+ * shown. Empty when only the precision or the thread counts differ: then the
+ * offer is not worth showing.
+ */
+export function recommendationChanges(patch: Record<string, unknown>, settings: Settings): RecommendationChange[] {
+  const asr = patchPart(patch, "asr");
+  const translation = patchPart(patch, "translation");
+  const pairs: [ChangeField, unknown, string, (v: string) => string][] = [
+    ["fast_model", asr.fast_model, settings.asr.fast_model, (v) => v],
+    ["final_model", asr.final_model, settings.asr.final_model, (v) => v],
+    ["device", asr.device, settings.asr.device, deviceLabel],
+    ["translation_fast", translation.fast_model, settings.translation.fast_model, translationName],
+    ["translation_final", translation.final_model, settings.translation.final_model, translationName],
+  ];
+  return pairs.flatMap(([field, next, current, show]) =>
+    typeof next === "string" && next !== current ? [{ field, from: show(current), to: show(next) }] : [],
+  );
+}
+
+/** 「運算：自動 → CPU；其餘不變」. */
+export function changesText(changes: readonly RecommendationChange[]): string {
+  const lines = changes.map((c) => t("rec.change", { what: t(CHANGE_LABEL[c.field]), from: c.from, to: c.to }));
+  return [...lines, t("rec.changeRest")].join(t("common.strongSeparator"));
+}
+
+/**
+ * The patch that puts back what applying `applied` (the partial settings the
+ * engine wrote) replaced, from the settings saved before; null when nothing
+ * known was applied. Only `asr` and `translation` are written by a recommendation.
+ */
+export function undoPatch(applied: Record<string, unknown> | null, before: Settings): Record<string, unknown> | null {
+  if (!applied) return null;
+  const undo: Record<string, Record<string, unknown>> = {};
+  for (const section of ["asr", "translation"] as const) {
+    const keys = Object.keys(patchPart(applied, section));
+    const previous = before[section] as unknown as Record<string, unknown>;
+    const values = keys.filter((k) => Object.hasOwn(previous, k)).map((k) => [k, previous[k]] as const);
+    if (values.length) undo[section] = Object.fromEntries(values);
+  }
+  return Object.keys(undo).length ? undo : null;
 }
 
 // ---------------------------------------------------------------- first run
@@ -138,6 +211,11 @@ export interface FirstRunDeps {
   userChoseModels(): boolean;
   /** Turns a failure into a sentence for the notice. */
   describe?(e: unknown): string;
+  /**
+   * After detection: true stops before applying, because the caller shows
+   * something first (the first card on a new Mac, whose button applies).
+   */
+  defer?(report: HardwareReport): boolean;
 }
 
 /**
@@ -148,6 +226,8 @@ export type FirstRunOutcome =
   | { kind: "applied"; report: HardwareReport; applied: AppliedRecommendation; notice: NoticeText }
   /** Nothing written: the user chose (or saved) settings first. */
   | { kind: "kept_defaults"; report: HardwareReport | null; notice: NoticeText }
+  /** Detected, not applied: `defer` asked to wait for the user (lib/perf.ts first card). */
+  | { kind: "deferred"; report: HardwareReport }
   | { kind: "skipped" };
 
 function plainError(e: unknown): string {
@@ -169,6 +249,7 @@ export async function runFirstRun(deps: FirstRunDeps, settings: Settings): Promi
     return { kind: "kept_defaults", report: null, notice: { lazy: () => defaultsKeptNotice("detect", reason, settings.asr) } };
   }
   if (deps.userChoseModels()) return { kind: "skipped" };
+  if (deps.defer?.(report)) return { kind: "deferred", report };
   try {
     const applied = await deps.apply();
     if (applied.applied === null) return { kind: "skipped" };
@@ -195,8 +276,11 @@ export function shouldOfferRecommendation(
   preview: RecommendationPreview | null,
   dismissed: readonly string[],
   remote = false,
+  settings: Settings | null = null,
 ): boolean {
-  return !remote && preview !== null && preview.differs && !dismissed.includes(preview.fingerprint);
+  if (remote || preview === null || !preview.differs || dismissed.includes(preview.fingerprint)) return false;
+  // M5: a difference only in precision or threads is not worth interrupting for.
+  return settings === null || recommendationChanges(preview.patch, settings).length > 0;
 }
 
 /**
@@ -246,7 +330,7 @@ export function missingModelsView(
     const d = downloads.get(m.id);
     if (d?.state === "downloading") downloading.push(`${m.id} ${percent(d.downloaded_bytes, d.total_bytes)}%`);
     else if (d?.state === "error") {
-      failed.push(t("missing.itemFailed", { model: m.id, error: downloadErrorText(d.error) }));
+      failed.push(t("missing.itemFailed", { model: m.id, error: downloadErrorText(d.error, d.code) }));
     } else pending.push(m);
   }
   if (downloading.length) {

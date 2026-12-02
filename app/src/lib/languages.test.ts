@@ -226,9 +226,9 @@ describe("preview display", () => {
       download_bytes: 7_084_000_000,
     });
     const rows = previewRows(missing);
-    expect(rows[1]).toMatchObject({ model: "small", status: "Downloaded on first use, about 484 MB", tone: "download" });
-    expect(rows[2]).toMatchObject({ model: "qwen3.5:9b", status: "Downloaded on first use, about 6.6 GB" });
-    expect(previewSummary(missing)).toBe("The first start downloads about 7.1 GB.");
+    expect(rows[1]).toMatchObject({ model: "small", status: "Downloaded on first use, about 484\u00A0MB", tone: "download" });
+    expect(rows[2]).toMatchObject({ model: "qwen3.5:9b", status: "Downloaded on first use, about 6.6\u00A0GB" });
+    expect(previewSummary(missing)).toBe("The first start downloads about 7.1\u00A0GB.");
     expect(previewSummary(previewWith({ download_bytes: 1_000_000_000, download_size_known: false }))).toContain("unknown size");
   });
 

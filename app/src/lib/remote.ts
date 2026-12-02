@@ -20,6 +20,7 @@
 import { describeStatusError } from "./format";
 import { t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
+import { parseModelSpeed, type ModelSpeed } from "./perf";
 import type { EngineState, GpuUsage } from "./types";
 import { ValidationError } from "./validate";
 
@@ -1112,6 +1113,12 @@ export interface HostModel {
    * host that does not report it.
    */
   fit_as_fast: ModelFit | null;
+  /**
+   * The compute host's measured speed for this model (hardware.md 效能告知): a
+   * separate label from `fit`, which is memory only. null from older compute
+   * hosts or when malformed (lib/perf.ts parseModelSpeed): read as not measured.
+   */
+  speed: ModelSpeed | null;
 }
 
 /** `remote.host_info` → `host`: what the compute host can run, asked before connecting. */
@@ -1228,6 +1235,8 @@ function hostModel(v: unknown, path: string): HostModel {
     need_mb: megabytes(o, "need_mb", path),
     fit: modelFit(o, "fit", path),
     fit_as_fast: modelFit(o, "fit_as_fast", path),
+    // Only this model's speed is dropped when malformed, like the engine's `_host_speed`.
+    speed: parseModelSpeed(o.speed),
   };
 }
 

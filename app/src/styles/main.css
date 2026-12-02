@@ -2951,3 +2951,288 @@ body[data-mode="serve"] .start:focus-visible {
 .pair-dialog .form-actions button[hidden] {
   display: none;
 }
+
+/* ---------- Models page (v0.5 WP3) ---------- */
+
+/* M1: the head card says what is in use; the primary action is right under it. */
+.models-current {
+  margin-top: 22px;
+  padding: 18px 20px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+}
+
+.models-current + .block {
+  border-top: 0;
+}
+
+.current-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 20px;
+  margin: 6px 0 10px;
+}
+
+.current-list dt {
+  color: var(--nezumi);
+}
+
+.current-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.current-match,
+.rec-status {
+  margin: 0 0 8px;
+  max-width: 70ch;
+}
+
+.rec-status:empty {
+  display: none;
+}
+
+.current-actions {
+  margin-top: 4px;
+}
+
+.models-current .suggestions {
+  margin: 8px 0 12px;
+}
+
+.rec-why {
+  margin-top: 10px;
+}
+
+.rec-why .notes {
+  margin: 8px 0 12px;
+}
+
+/* M10: the check's words sit under the field they are about. */
+.field-checks:empty {
+  display: none;
+}
+
+.field-check {
+  margin: 4px 0 0;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.field-check.is-error {
+  color: var(--beni);
+}
+
+.combo-after p {
+  margin: 8px 0 0;
+}
+
+.hw-summary {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.sub-heading {
+  margin: 18px 0 4px;
+  font-size: var(--t-md);
+}
+
+.perf-measured {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-measured li[data-tone="over"] {
+  color: var(--beni);
+}
+
+/* Memory and speed are two separate labels (docs/specs/hardware.md 效能告知). */
+.perf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: baseline;
+}
+
+.perf-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  font-size: var(--t-xs);
+  color: var(--nezumi);
+  white-space: nowrap;
+}
+
+.perf-tag[data-tone="ok"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.perf-tag[data-tone="tight"] {
+  background: var(--kihada-soft);
+  border-color: transparent;
+  color: var(--sumi);
+}
+
+.perf-tag[data-tone="over"] {
+  background: var(--beni-soft);
+  border-color: transparent;
+  color: var(--beni);
+}
+
+.perf-tag[data-kind="estimate"] {
+  border-style: dashed;
+}
+
+.perf-over {
+  margin: 4px 0 0;
+  color: var(--beni);
+}
+
+/* M7: headings and sizes never break mid-word; long model names may wrap. */
+.models th {
+  white-space: nowrap;
+}
+
+.models td.num {
+  white-space: nowrap;
+}
+
+.models td {
+  min-width: 0;
+}
+
+.model-about {
+  margin: 2px 0 0;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+  max-width: 44ch;
+}
+
+.models .progress {
+  grid-template-columns: 120px auto auto;
+}
+
+.row-note {
+  margin: 0 0 4px;
+  font-size: var(--t-sm);
+  color: var(--ok);
+}
+
+.row-note[data-tone="bad"] {
+  color: var(--beni);
+}
+
+.download-error .field-error {
+  margin: 0;
+}
+
+.error-details {
+  margin: 2px 0 6px;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.error-details summary {
+  cursor: pointer;
+}
+
+.error-details p {
+  margin: 4px 0 0;
+}
+
+.gpu-tech {
+  margin-top: 10px;
+}
+
+.presets li .progress {
+  grid-template-columns: 120px auto auto;
+}
+
+.presets li .row-note-block {
+  flex-basis: 100%;
+}
+
+.tr-guide {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-left: 4px solid var(--beni);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+}
+
+.tr-guide p {
+  margin: 0 0 8px;
+  max-width: 70ch;
+}
+
+.host-fixes {
+  margin: 6px 0 10px;
+}
+
+.host-last {
+  color: var(--nezumi);
+  font-style: italic;
+}
+
+/* ---------- Performance notice on a Mac (hardware.md 效能告知 ①) ---------- */
+
+.perf-card {
+  margin: 18px 0 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--primary-bg);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+  max-width: 70ch;
+}
+
+.perf-card-label {
+  margin: 0;
+  color: var(--nezumi);
+  font-size: var(--t-sm);
+}
+
+.perf-preview,
+.about-preview {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  background: var(--kihada-soft);
+  color: var(--sumi);
+  font-size: var(--t-sm);
+}
+
+.about-preview[hidden] {
+  display: none;
+}
+
+.perf-verdict {
+  margin: 4px 0 10px;
+  font-size: var(--t-xl);
+}
+
+.perf-card-facts {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.perf-confirm-models {
+  margin: 0 0 8px;
+  padding-left: 1.2em;
+}
+
+/* ④: one line under the load block while subtitles cannot keep up. */
+.load-help {
+  margin: 2px 0 6px;
+}

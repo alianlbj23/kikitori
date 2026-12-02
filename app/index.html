@@ -146,6 +146,8 @@
           <p class="rail-hint load-legend" data-i18n="load.legend"></p>
           <p class="rail-hint load-detail" id="load-detail" hidden></p>
         </details>
+        <!-- 跟不上 for a minute (hardware.md 效能告知 ④): one line to the models page, at most once a session. -->
+        <button type="button" class="link-button load-help" id="load-help" data-i18n="perf.running.link" hidden></button>
 
         <!-- Only the state line is live: the meter and latency below change every second (X-10). -->
         <footer class="engine">
@@ -243,6 +245,24 @@
               <button type="button" class="serve-button serve-stop" id="serve-stop" data-i18n="serve.stop"></button>
             </div>
           </section>
+          <!-- A new Mac (docs/specs/hardware.md 效能告知 ①): one conclusion and one button before the recommendation is
+               applied; not a notice that goes away by itself. The details fold under 「詳細」 (lib/perf.ts). -->
+          <section class="perf-card" id="perf-card" aria-labelledby="perf-card-title" hidden>
+            <p class="perf-card-label"><span data-i18n="perf.card.title"></span> <span class="perf-preview" data-i18n="perf.preview"></span></p>
+            <h2 class="perf-verdict" id="perf-card-title"></h2>
+            <div class="form-actions">
+              <button type="button" class="primary" id="perf-card-apply" data-i18n="perf.card.useRecommended"></button>
+              <button type="button" class="link-button" id="perf-card-pair" data-i18n="perf.card.howToPair"></button>
+            </div>
+            <details class="advanced perf-card-details">
+              <summary data-i18n="perf.card.details"></summary>
+              <ul class="perf-card-facts" id="perf-card-facts"></ul>
+              <div class="form-actions">
+                <button type="button" class="ghost" id="perf-card-copy" data-i18n="about.copyDiagnostics"></button>
+                <span class="form-status" id="perf-card-status" role="status"></span>
+              </div>
+            </details>
+          </section>
           <!-- The global shortcuts in one line, the full list folded (T6, lib/shortcuts.ts). -->
           <div class="shortcut-note transcript-only" id="shortcut-note" hidden>
             <details class="shortcut-details" id="shortcut-details">
@@ -290,12 +310,30 @@
               <button type="button" class="ghost" id="models-refresh" data-i18n="models.refresh"></button>
             </div>
           </header>
-          <!-- Suggestions (a better combination, the GPU component) are not notices: the 「模型」 navigation dot
-               counts them and they are listed here (main/notice-bar.ts). WP3 gives this card its final layout. -->
-          <section class="suggestions" id="models-suggestions" aria-labelledby="suggestions-heading" hidden>
-            <h2 id="suggestions-heading" data-i18n="suggestions.heading"></h2>
-            <div class="suggestion-list"></div>
+
+          <!-- M1: what is in use now, the recommendation in one click, and 「自己選…」 for the custom combination.
+               Suggestions (a better combination, the GPU component) are cards inside it, counted by the 「模型」
+               navigation dot (main/notice-bar.ts). -->
+          <section class="block models-current local-only" id="models-current" aria-labelledby="current-heading">
+            <h2 id="current-heading" data-i18n="models.current.title"></h2>
+            <dl class="current-list" id="current-list"></dl>
+            <p class="current-match" id="current-match"></p>
+            <div class="suggestions" id="models-suggestions" aria-labelledby="suggestions-heading" hidden>
+              <h3 id="suggestions-heading" class="visually-hidden" data-i18n="suggestions.heading"></h3>
+              <div class="suggestion-list"></div>
+            </div>
+            <div class="form-actions current-actions">
+              <button type="button" class="primary" id="apply-recommendation" data-i18n="rec.apply"></button>
+              <button type="button" class="ghost" id="choose-own" aria-controls="combo-block" aria-expanded="false" data-i18n="models.chooseOwn"></button>
+            </div>
+            <p class="field-help" id="rec-note" data-i18n="rec.applyNote"></p>
+            <div class="rec-status" id="rec-status" role="status"></div>
+            <details class="advanced rec-why" id="rec-why">
+              <summary data-i18n="models.why"></summary>
+              <div id="recommendation"></div>
+            </details>
           </section>
+
           <!-- Remote compute (docs/specs/compute-capacity.md 七, lib/host-models.ts): the compute host has the models, so
                the page manages those instead; this computer's own model blocks (.local-only) are hidden. Filled by main.ts. -->
           <section class="block host-models" id="models-host" aria-labelledby="models-host-heading" hidden>
@@ -304,59 +342,9 @@
             <div class="host-info host-info-page" id="models-host-body"></div>
           </section>
 
-          <section class="block local-only" aria-labelledby="hw-heading">
-            <h2 id="hw-heading" data-i18n="hw.title"></h2>
-            <dl class="facts" id="hardware"></dl>
-            <ul class="notes" id="hardware-errors" hidden></ul>
-          </section>
-
-          <section class="block local-only" aria-labelledby="rec-heading">
-            <h2 id="rec-heading" data-i18n="rec.title"></h2>
-            <div id="recommendation"></div>
-          </section>
-
-          <section class="block local-only" aria-labelledby="gpu-heading">
-            <h2 id="gpu-heading" data-i18n="gpu.title"></h2>
-            <p class="block-lede" data-i18n="gpu.lede"></p>
-            <div id="gpu-runtime"></div>
-          </section>
-
-          <section class="block local-only" aria-labelledby="asr-heading">
-            <h2 id="asr-heading" data-i18n="asr.title"></h2>
-            <p class="block-lede" data-i18n="asr.lede"></p>
-            <table class="models">
-              <thead>
-                <tr>
-                  <th scope="col" data-i18n="asr.colModel"></th>
-                  <th scope="col" data-i18n="asr.colSize"></th>
-                  <th scope="col" data-i18n="asr.colSpeed"></th>
-                  <th scope="col" data-i18n="asr.colMemory"></th>
-                  <th scope="col" data-i18n="asr.colLicense"></th>
-                  <th scope="col" data-i18n="asr.colStatus"></th>
-                </tr>
-              </thead>
-              <tbody id="asr-models"></tbody>
-            </table>
-          </section>
-
-          <section class="block" aria-labelledby="furigana-heading">
-            <h2 id="furigana-heading" data-i18n="furigana.title"></h2>
-            <div id="furigana-dictionary"></div>
-          </section>
-
-          <section class="block" aria-labelledby="speakers-heading">
-            <h2 id="speakers-heading" data-i18n="speakers.title"></h2>
-            <div id="speaker-model"></div>
-          </section>
-
-          <section class="block local-only" aria-labelledby="tr-heading">
-            <h2 id="tr-heading" data-i18n="tr.title"></h2>
-            <p class="block-lede" id="tr-source"></p>
-            <ul class="presets" id="tr-presets"></ul>
-          </section>
-
-          <section class="block local-only" aria-labelledby="combo-heading">
-            <h2 id="combo-heading" data-i18n="combo.title"></h2>
+          <!-- 「自己選…」 opens it (M1); 套用 / 尚未套用 / leaving asks, like 語言 and 術語表 (WP2). -->
+          <section class="block local-only combo-block" id="combo-block" aria-labelledby="combo-heading" hidden>
+            <h2 id="combo-heading"><span data-i18n="combo.title"></span> <span class="unapplied" id="combo-unapplied" data-i18n="combo.unapplied" hidden></span></h2>
             <p class="block-lede" data-i18n="combo.lede"></p>
             <form id="combo-form" novalidate>
               <div class="field-row">
@@ -364,22 +352,27 @@
                   <label for="c-fast-model" data-i18n="combo.fastModel"></label>
                   <select id="c-fast-model" name="fast_model"></select>
                   <p class="field-error" data-error-for="fast_model"></p>
+                  <div class="field-checks" data-check-for="fast_model"></div>
                 </div>
                 <div class="field">
                   <label for="c-final-model" data-i18n="combo.finalModel"></label>
                   <select id="c-final-model" name="final_model"></select>
                   <p class="field-error" data-error-for="final_model"></p>
+                  <div class="field-checks" data-check-for="final_model"></div>
                 </div>
               </div>
               <div class="field">
                 <label for="c-device" data-i18n="combo.device"></label>
-                <select id="c-device" name="device">
+                <select id="c-device" name="device" aria-describedby="c-device-help">
                   <option value="auto" data-i18n="combo.deviceAuto"></option>
                   <option value="cpu" data-i18n="combo.deviceCpu"></option>
                   <option value="cuda" data-i18n="combo.deviceCuda"></option>
+                  <!-- WP6: Apple's GPU, experimental; shown only on Apple Silicon (main.ts renderComboOptions). -->
+                  <option value="mps" data-i18n="combo.deviceMps" hidden></option>
                 </select>
-                <p class="field-help" data-i18n="combo.deviceHelp"></p>
+                <p class="field-help" id="c-device-help" data-i18n="combo.deviceHelp"></p>
                 <p class="field-error" data-error-for="device"></p>
+                <div class="field-checks" data-check-for="device"></div>
               </div>
               <div class="field-row">
                 <div class="field">
@@ -387,12 +380,14 @@
                   <select id="c-tr-fast-pick" data-pick-for="translation_fast"></select>
                   <input id="c-tr-fast" name="translation_fast" data-i18n-aria-label="combo.customModelName" data-i18n-placeholder="combo.customModelName" autocomplete="off" spellcheck="false" hidden />
                   <p class="field-error" data-error-for="translation_fast"></p>
+                  <div class="field-checks" data-check-for="translation_fast"></div>
                 </div>
                 <div class="field">
                   <label for="c-tr-final-pick" data-i18n="combo.translationFinal"></label>
                   <select id="c-tr-final-pick" data-pick-for="translation_final"></select>
                   <input id="c-tr-final" name="translation_final" data-i18n-aria-label="combo.customModelName" data-i18n-placeholder="combo.customModelName" autocomplete="off" spellcheck="false" hidden />
                   <p class="field-error" data-error-for="translation_final"></p>
+                  <div class="field-checks" data-check-for="translation_final"></div>
                 </div>
               </div>
 
@@ -404,11 +399,13 @@
                     <label for="c-fast-ct" data-i18n="combo.fastComputeType"></label>
                     <select id="c-fast-ct" name="fast_compute_type"></select>
                     <p class="field-error" data-error-for="fast_compute_type"></p>
+                  <div class="field-checks" data-check-for="fast_compute_type"></div>
                   </div>
                   <div class="field">
                     <label for="c-final-ct" data-i18n="combo.finalComputeType"></label>
                     <select id="c-final-ct" name="final_compute_type"></select>
                     <p class="field-error" data-error-for="final_compute_type"></p>
+                  <div class="field-checks" data-check-for="final_compute_type"></div>
                   </div>
                 </div>
                 <div class="field-row">
@@ -416,11 +413,13 @@
                     <label for="c-fast-threads" data-i18n="combo.fastThreads"></label>
                     <input id="c-fast-threads" name="fast_cpu_threads" inputmode="numeric" data-i18n-placeholder="common.auto" autocomplete="off" />
                     <p class="field-error" data-error-for="fast_cpu_threads"></p>
+                  <div class="field-checks" data-check-for="fast_cpu_threads"></div>
                   </div>
                   <div class="field">
                     <label for="c-final-threads" data-i18n="combo.finalThreads"></label>
                     <input id="c-final-threads" name="final_cpu_threads" inputmode="numeric" data-i18n-placeholder="common.auto" autocomplete="off" />
                     <p class="field-error" data-error-for="final_cpu_threads"></p>
+                  <div class="field-checks" data-check-for="final_cpu_threads"></div>
                   </div>
                 </div>
                 <div class="field">
@@ -437,7 +436,64 @@
                 <button type="button" class="ghost" id="combo-reset" data-i18n="combo.reset"></button>
                 <span class="form-status" id="combo-status" role="status"></span>
               </div>
+              <!-- After applying: a chosen translation model that is not on Ollama yet, with 「現在下載」 (M9). -->
+              <div class="combo-after" id="combo-after" hidden></div>
             </form>
+          </section>
+
+          <!-- This computer in one plain line (M6); the specs fold into 「硬體資訊」, and what it measured
+               in real sessions follows (docs/specs/hardware.md 效能告知與速度校正 ②). -->
+          <section class="block local-only" aria-labelledby="hw-heading">
+            <h2 id="hw-heading" data-i18n="hw.title"></h2>
+            <p class="hw-summary" id="hw-summary"></p>
+            <details class="advanced" id="hw-details">
+              <summary data-i18n="models.hardware"></summary>
+              <dl class="facts" id="hardware"></dl>
+              <ul class="notes" id="hardware-errors" hidden></ul>
+            </details>
+            <h3 class="sub-heading" id="perf-heading" data-i18n="perf.models.title"></h3>
+            <p class="field-help" data-i18n="perf.models.lede"></p>
+            <ul class="perf-measured" id="perf-measured" aria-labelledby="perf-heading"></ul>
+          </section>
+
+          <!-- M4: shown only where it can be used (an NVIDIA card on Windows or Linux). -->
+          <section class="block local-only" id="gpu-block" aria-labelledby="gpu-heading">
+            <h2 id="gpu-heading" data-i18n="gpu.title"></h2>
+            <div id="gpu-runtime"></div>
+          </section>
+
+          <section class="block local-only" aria-labelledby="asr-heading">
+            <h2 id="asr-heading" data-i18n="asr.title"></h2>
+            <p class="block-lede" data-i18n="asr.lede"></p>
+            <table class="models">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="asr.colModel"></th>
+                  <th scope="col" data-i18n="asr.colSize"></th>
+                  <th scope="col" data-i18n="asr.colFit"></th>
+                  <th scope="col" data-i18n="asr.colStatus"></th>
+                </tr>
+              </thead>
+              <tbody id="asr-models"></tbody>
+            </table>
+          </section>
+
+          <section class="block local-only" aria-labelledby="tr-heading">
+            <h2 id="tr-heading" data-i18n="tr.title"></h2>
+            <p class="block-lede" id="tr-source"></p>
+            <!-- The translation service cannot be reached: what to do, right here (M9). -->
+            <div class="tr-guide" id="tr-guide" hidden></div>
+            <ul class="presets" id="tr-presets"></ul>
+          </section>
+
+          <section class="block" aria-labelledby="furigana-heading">
+            <h2 id="furigana-heading" data-i18n="furigana.title"></h2>
+            <div id="furigana-dictionary"></div>
+          </section>
+
+          <section class="block" aria-labelledby="speakers-heading">
+            <h2 id="speakers-heading" data-i18n="speakers.title"></h2>
+            <div id="speaker-model"></div>
           </section>
         </section>
 
@@ -944,6 +1000,8 @@
           <section class="block" id="settings-about" aria-labelledby="about-heading" tabindex="-1">
             <h2 id="about-heading" data-i18n="about.title"></h2>
             <p id="about-version"></p>
+            <!-- macOS builds are a Preview until verified on a real Mac (PLAN 修訂・macOS). -->
+            <p class="about-preview" id="about-preview" data-i18n="perf.preview" hidden></p>
             <p id="about-engine" class="rail-hint"></p>
             <p id="about-license"></p>
             <p class="about-notice" data-i18n="about.notice"></p>
@@ -997,6 +1055,19 @@
         <p class="field-error" id="pair-digits-error" role="alert"></p>
       </form>
       <div class="form-actions" id="pair-actions"></div>
+    </dialog>
+
+    <!-- Before 開始 when the combination was measured too slow here (hardware.md 效能告知 ③): asks, never blocks. -->
+    <dialog class="pair-dialog perf-confirm" id="perf-confirm" aria-labelledby="perf-confirm-title" aria-describedby="perf-confirm-effect">
+      <h2 id="perf-confirm-title" data-i18n="perf.confirm.title"></h2>
+      <ul class="perf-confirm-models" id="perf-confirm-models"></ul>
+      <p id="perf-confirm-effect" data-i18n="perf.confirm.effect"></p>
+      <label class="consent"><input type="checkbox" id="perf-confirm-dont-ask" /><span data-i18n="perf.confirm.dontAsk"></span></label>
+      <div class="form-actions">
+        <button type="button" class="primary" id="perf-confirm-start" data-i18n="perf.confirm.start"></button>
+        <button type="button" class="ghost" id="perf-confirm-recommended" data-i18n="perf.confirm.useRecommended"></button>
+        <button type="button" class="ghost" id="perf-confirm-cancel" data-i18n="perf.confirm.cancel"></button>
+      </div>
     </dialog>
 
     <!-- Leaving the settings page (or closing the window) with 語言 or 術語表 not applied. -->

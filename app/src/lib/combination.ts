@@ -82,3 +82,21 @@ export const NVIDIA_EULA_URL = "https://docs.nvidia.com/cuda/eula/index.html";
 export function canOpenLicenseUrl(url: string | null): boolean {
   return url === NVIDIA_EULA_URL;
 }
+
+/**
+ * The license pages of the translation presets (engine translate/presets.py),
+ * the models page's 「授權條款」 links (M9). The opener permission allows exactly
+ * these (capabilities/main.json; tests/test_release.py checks it against the presets).
+ */
+export const TRANSLATION_LICENSE_URLS: readonly string[] = [
+  "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
+  "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE",
+  "https://huggingface.co/tencent/HY-MT1.5-1.8B/blob/main/License.txt",
+  "https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt",
+  "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+];
+
+/** A translation model's license page can be opened (it is one the opener allows); otherwise its address is shown. */
+export function canOpenTranslationLicense(url: string | null): url is string {
+  return url !== null && TRANSLATION_LICENSE_URLS.includes(url);
+}

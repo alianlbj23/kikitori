@@ -76,7 +76,7 @@ export const COMPUTE_TYPES: readonly ComputeType[] = [
   "bfloat16",
   "float32",
 ];
-export const ASR_DEVICES: readonly AsrDevice[] = ["auto", "cpu", "cuda"];
+export const ASR_DEVICES: readonly AsrDevice[] = ["auto", "cpu", "cuda", "mps"];
 export const CPU_THREADS_RANGE = [1, 256] as const;
 export const MAX_CUDA_DIRS = 16;
 const MAX_PATH_CHARS = 1024;
@@ -117,7 +117,14 @@ export const DEFAULT_SETTINGS: Settings = {
   obs_output: "off",
   compute: DEFAULT_COMPUTE,
   shortcuts: { enabled: true },
-  ui: { dismissed_recommendations: [], locale: "system", auto_save_transcripts: false, gpu_reminder_dismissed: false },
+  ui: {
+    dismissed_recommendations: [],
+    locale: "system",
+    auto_save_transcripts: false,
+    gpu_reminder_dismissed: false,
+    performance_notice_seen: null,
+    performance_confirmed_combo: null,
+  },
 };
 
 /** Recommendation fingerprints are short hex strings (engine `recommendation_fingerprint`). */
@@ -228,6 +235,8 @@ export function uiStateFromSettings(ui: unknown, warn: Warn): UiState {
     locale: localeFromUi(o.locale, warn),
     auto_save_transcripts: pickBool(o, "auto_save_transcripts", false, warn, "ui."),
     gpu_reminder_dismissed: pickBool(o, "gpu_reminder_dismissed", false, warn, "ui."),
+    performance_notice_seen: pickNullableStr(o, "performance_notice_seen", warn, "ui."),
+    performance_confirmed_combo: pickNullableStr(o, "performance_confirmed_combo", warn, "ui."),
   };
 }
 

@@ -262,9 +262,21 @@ pub struct DownloadProgressPayload {
     /// checked string so a kind added by a newer engine is still forwarded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Why a download failed (v0.5 WP3, `engine/download_errors.py`): `network`,
+    /// `integrity`, `disk_full`, `cancelled` or `other`; null otherwise. A checked
+    /// identifier, forwarded as is so a code added later still reaches the UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
-const MAX_KIND_CHARS: usize = 32;
+const MAX_IDENTIFIER_CHARS: usize = 32;
+
+/// A short lowercase identifier (`kind`, `code`): nothing else is forwarded to the webview.
+fn is_identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_IDENTIFIER_CHARS
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
 
 /// `remote` event (T13 contract in docs/specs/remote-compute.md): pairing
 /// progress or the compute-host server's state; compute-capacity.md 七、八 add
@@ -595,12 +607,17 @@ fn parse_event(mut obj: Map<String, Value>) -> Result<EngineEvent, ParseError> {
                 check_len("download_progress.error", e, MAX_TEXT_CHARS)?;
             }
             if let Some(k) = &p.kind
-                && (k.is_empty()
-                    || k.len() > MAX_KIND_CHARS
-                    || !k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+                && !is_identifier(k)
             {
                 return Err(shape(format!(
                     "download_progress.kind is not an identifier: {k:?}"
+                )));
+            }
+            if let Some(c) = &p.code
+                && !is_identifier(c)
+            {
+                return Err(shape(format!(
+                    "download_progress.code is not an identifier: {c:?}"
                 )));
             }
             EngineEvent::DownloadProgress(p)
@@ -1764,6 +1781,30 @@ mod tests {
             parse(&remote_line(json!({"kind": "server", "listening": "yes"}))),
             Err(ParseError::Shape(_))
         ));
+    }
+
+    #[test]
+    fn download_progress_code() {
+        let got = parse(r#"{"event":"download_progress","data":{"model":"small","kind":"asr","downloaded_bytes":0,"total_bytes":10,"state":"error","error":"ModelDownloadError: x","code":"network"}}"#)
+            .unwrap()
+            .unwrap();
+        let Incoming::Event(EngineEvent::DownloadProgress(p)) = got else {
+            panic!("expected download_progress");
+        };
+        assert_eq!(p.code.as_deref(), Some("network"));
+        assert_eq!(serde_json::to_value(&p).unwrap()["code"], json!("network"));
+        // null (progress, done) and older engines without the field: not forwarded at all.
+        let got = parse(r#"{"event":"download_progress","data":{"model":"small","downloaded_bytes":0,"total_bytes":10,"state":"downloading","error":null,"code":null}}"#)
+            .unwrap()
+            .unwrap();
+        let Incoming::Event(EngineEvent::DownloadProgress(p)) = got else {
+            panic!("expected download_progress");
+        };
+        assert_eq!(p.code, None);
+        for bad in [json!(""), json!("Network"), json!("<b>"), json!(1)] {
+            let line = json!({"event": "download_progress", "data": {"model": "small", "downloaded_bytes": 0, "total_bytes": 0, "state": "error", "error": null, "code": bad}});
+            assert!(parse(&line.to_string()).is_err(), "{bad}");
+        }
     }
 
     #[test]

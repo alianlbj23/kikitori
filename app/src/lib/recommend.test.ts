@@ -15,14 +15,17 @@ import {
   missingModelsView,
   missingNoticeMode,
   missingShownByStartPanel,
+  changesText,
   offerText,
+  recommendationChanges,
   runFirstRun,
   shouldOfferRecommendation,
+  undoPatch,
   type FirstRunDeps,
 } from "./recommend";
 import { setLocale } from "./i18n";
 import { resolveText } from "./notices";
-import { DEFAULT_SETTINGS, parseAppliedRecommendation } from "./settings";
+import { DEFAULT_SETTINGS, parseAppliedRecommendation, parseSettingsResult } from "./settings";
 import engine from "./testdata/engine-fake-nvidia.json";
 import type { AsrModel, DownloadProgressEvent, HardwareReport, Recommendation } from "./types";
 import { parseHardware, parseModels, parseRecommendationPreview } from "./validate";
@@ -174,6 +177,14 @@ describe("first-run flow", () => {
     expect(d.apply).toHaveBeenCalledTimes(1);
   });
 
+  it("stops after detection when the caller shows the first card first (a new Mac)", async () => {
+    const d = deps({ defer: () => true });
+    const outcome = await runFirstRun(d, DEFAULT_SETTINGS);
+    expect(outcome.kind).toBe("deferred");
+    if (outcome.kind === "deferred") expect(outcome.report.hardware.gpus[0]?.name).toContain("RTX 5070");
+    expect(d.apply).not.toHaveBeenCalled();
+  });
+
   it("does not override a combination the user saved while detection ran", async () => {
     let chose = false;
     const d = deps({
@@ -205,6 +216,38 @@ describe("recommendation banner", () => {
     expect(p.differs).toBe(true);
     expect(shouldOfferRecommendation(p, [])).toBe(true);
     expect(offerText(p)).toBe("有更適合這台電腦的組合：即時 base、完整 small（CPU），翻譯 qwen3.5:4b。");
+  });
+
+  it("names only what would change (M5)", () => {
+    const p = preview();
+    const settings = parseSettingsResult(engine["settings.get"]).settings;
+    // The fake engine's case: auto → CPU; precision and threads are not worth a word.
+    expect(recommendationChanges(p.patch, settings).map((c) => [c.field, c.from, c.to])).toEqual([["device", "自動", "CPU"]]);
+    expect(offerText(p, settings)).toBe("有更適合這台電腦的組合：運算：自動 → CPU；其餘不變。");
+    const models = { ...settings, asr: { ...settings.asr, final_model: "base" }, translation: { ...settings.translation, final_model: "" } };
+    expect(changesText(recommendationChanges(p.patch, models))).toBe(
+      "完整字幕：base → small；運算：自動 → CPU；完整翻譯模型：（不翻譯） → qwen3.5:4b；其餘不變",
+    );
+  });
+
+  it("is not offered when only the precision or the threads differ", () => {
+    const p = preview();
+    const settings = parseSettingsResult(engine["settings.get"]).settings;
+    const same = { ...settings, asr: { ...settings.asr, device: "cpu" as const } };
+    expect(recommendationChanges(p.patch, same)).toEqual([]);
+    expect(shouldOfferRecommendation(p, [], false, same)).toBe(false);
+    expect(shouldOfferRecommendation(p, [], false, settings)).toBe(true);
+  });
+
+  it("can undo an applied recommendation with the values from before", () => {
+    const settings = parseSettingsResult(engine["settings.get"]).settings;
+    const applied = { asr: { fast_model: "small", device: "cuda", fast_cpu_threads: null }, translation: { final_model: "qwen3.5:9b" } };
+    expect(undoPatch(applied, settings)).toEqual({
+      asr: { fast_model: "base", device: "auto", fast_cpu_threads: null },
+      translation: { final_model: "qwen3.5:4b" },
+    });
+    expect(undoPatch(null, settings)).toBeNull();
+    expect(undoPatch({ ui: { x: 1 } }, settings)).toBeNull();
   });
 
   it("is hidden once applied (differs = false) or when there is no preview", () => {
@@ -242,6 +285,7 @@ describe("missing models", () => {
     total_bytes: total,
     state,
     error: state === "error" ? "timed out" : null,
+    code: null,
   });
 
   it("lists exactly the chosen models that are not downloaded, once each", () => {
@@ -266,7 +310,7 @@ describe("missing models", () => {
     list.push({ ...list[0]!, id: "medium", downloaded: false });
     const offer = missingModelsView(required, list, new Map());
     expect(offer.state).toBe("offer");
-    expect(offer.text).toBe("還需要下載 large-v3-turbo、medium（共約 3.1 GB）才能開始。");
+    expect(offer.text).toBe("還需要下載 large-v3-turbo、medium（共約 3.1\u00A0GB）才能開始。");
 
     const downloading = missingModelsView(
       required,
@@ -278,7 +322,7 @@ describe("missing models", () => {
 
     const failed = missingModelsView(required, list, new Map([["medium", progress("medium", "error")]]));
     expect(failed.state).toBe("failed");
-    expect(failed.text).toContain("medium 下載失敗：timed out");
+    expect(failed.text).toContain("medium 下載失敗：網路中斷");
 
     const done = missingModelsView(
       required,

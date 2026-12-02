@@ -507,6 +507,9 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 ```
 
 `asr[*].speed` 由引擎（`HardwareService.models_list`）加上：這台實際跑過的速度，見「效能告知與速度校正」。
+`asr[*].fit`／`fit_as_fast`（v0.5 WP3）：只看記憶體的 `ok`／`tight`／`over`，與運算主機 `HostInfo` 同一套公式（`remote/capacity.py` 的
+`combined_need_mb`＋`available_mb`＋`fit_for`：這個模型當完整／即時模型、搭配目前設定的另一路；CUDA 扣掉同卡上的本機翻譯模型）；
+不在 registry 的模型或不知道可用量時 null。介面的「記憶體夠／吃緊／不夠」標籤用它，與速度標籤分開。
 `translation.models` 為 translate 預設組與伺服器上已安裝模型的聯集；`installed` 在伺服器連不上時為 null；不認得的模型 `known=false`、授權欄位為 null。
 `label` 是模型名稱（不含任何語言的說明）；`models.pull_translation` 完成後引擎清掉偵測快取，下一次 `models.list` 的 `installed` 就會是 true。
 
@@ -657,8 +660,13 @@ GPU 執行環境實裝：下載 567,544,208 bytes 約 60 s、SHA-256 相符，�
 |---|---|---|
 | true | ok | 「順暢（實測）」 |
 | true | tight | 「可能跟不上（實測）」 |
-| true | over | 「跟不上（實測）」＋選中時一行原因 |
-| false | null | 只顯示記憶體：`fit` ok／tight／over →「記憶體夠」「記憶體吃緊」「記憶體不夠」；CPU 時可加小字「估計每句約 {sec} 秒」（必須有「估計」二字）；另加「尚未實測」 |
+| true | over | 「太慢（實測）」＋選中時一行原因 |
+| false | null | 只顯示記憶體：`fit` ok／tight／over →「記憶體夠」「記憶體吃緊」「記憶體不夠」；CPU 時可加小字「估計每句約 {sec} 秒」（必須有「估計」二字）；另加「還沒測過」 |
+
+WP3 實作（`app/src/lib/perf.ts`）：模型頁的表格與運算主機「還沒下載的模型」用上表；**選單**（運算主機的辨識模型）只標
+「建議」與問題「⚠ 可能吃緊」「⚠ 超出負荷」（記憶體 `fit` 或完整模型的實測速度），沒問題的模型不加字（M13）。
+首次卡片多一種結論：推薦的完整模型實測 `tight` →「可以用，但會慢一點」。開始前確認只看**實測**太慢的模型（完整或即時模型，
+各列一行），估計值不跳確認（只在模型頁標「估計」）。
 
 - 「建議」標籤照舊（`recommended_for`）；記憶體與速度是兩個獨立標籤，不合併成一個「跑得動」。
 

@@ -47,7 +47,9 @@ import type {
   UpdateDownloadEvent,
   UpdateInfo,
 } from "./types";
+import { isDownloadErrorCode } from "./download-error";
 import { parseEngineMessages } from "./messages";
+import { parseModelSpeed, parseSpeedRecords, type SpeedFit } from "./perf";
 import { validRuby, type RubySpan } from "./ruby";
 import { parseOverlayStatus } from "./session-health";
 
@@ -228,6 +230,8 @@ export function parseDownloadProgress(v: unknown): DownloadProgressEvent {
         ? "downloading"
         : oneOf(o, "state", p, ["downloading", "done", "error"] as const),
     error: optStr(o, "error", p),
+    // Unknown codes (a newer engine) read as none: the message decides then (lib/download-error.ts).
+    code: o.state === "error" && isDownloadErrorCode(o.code) ? o.code : null,
   };
 }
 
@@ -617,6 +621,7 @@ function parseHardwareInfo(v: unknown, hp: string): HardwareInfo {
       physical_cores: optUint(cpu, "physical_cores", `${hp}.cpu`),
       logical_cores: optUint(cpu, "logical_cores", `${hp}.cpu`),
       architecture: optStr(cpu, "architecture", `${hp}.cpu`),
+      performance_cores: optUint(cpu, "performance_cores", `${hp}.cpu`),
     },
     cpu_count: optUint(h, "cpu_count", hp),
     memory: {
@@ -644,7 +649,15 @@ export function parseHardware(v: unknown): HardwareReport {
   return {
     hardware: parseHardwareInfo(o.hardware, `${p}.hardware`),
     recommendation: parseRecommendation(o.recommendation, `${p}.recommendation`),
+    speed: parseSpeedRecords(o.speed),
   };
+}
+
+const SPEED_FITS: readonly SpeedFit[] = ["ok", "tight", "over"];
+
+/** Memory fit of `models.list`; anything else (or an older engine) reads as unknown. */
+function optFit(o: Obj, key: string): SpeedFit | null {
+  return (SPEED_FITS as readonly unknown[]).includes(o[key]) ? (o[key] as SpeedFit) : null;
 }
 
 function parseAsrModel(v: unknown, path: string): AsrModel {
@@ -662,6 +675,9 @@ function parseAsrModel(v: unknown, path: string): AsrModel {
     recommended_for: roles(o.recommended_for),
     // Older engines do not report it.
     disk_bytes: optUint(o, "disk_bytes", path),
+    speed: parseModelSpeed(o.speed),
+    fit: optFit(o, "fit"),
+    fit_as_fast: optFit(o, "fit_as_fast"),
   };
 }
 

@@ -30,6 +30,10 @@ from kikitori.capture.types import AudioSource, DeviceKind
 from kikitori.config import Settings, SettingsError, check_interpret_languages
 from kikitori.engine import protocol as p
 from kikitori.engine.deferred import Deferred, DeferredRunner
+from kikitori.engine.download_errors import (
+    DownloadErrorCode,
+    classify_download_error,
+)
 from kikitori.engine.events import (  # noqa: F401 - 測試從這裡取用
     METRICS_JOIN_TIMEOUT,
     SpeedRecorder,
@@ -125,6 +129,15 @@ PREVIEW_LANGUAGE_PARAMS = (
 
 DownloadKind = Literal["asr", "gpu_runtime", "translation", "furigana", "speaker"]
 """`download_progress` 的 `kind`。"""
+DOWNLOAD_KINDS: tuple[DownloadKind, ...] = (
+    "asr",
+    "gpu_runtime",
+    "translation",
+    "furigana",
+    "speaker",
+)
+MAX_CANCEL_MODEL_CHARS = 200
+"""`models.cancel_download` 的 `model` 上限：翻譯模型名稱最長 200 字（與 Rust 端相同）。"""
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +304,7 @@ class EngineServer:
             "models.validate": self._models_validate,
             "models.pull_translation": self._models_pull_translation,
             "models.delete": self._models_delete,
+            "models.cancel_download": self._models_cancel_download,
             "languages.list": self._languages_list,
             "devices.list": self._devices_list,
             "settings.get": self._settings_get,
@@ -1032,6 +1046,44 @@ class EngineServer:
         logger.info("deleted ASR model %s (%d bytes)", model, freed)
         return {"model": model, "freed_bytes": freed}
 
+    def _models_cancel_download(self, params: dict[str, Any]) -> Mapping[str, Any]:
+        """取消進行中的下載（ASR 模型、GPU 執行環境、翻譯模型、振假名辭典、說話者模型）。
+
+        只設定該下載的取消旗標（與 `engine.shutdown` 相同的機制）；下載執行緒在下一個
+        區塊前停止，最後送 `download_progress` `state: error`、`code: cancelled`。已下載的部分
+        視各下載保留（ASR 的 `.part` 可續傳）。沒有在下載時回 `cancelled: false`，不是錯誤：
+        UI 按下取消時下載可能剛好結束。`kind` 省略時取消所有同名的下載。
+        """
+        p.reject_unknown_params(params, ("model", "kind"))
+        model = params.get("model")
+        if (
+            not isinstance(model, str)
+            or not model
+            or len(model) > MAX_CANCEL_MODEL_CHARS
+        ):
+            raise p.ProtocolError(
+                p.INVALID_PARAMS,
+                f"model must be a non-empty string of at most {MAX_CANCEL_MODEL_CHARS} "
+                f"characters, got {str(model)[:MAX_CANCEL_MODEL_CHARS]!r}",
+            )
+        kind = params.get("kind")
+        if kind is not None and kind not in DOWNLOAD_KINDS:
+            raise p.ProtocolError(
+                p.INVALID_PARAMS,
+                f"kind must be one of {list(DOWNLOAD_KINDS)}, got {kind!r}",
+            )
+        with self._downloads_lock:
+            matches = [
+                d
+                for (k, m), d in self._downloads.items()
+                if m == model and (kind is None or k == kind)
+            ]
+            for download in matches:
+                download.cancel.set()
+        if matches:
+            logger.info("cancelling the download of %s", model)
+        return {"model": model, "cancelled": bool(matches)}
+
     def _model_users(self, model: str) -> list[str]:
         """正在使用這個 ASR 模型的 session 與下載（給錯誤訊息用）。"""
         users: list[str] = []
@@ -1126,7 +1178,13 @@ class EngineServer:
                 # 轉給另一台電腦的進度：失敗不能中斷這台的下載
                 logger.exception("cannot relay the progress of %s", download.model)
 
-        def send(downloaded: int, size: int, state: str, error: str | None) -> None:
+        def send(
+            downloaded: int,
+            size: int,
+            state: str,
+            error: str | None,
+            code: DownloadErrorCode | None = None,
+        ) -> None:
             tell(downloaded, size, state, error)
             self._send_event(
                 "download_progress",
@@ -1137,6 +1195,8 @@ class EngineServer:
                     "total_bytes": size,
                     "state": state,
                     "error": error,
+                    # 失敗的種類（download_errors.py）：介面依它說下一步，原文只進診斷資訊
+                    "code": code,
                 },
             )
 
@@ -1153,26 +1213,33 @@ class EngineServer:
 
         # 最後的 done／error 在撤銷登記之後才送：UI 收到 done 就可能立刻 models.delete，
         # 登記還在時會被誤判成「下載中」而得到 model_in_use。
-        final: tuple[str, str | None] | None = None
+        final: tuple[str, str | None, DownloadErrorCode | None] | None = None
         try:
             send(0, expected_total, "downloading", None)
             job(progress, download.cancel)
-            final = ("done", None)
+            final = ("done", None, None)
             logger.info("%s downloaded", download.model)
         except ChannelClosedError:
             logger.error("download of %s: protocol output closed", download.model)
             tell(0, total, "error", "the engine's output was closed")
         except Exception as exc:
-            logger.exception("download of %s failed", download.model)
-            final = ("error", f"{type(exc).__name__}: {exc}")
+            code = classify_download_error(exc, cancelled=download.cancel.is_set())
+            if code == "cancelled":
+                # 使用者取消或引擎結束：不是錯誤，不附 traceback
+                logger.info("download of %s cancelled", download.model)
+            else:
+                # 訊息保持「download of X failed」：介面以這個樣式辨認已由 download_progress
+                # 回報的錯誤（app/src/lib/notices.ts REPORTED_ENGINE_LOGS），代碼只在事件裡
+                logger.exception("download of %s failed", download.model)
+            final = ("error", f"{type(exc).__name__}: {exc}", code)
         finally:
             with self._downloads_lock:
                 self._downloads.pop((download.kind, download.model), None)
         if final is None:
             return
-        state, error = final
+        state, error, code = final
         try:
-            send(total if state == "done" else 0, total, state, error)
+            send(total if state == "done" else 0, total, state, error, code)
         except ChannelClosedError:
             logger.error(
                 "cannot report the %s of %s: protocol output closed",

@@ -10,6 +10,7 @@ fn main() {
             "models_validate",
             "models_pull_translation",
             "models_delete",
+            "models_cancel_download",
             "languages_list",
             "devices_list",
             "settings_get",

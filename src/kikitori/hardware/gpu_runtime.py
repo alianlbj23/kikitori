@@ -27,7 +27,7 @@ from kikitori.asr.cache import default_cache_dir
 from kikitori.asr.download import (
     DownloadCancelledError,
     Fetcher,
-    ModelDownloadError,
+    InsufficientDiskSpaceError,
     ProgressCallback,
     download_file,
     validate_url,
@@ -355,7 +355,7 @@ def install_gpu_runtime(
 
     Raises:
         GpuRuntimeError: 平台不支援、wheel 內容不符、解壓失敗。
-        ModelDownloadError: 網路、HTTP、大小不符、磁碟空間不足。
+        ModelDownloadError: 網路、HTTP、大小不符；磁碟空間不足時是子類別 InsufficientDiskSpaceError。
         ModelIntegrityError: wheel 的 SHA-256 不符（`.part` 已刪除）。
         DownloadCancelledError: 被取消。
         ValueError: 參數不合法。
@@ -392,7 +392,7 @@ def install_gpu_runtime(
         need += wheel.size - (part.stat().st_size if part.exists() else 0)
     free = shutil.disk_usage(downloads).free
     if free < need:
-        raise ModelDownloadError(
+        raise InsufficientDiskSpaceError(
             f"not enough disk space in {root}: need {need} bytes, have {free}"
         )
 

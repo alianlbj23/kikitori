@@ -40,13 +40,13 @@ function host(over: Partial<HostInfo> = {}): HostInfo {
     },
     recommended: { fast: "large-v3-turbo", final: "large-v3" },
     models: [
-      { id: "large-v3-turbo", downloaded: true, need_mb: 1600, fit: "ok", fit_as_fast: "ok" },
-      { id: "large-v3", downloaded: true, need_mb: 3000, fit: "ok", fit_as_fast: "ok" },
-      { id: "kotoba", downloaded: true, need_mb: 1500, fit: "ok", fit_as_fast: "tight" },
-      { id: "big", downloaded: true, need_mb: 4900, fit: "tight", fit_as_fast: null },
-      { id: "huge", downloaded: true, need_mb: 9000, fit: "over", fit_as_fast: "over" },
-      { id: "small", downloaded: false, need_mb: 600, fit: "ok", fit_as_fast: "ok" },
-      { id: "heavy", downloaded: false, need_mb: 7000, fit: "over", fit_as_fast: "over" },
+      { id: "large-v3-turbo", downloaded: true, need_mb: 1600, fit: "ok", fit_as_fast: "ok", speed: null },
+      { id: "large-v3", downloaded: true, need_mb: 3000, fit: "ok", fit_as_fast: "ok", speed: null },
+      { id: "kotoba", downloaded: true, need_mb: 1500, fit: "ok", fit_as_fast: "tight", speed: null },
+      { id: "big", downloaded: true, need_mb: 4900, fit: "tight", fit_as_fast: null, speed: null },
+      { id: "huge", downloaded: true, need_mb: 9000, fit: "over", fit_as_fast: "over", speed: null },
+      { id: "small", downloaded: false, need_mb: 600, fit: "ok", fit_as_fast: "ok", speed: null },
+      { id: "heavy", downloaded: false, need_mb: 7000, fit: "over", fit_as_fast: "over", speed: null },
     ],
     translation_model: "qwen3.5:9b",
     translation_models: ["qwen3.5:4b", "qwen3.5:9b"],
@@ -100,24 +100,49 @@ describe("recognition menus", () => {
   it("lists the downloaded models labelled 建議 and fit, 超出負荷 marked but selectable", () => {
     const options = hostSlotOptions(host(), "final");
     expect(options.map((o) => o.value)).toEqual(["large-v3-turbo", "large-v3", "kotoba", "big", "huge"]);
+    // M13: only 建議 and problems are named; a model that fits says nothing.
     expect(options.map((o) => o.label)).toEqual([
-      "large-v3-turbo（跑得動）",
-      "large-v3（建議・跑得動）",
-      "kotoba（跑得動）",
-      "big（可能吃緊）",
-      "⚠ huge（超出負荷）",
+      "large-v3-turbo",
+      "large-v3（建議）",
+      "kotoba",
+      "big（⚠ 可能吃緊）",
+      "huge（⚠ 超出負荷）",
     ]);
     expect(options.map((o) => o.fit)).toEqual(["ok", "ok", "ok", "tight", "over"]);
     const fast = hostSlotOptions(host(), "fast");
     expect(fast.map((o) => o.label)).toEqual([
-      "large-v3-turbo（建議・跑得動）",
-      "large-v3（跑得動）",
-      "kotoba（可能吃緊）",
-      "big（無法判斷負荷）",
-      "⚠ huge（超出負荷）",
+      "large-v3-turbo（建議）",
+      "large-v3",
+      "kotoba（⚠ 可能吃緊）",
+      "big",
+      "huge（⚠ 超出負荷）",
     ]);
     expect(fast.map((o) => o.fit)).toEqual(["ok", "ok", "tight", null, "over"]);
     expect(hostSlotOptions(olderHost(), "fast").every((o) => o.fit === null)).toBe(true);
+  });
+
+  it("marks a final model the compute host measured as too slow, whatever its memory", () => {
+    const measured = (fit: "ok" | "tight" | "over") => ({
+      measured: true,
+      device: "cuda",
+      compute_type: "float16",
+      speed_fit: fit,
+      rtf: 0.5,
+      final_busy: 0.5,
+      sessions: 2,
+      measured_at: "2026-12-02T08:00:00+00:00",
+      estimated_cpu_latency_ms: null,
+    });
+    const slow = host({
+      models: host().models.map((m) =>
+        m.id === "large-v3-turbo" ? { ...m, speed: measured("over") } : m.id === "kotoba" ? { ...m, speed: measured("ok") } : m,
+      ),
+    });
+    const final = hostSlotOptions(slow, "final");
+    expect(final.find((o) => o.value === "large-v3-turbo")?.label).toBe("large-v3-turbo（⚠ 超出負荷）");
+    expect(final.find((o) => o.value === "kotoba")?.label).toBe("kotoba");
+    // The measurement is of the final pass: the real-time menu keeps to the memory report.
+    expect(hostSlotOptions(slow, "fast").find((o) => o.value === "large-v3-turbo")?.label).toBe("large-v3-turbo（建議）");
   });
 
   it("keeps a current model the compute host no longer lists as downloaded", () => {
@@ -208,6 +233,11 @@ describe("downloads on the compute host", () => {
       ["heavy", "需要 6.8 GB", "超出負荷", true],
     ]);
     expect(rows[1]?.progress?.downloaded_bytes).toBe(50);
+    // Memory and speed as two labels; an unmeasured model never reads as smooth.
+    expect(rows.map((r) => r.tags.map((x) => x.text))).toEqual([
+      ["記憶體夠", "還沒測過"],
+      ["記憶體不夠", "還沒測過"],
+    ]);
   });
 
   it("follows the progress events and forgets a finished download", () => {

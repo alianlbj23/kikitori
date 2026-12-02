@@ -23,6 +23,9 @@ export function formatTimecode(samples: number, rate = SAMPLE_RATE): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** Between a number and its unit, so the two never break apart. */
+export const NBSP = "\u00A0";
+
 export function formatBytes(bytes: number | null): string {
   if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return t("common.unknown");
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -33,7 +36,8 @@ export function formatBytes(bytes: number | null): string {
     unit++;
   }
   const digits = unit === 0 || value >= 100 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[unit]}`;
+  // No-break space: 「4.2 MB」 never wraps between the number and its unit (M7).
+  return `${value.toFixed(digits)}${NBSP}${units[unit]}`;
 }
 
 export function percent(done: number, total: number): number {
@@ -140,7 +144,28 @@ const STATUS_CODE: Readonly<Record<string, StringKey>> = {
   remote_model_not_downloaded: "status.code.remote_model_not_downloaded",
   remote_error: "status.code.remote_error",
   remote_identity_error: "status.code.remote_identity_error",
+  // macOS permissions (docs/specs/capture.md 權限被拒); permission_denied cannot tell which one.
+  screen_recording_permission_denied: "status.code.screen_recording_permission_denied",
+  microphone_permission_denied: "status.code.microphone_permission_denied",
 };
+
+/**
+ * macOS「系統設定 → 隱私權與安全性」 panes, the same table as the engine's
+ * `capture.errors.MACOS_PRIVACY_SETTINGS_URLS`; the main window's opener allows
+ * exactly these (`src-tauri/capabilities/main.json`).
+ */
+export const MACOS_PRIVACY_SETTINGS_URLS = {
+  microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+  screen_recording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+  local_network: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+} as const;
+
+/** The pane for a permission error's 「打開系統設定」 button; null when there is no button. */
+export function privacySettingsUrl(code: string | null): string | null {
+  if (code === "screen_recording_permission_denied") return MACOS_PRIVACY_SETTINGS_URLS.screen_recording;
+  if (code === "microphone_permission_denied") return MACOS_PRIVACY_SETTINGS_URLS.microphone;
+  return null;
+}
 
 /** Explanation for a `status: error` event, preferring our wording over raw detail. */
 export function describeStatusError(code: string | null, detail: string | null): string {
@@ -154,8 +179,8 @@ export function describeStatusError(code: string | null, detail: string | null):
 /** Memory reported in MiB (nvidia-smi, model tables) as GB with one decimal. */
 export function formatMiB(mb: number | null): string {
   if (mb === null || !Number.isFinite(mb) || mb < 0) return t("common.unknown");
-  if (mb < 1024) return `${Math.round(mb)} MB`;
-  return `${(mb / 1024).toFixed(1)} GB`;
+  if (mb < 1024) return `${Math.round(mb)}${NBSP}MB`;
+  return `${(mb / 1024).toFixed(1)}${NBSP}GB`;
 }
 
 const TIER: Readonly<Record<string, StringKey>> = {

@@ -17,6 +17,7 @@ from kikitori.asr import download as download_module
 from kikitori.asr.download import (
     MARKER_NAME,
     DownloadCancelledError,
+    InsufficientDiskSpaceError,
     ModelDownloadError,
     ModelIntegrityError,
     UnsafeModelPathError,
@@ -357,9 +358,11 @@ class FakeFetcherDownloadTest(unittest.TestCase):
         usage = mock.Mock(free=3)
         with (
             mock.patch("kikitori.asr.download.shutil.disk_usage", return_value=usage),
-            self.assertRaisesRegex(ModelDownloadError, "disk space"),
+            self.assertRaisesRegex(InsufficientDiskSpaceError, "disk space"),
         ):
             download_model(self.spec, self.cache, fetcher=_FakeFetcher({}))
+        # 引擎依這個類別回報 disk_full；仍是 ModelDownloadError，舊的呼叫端照常處理
+        self.assertTrue(issubclass(InsufficientDiskSpaceError, ModelDownloadError))
 
     def test_invalid_arguments(self) -> None:
         with self.assertRaises(ValueError):

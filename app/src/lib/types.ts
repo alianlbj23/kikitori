@@ -8,7 +8,9 @@
  */
 
 import type { UiLocalePreference } from "./i18n";
+import type { DownloadErrorCode } from "./download-error";
 import type { EngineMessage } from "./messages";
+import type { ModelSpeed, SpeedFit, SpeedRecord } from "./perf";
 import type { ComputeSettings } from "./remote";
 import type { RubySpan } from "./ruby";
 import type { OverlayStatus } from "./session-health";
@@ -129,6 +131,11 @@ export interface DownloadProgressEvent {
   total_bytes: number;
   state: DownloadState;
   error: string | null;
+  /**
+   * Why it failed (`state: "error"`; engine/download_errors.py); null otherwise
+   * and from older engines (lib/download-error.ts guesses from `error` then).
+   */
+  code: DownloadErrorCode | null;
 }
 
 export type LogLevel = "debug" | "info" | "warning" | "error";
@@ -270,6 +277,8 @@ export interface CpuInfo {
   physical_cores: number | null;
   logical_cores: number | null;
   architecture: string | null;
+  /** Apple Silicon's performance cores (`sysctl hw.perflevel0.physicalcpu`); null elsewhere. */
+  performance_cores: number | null;
 }
 
 /** cuBLAS 12 availability for GPU speech recognition. */
@@ -306,7 +315,8 @@ export interface HardwareInfo {
   errors: string[];
 }
 
-export type AsrDevice = "auto" | "cpu" | "cuda";
+/** `mps`: Apple's GPU through Metal (experimental, Apple Silicon only). */
+export type AsrDevice = "auto" | "cpu" | "cuda" | "mps";
 
 /** One ASR path of a recommended combination (docs/specs/hardware.md). */
 export interface AsrChoice {
@@ -344,6 +354,8 @@ export type TranslationStatus = "recommended" | "remote" | "not_needed" | "unsup
 export interface HardwareReport {
   hardware: HardwareInfo;
   recommendation: Recommendation;
+  /** What this computer measured in real sessions (`speed.json`, lib/perf.ts); empty from older engines. */
+  speed: SpeedRecord[];
 }
 
 export type ModelRole = "fast" | "final";
@@ -363,6 +375,12 @@ export interface AsrModel {
   recommended_for: ModelRole[];
   /** Space the downloaded model takes on disk (F7); null when not downloaded or unknown. */
   disk_bytes: number | null;
+  /** Measured speed on this computer (lib/perf.ts); null from older engines (shown as not measured). */
+  speed: ModelSpeed | null;
+  /** Memory as the final model next to the current real-time model; null when it cannot be judged. */
+  fit: SpeedFit | null;
+  /** Memory as the real-time model next to the current final model. */
+  fit_as_fast: SpeedFit | null;
 }
 
 /** `models.delete` result. */
@@ -563,6 +581,10 @@ export interface UiState {
   auto_save_transcripts: boolean;
   /** "Don't remind me" on the startup reminder to download the GPU acceleration component. */
   gpu_reminder_dismissed: boolean;
+  /** The app version that showed the first card on a Mac (lib/perf.ts); null = not shown yet. */
+  performance_notice_seen: string | null;
+  /** 「這個組合不要再問」 before 開始: the combination (lib/perf.ts comboKey) the user confirmed. */
+  performance_confirmed_combo: string | null;
 }
 
 /** `settings.preview_recommendation`: what applying would write, without saving. */

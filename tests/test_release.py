@@ -680,8 +680,10 @@ class RepoConfigTest(unittest.TestCase):
         self.assertNotIn("entitlements", mac)
 
     def test_opener_allows_only_the_known_urls(self) -> None:
-        # 主視窗只能打開這些網址；macOS 三個隱私設定頁與引擎的錯誤碼對應表一致。
+        # 主視窗只能打開這些網址；macOS 三個隱私設定頁與引擎的錯誤碼對應表一致，翻譯模型的
+        # 授權條款頁與 translate.presets 一致（模型頁的「授權條款」連結，WP3 M9）。
         from kikitori.capture.errors import MACOS_PRIVACY_SETTINGS_URLS
+        from kikitori.translate.presets import PRESETS
 
         cap = json.loads(
             (ROOT / "app" / "src-tauri" / "capabilities" / "main.json").read_text(
@@ -703,6 +705,7 @@ class RepoConfigTest(unittest.TestCase):
                 "https://docs.nvidia.com/cuda/eula/index.html",
                 "https://ollama.com/download",
                 *MACOS_PRIVACY_SETTINGS_URLS.values(),
+                *(p.license_url for p in PRESETS.values() if p.license_url),
             },
         )
         self.assertIn("allow-shortcuts-set-enabled", cap["permissions"])

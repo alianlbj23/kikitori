@@ -371,6 +371,8 @@ describe("parseSettingsResult", () => {
       locale: "system",
       auto_save_transcripts: false,
       gpu_reminder_dismissed: false,
+      performance_notice_seen: null,
+      performance_confirmed_combo: null,
     });
     expect(parseSettingsResult({ settings: { ui: { gpu_reminder_dismissed: true } } }).settings.ui.gpu_reminder_dismissed).toBe(true);
     const badGpu = parseSettingsResult({ settings: { ui: { gpu_reminder_dismissed: "yes" } } });

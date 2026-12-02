@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from kikitori.asr.registry import MODELS
 from kikitori.config import Settings
 from kikitori.engine.services import HardwareProvider, ModelCatalog
 from kikitori.hardware import (
@@ -28,7 +29,14 @@ from kikitori.hardware import (
 )
 from kikitori.hardware.speed import SpeedStore, model_speed
 from kikitori.pipeline.types import Mode
-from kikitori.remote.capacity import final_compute_type, resolve_device
+from kikitori.remote.capacity import (
+    available_mb,
+    combined_need_mb,
+    final_compute_type,
+    fit_for,
+    local_translation_mb,
+    resolve_device,
+)
 from kikitori.translate.presets import PRESETS, normalize_model_name
 
 TRANSLATION_BYTES_PER_GB = 1000**3
@@ -286,8 +294,27 @@ class HardwareService:
         # 每個辨識模型在這台會用的裝置與精度上「已實測／尚未實測」（hardware.md「速度校正」）
         device = resolve_device(settings, rec.final_asr.device)
         compute_type = final_compute_type(settings, device)
+        # 記憶體夠不夠（與運算主機的 HostInfo 同一套公式）：介面的「記憶體」標籤，與速度分開
+        available = available_mb(
+            info, device, local_translation_mb(settings) if device == "cuda" else 0
+        )
+
+        def fit(model: object, slot: str) -> str | None:
+            if not isinstance(model, str) or model not in MODELS:
+                return None
+            if slot == "final":
+                need = combined_need_mb(settings, device, final=model)
+            else:
+                need = combined_need_mb(settings, device, fast=model)
+            return fit_for(need, available)
+
         overview["asr"] = [
-            {**entry, "speed": self._model_speed(entry.get("id"), device, compute_type)}
+            {
+                **entry,
+                "speed": self._model_speed(entry.get("id"), device, compute_type),
+                "fit": fit(entry.get("id"), "final"),
+                "fit_as_fast": fit(entry.get("id"), "fast"),
+            }
             for entry in overview.get("asr", [])
         ]
         server = info.translation_server

@@ -365,6 +365,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `models.validate`（背景） | `{"settings"?: 部分設定物件}` | `{"ok": bool, "errors": [訊息], "warnings": [訊息]}`（訊息為 `{code, params, message}`，見 `hardware.md`「訊息碼」） |
 | `models.pull_translation`（背景） | `{"model": 翻譯模型名稱}` | `{"model", "started": true}`；翻譯伺服器是 Ollama 時在背景下載，進度以 `download_progress`（`kind: "translation"`）回報 |
 | `models.delete`（F7） | `{"model": <ASR id>}` | `{"model", "freed_bytes": int}`；刪除已下載的 ASR 模型（見下方） |
+| `models.cancel_download`（v0.5 WP3） | `{"model": 名稱, "kind"?: "asr"\|"gpu_runtime"\|"translation"\|"furigana"\|"speaker"}` | `{"model", "cancelled": bool}`；設定進行中下載的取消旗標（與 `engine.shutdown` 同一機制），下載執行緒在下一個區塊前停止，最後的 `download_progress` 是 `state: "error"`、`code: "cancelled"`。沒有在下載時 `cancelled: false`（不是錯誤：按下取消時下載可能剛好結束）。`kind` 省略時取消所有同名的下載；`model` 1–200 字，否則 `invalid_params` |
 | `languages.list` | — | `{"languages": [{code, english_name, native_name, whisper_code, rtl, no_space, asr_quality}]}` |
 | `devices.list` | — | `{"devices": [DeviceInfo]}` |
 | `settings.get` | — | `{"settings": {...}, "path": 設定檔路徑, "is_new": bool, "revision": int}` |
@@ -462,7 +463,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `subtitle` | `SubtitleUpdate` 的全部欄位 + `session_id`；即時字幕（`is_final=false`）另有 `stable_chars: int`、**沒有** `latency_ms`；完整字幕另有 `latency_ms: int \| null`、**沒有** `stable_chars`（F2／F4） |
 | `metrics`（F4） | `{"session_id": int, "level_dbfs": float, "backlog": int, "latency_ms_median": int \| null}`，session 執行中約每秒一則（見下方） |
 | `status` | `{"state": "idle"\|"loading"\|"running"\|"error", "detail": 字串 \| null, "session_id": int \| null, "code": 字串 \| null, "data"?: 物件}`（`data` 只在有內容時出現：`translation_model_missing` 的 `{"models"}`，與 `loading` 的載入進度 `{"step", "done", "total"}`） |
-| `download_progress` | `{"model", "kind": "asr"\|"gpu_runtime"\|"translation"\|"furigana", "downloaded_bytes", "total_bytes", "state": "downloading"\|"done"\|"error", "error": 字串 \| null}` |
+| `download_progress` | `{"model", "kind": "asr"\|"gpu_runtime"\|"translation"\|"furigana"\|"speaker", "downloaded_bytes", "total_bytes", "state": "downloading"\|"done"\|"error", "error": 字串 \| null, "code": "network"\|"integrity"\|"disk_full"\|"cancelled"\|"other" \| null}` |
 | `log` | `{"level": "debug"\|"info"\|"warning"\|"error", "message"}` |
 
 - 引擎啟動完成後先送一筆 `status idle`。
@@ -473,6 +474,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
   管線塞滿）超過 `METRICS_JOIN_TIMEOUT = 1.0` 秒時記 warning 後不再等，那一則可能落在結束狀態之後（UI 依 `session_id` 忽略）；pipeline 已結束時執行緒也會
   自己結束（不會遺留）。載入中（`loading`）不送。`latency_ms_median` 為 null 表示還沒有完整字幕。`EngineServer(metrics_interval=…)` 可改間隔（測試用）。
 - `status error` 的 `code`：`model_not_downloaded`、`unknown_model`、`translation_model_missing`（`data: {"models": [...]}`，見 `session.start`）、`device_not_found`、`permission_denied`、`screen_recording_permission_denied`、`microphone_permission_denied`、`device_lost`、`capture_unavailable`、`capture_error`、`pipeline_error`、`load_error`。session 執行中的錯誤依 `Pipeline.error`：擷取錯誤（`CaptureError` 子類別，例如錄音中拔掉 USB 裝置的 `DeviceLostError`）用與 `session.start` 相同的擷取 code，其他是 `pipeline_error`。明確指定 `asr.device="cuda"` 而同一行程 CUDA 曾失敗時，asr 丟出的 `RuntimeError` 訊息（要求重啟引擎）原樣放在 `load_error` 的 `detail`。
+- `download_progress` 的 `code`（v0.5 WP3，`engine/download_errors.py`）：只有 `state: "error"` 時有值，其他時候 null。依例外的類別、errno／winerror 與例外鏈分類——取消旗標已設定或 `DownloadCancelledError`／`PullCancelledError` → `cancelled`；`InsufficientDiskSpaceError`、`ENOSPC`／`EDQUOT`、winerror 39／112，或 Ollama 回報 `no space left on device`／`not enough space on the disk` → `disk_full`；`ModelIntegrityError`（雜湊不符，殘檔已刪）→ `integrity`；其餘 `ModelDownloadError`、`OllamaUnreachableError`、`ConnectionError`、`TimeoutError`、`URLError`、`HTTPException` → `network`；其他 → `other`。介面依代碼說一句白話＋下一步，`error` 原文只放「詳細資料」；舊引擎沒有 `code` 時介面以 `error` 字串比對當後備（`app/src/lib/download-error.ts`）。取消記 info（不附 traceback），其他失敗記 error。
 - `download_progress` 節流：每 0.25 秒或每 1% 最多一筆；開始（0）與結束（`done`／`error`）一定送。`kind`（Milestone 13 新增）分辨同名的 ASR 模型與翻譯模型：`asr`（`models.download` 的 ASR 模型）、`gpu_runtime`（`model` 為 `"gpu-runtime"`）、`translation`（`models.pull_translation`）。
 - `log`：`kikitori` logger 的 INFO 以上同時寫 stderr 與 `log` 事件（訊息由各模組產生，翻譯模組已遮蔽金鑰；引擎自己不記錄設定中的環境變數值）。
 - `subtitle`／`status` 帶 `session_id`，UI 可丟掉舊 session 的遲到事件。`state`、`code`、`session_id`、`error` 是相對架構規格的**新增欄位**（只增不改）。

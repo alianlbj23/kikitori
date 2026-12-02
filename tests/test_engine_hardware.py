@@ -285,6 +285,38 @@ class HardwareServiceTest(unittest.TestCase):
         self.assertTrue(all(m["speed"]["measured"] is False for m in asr))
         self.assertEqual(self.service.report(Settings())["speed"], [])
 
+    def test_memory_fit_per_model_for_the_device_in_use(self) -> None:
+        # hardware.md「效能告知與速度校正」：記憶體標籤（記憶體夠／吃緊／不夠）與速度分開；
+        # 與運算主機的 HostInfo 同一套公式（remote/capacity.py），這台電腦的模型頁也能顯示。
+        settings = Settings().merged(
+            {"asr": {"device": "cpu", "fast_model": "base", "final_model": "small"}}
+        )
+        asr = {m["id"]: m for m in self.service.models_list(settings)["asr"]}
+        self.assertEqual(asr["small"]["fit"], "ok")
+        self.assertEqual(asr["small"]["fit_as_fast"], "ok")
+        # 不在 registry 的模型（假模式的 fake-*）不知道需求：null
+        self.assertIsNone(asr["fake-missing"]["fit"])
+        self.assertIsNone(asr["fake-missing"]["fit_as_fast"])
+
+        info = self.provider.detect(settings)
+        small_ram = dataclasses.replace(
+            info, memory=dataclasses.replace(info.memory, total_bytes=3 * 1024**3)
+        )
+        self.provider.detect = lambda s: small_ram  # type: ignore[method-assign]
+        self.service.invalidate()
+        asr = {m["id"]: m for m in self.service.models_list(settings)["asr"]}
+        # 3 GiB × 70% ≈ 2150 MiB：base＋small（1298）夠，base＋large-v3-turbo（2238）不夠
+        self.assertEqual(asr["small"]["fit"], "ok")
+        self.assertEqual(asr["large-v3-turbo"]["fit"], "over")
+
+        unknown = dataclasses.replace(
+            info, memory=dataclasses.replace(info.memory, total_bytes=None)
+        )
+        self.provider.detect = lambda s: unknown  # type: ignore[method-assign]
+        self.service.invalidate()
+        asr = {m["id"]: m for m in self.service.models_list(settings)["asr"]}
+        self.assertIsNone(asr["small"]["fit"])
+
     def test_recommendation_respects_allow_restricted(self) -> None:
         # 只裝了 HY-MT 時不推薦它：預設不允許地區限制；允許了也一樣（HY-MT 只給使用者自選）
         info = self.provider.detect(Settings())

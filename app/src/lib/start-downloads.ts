@@ -159,7 +159,8 @@ export class StartDownloads {
       // Ollama reports layer by layer: the total may grow during the pull.
       totalBytes: ev.total_bytes || found.totalBytes,
       state: ev.state === "done" ? "done" : ev.state === "error" ? "error" : "downloading",
-      error: ev.state === "error" ? (ev.error ?? t("common.unknownReason")) : null,
+      // The engine's failure in plain words with the next step (M3); its raw text stays in the diagnostics log.
+      error: ev.state === "error" ? downloadErrorText(ev.error, ev.code) : null,
     };
     if (next.state === "done") this.completed.add(key(next.kind, next.model));
     this.replaceItem(next);
@@ -265,7 +266,7 @@ function itemView(i: StartItem): StartItemView {
     case "done":
       return { label, percent: 100, text: t("startdl.done"), tone: "ok" };
     case "error":
-      return { label, percent: null, text: t("startdl.failed", { error: downloadErrorText(i.error) }), tone: "bad" };
+      return { label, percent: null, text: t("startdl.failed", { error: i.error ?? t("common.unknownReason") }), tone: "bad" };
   }
 }
 

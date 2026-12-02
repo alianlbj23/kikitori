@@ -362,6 +362,20 @@ describe("models.list (real engine, fake NVIDIA hardware)", () => {
       vram_int8_mb: 450,
       recommended_for: ["fast"],
       disk_bytes: 4194304,
+      // hardware.md 效能告知: never measured in the fake engine, so only the registry's CPU estimate.
+      speed: {
+        measured: false,
+        device: "cpu",
+        compute_type: "int8",
+        speed_fit: null,
+        rtf: null,
+        final_busy: null,
+        sessions: 0,
+        measured_at: null,
+        estimated_cpu_latency_ms: 475,
+      },
+      fit: "ok",
+      fit_as_fast: "ok",
     });
     const turbo = m.asr.find((a) => a.id === "large-v3-turbo");
     expect(turbo?.no_speech_reliable).toBe(false);
@@ -556,7 +570,8 @@ describe("furigana (docs/specs/furigana.md)", () => {
       license_url: "https://example.invalid/LEGAL",
       in_use: false,
     };
-    const list = engine["models.list"];
+    // An engine without furigana sends no such field.
+    const list = { ...engine["models.list"], furigana: undefined };
     expect(parseModels({ ...list, furigana }).furigana).toEqual(furigana);
     expect(parseModels(list).furigana).toBeNull();
     expect(() => parseModels({ ...list, furigana: { ...furigana, installed: "yes" } })).toThrow(ValidationError);
@@ -725,7 +740,7 @@ describe("speaker labels (docs/specs/speaker-labels.md)", () => {
       license: "Apache-2.0",
       license_url: "https://example.invalid/model",
     };
-    const list = engine["models.list"];
+    const list = { ...engine["models.list"], speaker_model: undefined };
     expect(parseModels({ ...list, speaker_model }).speaker_model).toEqual(speaker_model);
     expect(parseModels(list).speaker_model).toBeNull();
     expect(() => parseModels({ ...list, speaker_model: { ...speaker_model, installed: 1 } })).toThrow(ValidationError);
