@@ -197,3 +197,6 @@ uv run kikitori                               Interactive menu (start the engine
 cd app && npm ci && npm run menu              Desktop app development menu (requires Node and Rust)
 cd app && npm test && npx tsc --noEmit        Frontend tests and type checking
 ```
+
+不想記指令時，可雙擊根目錄的 `quick-test.command`（Mac）或 `quick-test.cmd`（Windows）。
+選單會準備既有依賴，提供原始碼版與重新打包引擎版的真實測試；操作方式見 [快速測試說明](QUICK-TEST.md)。

@@ -9,12 +9,14 @@ import http.client
 import http.server
 import json
 import socket
+import ssl
 import threading
 import time
 import unittest
 from typing import Any, ClassVar
 from unittest import mock
 
+from kikitori.hardware import translation_server as server_module
 from kikitori.hardware.ollama import (
     MAX_LAYERS,
     NotOllamaError,
@@ -73,6 +75,46 @@ REAL_PULL_MISSING = [
 """不存在的模型：HTTP 200、串流中的最後一行是 error，之後串流結束（沒有 success）。"""
 REAL_INVALID_NAME_BODY = b'{"error":"invalid model name"}'
 """名稱不合法（或缺少 model）：HTTP 400、`application/json`，不是串流。"""
+
+
+class HttpsConnectionTest(unittest.TestCase):
+    def test_certificate_error_keeps_its_cause_and_closes_connection(self) -> None:
+        error = ssl.SSLCertVerificationError("untrusted certificate")
+        connection = mock.Mock()
+        connection.connect.side_effect = error
+        with self.assertRaises(OllamaUnreachableError) as raised:
+            ollama_version(
+                "https://models.example", connect=mock.Mock(return_value=connection)
+            )
+        self.assertIs(raised.exception.__cause__, error)
+        connection.close.assert_called_once_with()
+
+    def test_context_creation_failure_keeps_its_cause(self) -> None:
+        error = ssl.SSLError("cannot load CA")
+        with (
+            mock.patch.object(
+                server_module, "create_https_context", create=True, side_effect=error
+            ),
+            mock.patch.object(
+                server_module.http.client,
+                "HTTPSConnection",
+                side_effect=AssertionError("must not connect"),
+            ),
+            self.assertRaises(OllamaUnreachableError) as raised,
+        ):
+            ollama_version("https://models.example")
+        self.assertIs(raised.exception.__cause__, error)
+
+    def test_connection_creation_failure_keeps_last_localhost_cause(self) -> None:
+        first = OSError("IPv4 setup failed")
+        last = OSError("IPv6 setup failed")
+        connect = mock.Mock(side_effect=[first, last])
+        with self.assertRaises(OllamaUnreachableError) as raised:
+            ollama_version("http://localhost:11434", connect=connect)
+        self.assertIs(raised.exception.__cause__, last)
+        self.assertEqual(
+            [call.args[1] for call in connect.call_args_list], ["127.0.0.1", "::1"]
+        )
 
 
 def ndjson(*items: dict[str, Any]) -> list[bytes]:

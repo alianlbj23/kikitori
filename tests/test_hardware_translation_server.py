@@ -3,13 +3,17 @@
 import http.server
 import json
 import socket
+import ssl
 import threading
 import unittest
 from typing import ClassVar
+from unittest import mock
 
+from kikitori.hardware import translation_server as server_module
 from kikitori.hardware.translation_server import (
     MAX_MODEL_LIST_BYTES,
     ModelListError,
+    default_connection,
     is_loopback_host,
     parse_model_list,
     probe_translation_server,
@@ -22,6 +26,76 @@ OLLAMA_MODELS = {
         {"id": "hy-mt1.5-1.8b:latest", "object": "model"},
     ],
 }
+
+
+class HttpsConnectionTest(unittest.TestCase):
+    def test_https_uses_shared_context_and_keeps_hostname(self) -> None:
+        context = mock.Mock(spec=ssl.SSLContext)
+        with (
+            mock.patch.object(
+                server_module, "create_https_context", create=True, return_value=context
+            ),
+            mock.patch.object(
+                server_module.http.client, "HTTPSConnection"
+            ) as connection,
+        ):
+            result = default_connection("https", "localhost", 8443, 2.5)
+        self.assertIs(result, connection.return_value)
+        connection.assert_called_once_with(
+            "localhost", 8443, timeout=2.5, context=context
+        )
+
+    def test_http_does_not_load_a_tls_context(self) -> None:
+        with (
+            mock.patch.object(
+                server_module,
+                "create_https_context",
+                create=True,
+                side_effect=ssl.SSLError("no CA"),
+            ) as context,
+            mock.patch.object(
+                server_module.http.client, "HTTPConnection"
+            ) as connection,
+        ):
+            result = default_connection("http", "127.0.0.1", 11434, 2.5)
+        self.assertIs(result, connection.return_value)
+        context.assert_not_called()
+
+    def test_context_creation_failure_is_reported_as_unreachable(self) -> None:
+        with (
+            mock.patch.object(
+                server_module,
+                "create_https_context",
+                create=True,
+                side_effect=ssl.SSLError("cannot load CA"),
+            ),
+            mock.patch.object(
+                server_module.http.client,
+                "HTTPSConnection",
+                side_effect=AssertionError("must not connect"),
+            ),
+        ):
+            info = probe_translation_server("https://models.example/v1", env={})
+        self.assertFalse(info.reachable)
+        self.assertIn("SSLError", info.error or "")
+
+    def test_connection_creation_failure_is_reported_as_unreachable(self) -> None:
+        with (
+            mock.patch.object(
+                server_module,
+                "create_https_context",
+                create=True,
+                return_value=mock.Mock(spec=ssl.SSLContext),
+            ),
+            mock.patch.object(
+                server_module.http.client,
+                "HTTPSConnection",
+                side_effect=OSError("connection setup failed"),
+            ),
+        ):
+            info = probe_translation_server("https://models.example/v1", env={})
+        self.assertFalse(info.reachable)
+        self.assertIn("connection setup failed", info.error or "")
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):

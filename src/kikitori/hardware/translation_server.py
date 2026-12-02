@@ -11,11 +11,11 @@ import ipaddress
 import json
 import logging
 import os
-import ssl
 from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
 from kikitori.hardware.types import TranslationServerInfo
+from kikitori.https import create_https_context
 from kikitori.translate.client import redact_url
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ def default_connection(
     """建立（尚未連線的）HTTP 或 HTTPS 連線；HTTPS 驗證憑證。"""
     if scheme == "https":
         return http.client.HTTPSConnection(
-            host, port, timeout=timeout, context=ssl.create_default_context()
+            host, port, timeout=timeout, context=create_https_context()
         )
     return http.client.HTTPConnection(host, port, timeout=timeout)
 
@@ -161,8 +161,10 @@ def probe_translation_server(
 
     last_error = "no address to connect"
     for candidate in hosts:
-        conn = connect(parts.scheme, candidate, port, timeout)
+        conn: http.client.HTTPConnection | None = None
         try:
+            # CA 載入也可能失敗；仍以不可連狀態回報給硬體探測與介面。
+            conn = connect(parts.scheme, candidate, port, timeout)
             conn.request("GET", path, headers=headers)
             resp = conn.getresponse()
             body = resp.read(MAX_MODEL_LIST_BYTES + 1)
@@ -171,7 +173,8 @@ def probe_translation_server(
             last_error = f"cannot connect to {host}:{port}: {type(exc).__name__}: {exc}"
             continue
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
         if resp.status != 200:
             logger.info("translation server %s returned HTTP %d", host, resp.status)
             return TranslationServerInfo(

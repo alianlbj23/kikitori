@@ -1281,6 +1281,7 @@ export const zhCN: Messages = {
   "asr.deletedNow": "已删除，释放了 {size}。",
   "asr.failedNow": "删除失败：{reason}",
   "download.error.network": "网络中断，下载没有完成。确认网络后点“重新下载”。",
+  "download.error.tls": "无法与下载网站建立安全连接。请检查电脑的日期和时间；如果仍然失败，请复制“详细信息”并反馈问题。",
   "download.error.integrity": "下载的文件不完整（通常是网络不稳定），已自动删除，请点“重新下载”。",
   "download.error.diskFull": "磁盘空间不足。清理出空间后点“重新下载”。",
   "download.error.cancelled": "已取消下载。",

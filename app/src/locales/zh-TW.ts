@@ -1299,6 +1299,7 @@ export const zhTW = {
   "asr.deletedNow": "已刪除，釋放了 {size}。",
   "asr.failedNow": "刪除失敗：{reason}",
   "download.error.network": "網路中斷，下載沒有完成。確認網路後按「重新下載」。",
+  "download.error.tls": "無法與下載網站建立安全連線。請確認電腦的日期與時間；仍失敗時，請複製「詳細資料」回報。",
   "download.error.integrity": "下載的檔案不完整（通常是網路不穩），已自動刪除，請按「重新下載」。",
   "download.error.diskFull": "硬碟空間不足。清出空間後按「重新下載」。",
   "download.error.cancelled": "已取消下載。",

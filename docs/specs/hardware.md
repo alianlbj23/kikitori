@@ -398,12 +398,16 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 
 ### 授權（NVIDIA EULA）
 
+GPU 下載與 ASR、振假名、說話者模型共用 `UrllibFetcher` 的 HTTPS 信任來源，詳見 `https-trust.md`；不另外維護 CA 設定。
+
 - wheel 內的 `License.txt` 是 NVIDIA CUDA Toolkit EULA（PyPI 標示 "NVIDIA Proprietary Software"）。Attachment A 把 `cublas.dll`、`cublasLt.dll`、`libcublas.so`、`libcublasLt.so` 列為可隨應用程式再散布的元件（條件：應用程式有實質額外功能、元件只供該應用程式使用、散布條款與 EULA 一致等）。
 - **本專案不再散布**：安裝檔與 repo 都不含 NVIDIA 檔案（避免 0.8 GB 的安裝檔與專有授權進入發行物；也符合 asr.md「把 cuBLAS 列為依賴或隨安裝檔散布要先問」）。檔案由使用者自己的電腦直接從 PyPI（NVIDIA 官方發布管道）下載，等同使用者自行 `pip install`。
 - **UI 要求**：按鈕旁顯示「這會從 PyPI 下載 NVIDIA cuBLAS（約 570 MB），使用即表示同意 NVIDIA CUDA EULA」與連結 `https://docs.nvidia.com/cuda/eula/index.html`（`GpuRuntimeStatus.license_url`）；使用者確認後才呼叫 `install_gpu_runtime()`。`License.txt` 保留在安裝目錄。
 - 若之後要改成隨安裝檔散布，需重新評估 Attachment A 的條件並先問使用者。
 
 ## Ollama 下載翻譯模型（`ollama.py`，Milestone 13）
+
+HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https_context()`（`https-trust.md`）。context／連線建立失敗也進入原有錯誤通道；Ollama `_connect()` 保留最後一個連線例外的 cause，讓 TLS 失敗可被分類。此設定只作用於引擎到 Ollama 的連線，Ollama 行程向 registry 下載模型仍由 Ollama 管理。
 
 翻譯伺服器是 Ollama 時，引擎可以替使用者下載翻譯模型（`models.pull_translation`）；其他 OpenAI 相容伺服器只能提示使用者
 自行安裝。全部用標準庫 `http.client`（不經 proxy；`localhost` 依序試 127.0.0.1、::1，理由同翻譯伺服器探測）。

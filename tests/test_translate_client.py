@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import socket
+import ssl
 import threading
 import time
 import unittest
@@ -444,6 +445,76 @@ class HttpErrorTest(ClientTestCase):
 
 
 class TimeoutAndConnectionTest(ClientTestCase):
+    def test_https_uses_shared_context_and_keeps_hostname(self) -> None:
+        context = mock.Mock(spec=ssl.SSLContext)
+        translator = self.make(base_url="https://localhost:8443/v1")
+        with (
+            mock.patch.object(
+                client_module, "create_https_context", create=True, return_value=context
+            ),
+            mock.patch.object(
+                client_module.http.client, "HTTPSConnection"
+            ) as connection,
+        ):
+            result = translator._connect()
+        self.assertIs(result, connection.return_value)
+        connection.assert_called_once_with(
+            "localhost", 8443, timeout=2.0, context=context
+        )
+        connection.return_value.connect.assert_called_once_with()
+
+    def test_context_creation_failure_keeps_the_translation_error_contract(
+        self,
+    ) -> None:
+        error = ssl.SSLError("cannot load CA")
+        translator = self.make(base_url="https://models.example/v1", max_retries=0)
+        with (
+            mock.patch.object(
+                client_module, "create_https_context", create=True, side_effect=error
+            ),
+            mock.patch.object(
+                client_module.http.client,
+                "HTTPSConnection",
+                side_effect=AssertionError("must not connect"),
+            ),
+            self.assertRaises(TranslationConnectionError) as raised,
+        ):
+            translator.translate(TranslationRequest("おはよう", "ja"))
+        self.assertIs(raised.exception.__cause__, error)
+
+    def test_connection_creation_failure_keeps_the_translation_error_contract(
+        self,
+    ) -> None:
+        error = OSError("connection setup failed")
+        translator = self.make(base_url="https://models.example/v1", max_retries=0)
+        with (
+            mock.patch.object(
+                client_module,
+                "create_https_context",
+                create=True,
+                return_value=mock.Mock(spec=ssl.SSLContext),
+            ),
+            mock.patch.object(
+                client_module.http.client, "HTTPSConnection", side_effect=error
+            ),
+            self.assertRaises(TranslationConnectionError) as raised,
+        ):
+            translator.translate(TranslationRequest("おはよう", "ja"))
+        self.assertIs(raised.exception.__cause__, error)
+
+    def test_http_does_not_load_a_tls_context(self) -> None:
+        self.server.script.append(completion("早安"))
+        with mock.patch.object(
+            client_module,
+            "create_https_context",
+            create=True,
+            side_effect=ssl.SSLError("no CA"),
+        ) as context:
+            self.assertEqual(
+                self.make().translate(TranslationRequest("おはよう", "ja")), "早安"
+            )
+        context.assert_not_called()
+
     def test_localhost_prefers_ipv4_and_keeps_host_header(self) -> None:
         # Windows 上 localhost 先解析成 ::1；伺服器只聽 IPv4 時，每次被拒要多等約 2 秒。
         port = self.server.base_url.split(":")[2].split("/")[0]

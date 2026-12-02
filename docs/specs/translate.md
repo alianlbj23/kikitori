@@ -87,6 +87,8 @@ translator.translate(TranslationRequest("おはよう", "ja"))
 
 ## 請求內容
 
+HTTPS 使用 `kikitori.https.create_https_context()`，與下載器、翻譯服務探測共用 CA 規則（`https-trust.md`）。建立 context／連線與握手失敗都透過 `TranslationConnectionError` 回報並保留成因；純 HTTP 不載入 TLS context。macOS 系統 CA 後備不改變驗證、逾時或既有重試契約。
+
 ```json
 {
   "model": "<model>",

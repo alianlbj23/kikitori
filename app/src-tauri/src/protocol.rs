@@ -263,7 +263,7 @@ pub struct DownloadProgressPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// Why a download failed (v0.5 WP3, `engine/download_errors.py`): `network`,
-    /// `integrity`, `disk_full`, `cancelled` or `other`; null otherwise. A checked
+    /// `integrity`, `disk_full`, `cancelled`, `tls` or `other`; null otherwise. A checked
     /// identifier, forwarded as is so a code added later still reaches the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,

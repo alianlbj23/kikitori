@@ -3,3 +3,6 @@
 
 # Windows batch files need CRLF: cmd misreads LF-only lines.
 *.cmd text eol=crlf
+
+# macOS Finder launches .command directly; its shebang must use Unix newlines.
+*.command text eol=lf

@@ -196,24 +196,30 @@ def _connect(
         else [root.host]
     )
     last_error = "no address to connect"
+    last_cause: OSError | None = None
     for host in hosts:
         limit = timeout
         if deadline is not None:
             limit = min(timeout, deadline - time.monotonic())
             if limit <= 0:
                 last_error = "timed out"
+                last_cause = None
                 break
-        conn = connect(root.scheme, host, root.port, limit)
+        conn: http.client.HTTPConnection | None = None
         try:
+            conn = connect(root.scheme, host, root.port, limit)
             conn.connect()
         except OSError as exc:
-            conn.close()
+            if conn is not None:
+                conn.close()
             last_error = f"{type(exc).__name__}: {exc}"
+            # 下載錯誤分類需辨識原始 TLS 例外，不能只保留顯示用的文字。
+            last_cause = exc
             continue
         return conn
     raise OllamaUnreachableError(
         f"cannot connect to {root.host}:{root.port}: {_clean(last_error)}"
-    )
+    ) from last_cause
 
 
 def _redirect_message(resp: http.client.HTTPResponse, path: str) -> str:

@@ -1380,6 +1380,7 @@ export const de: Messages = {
   "asr.deletedNow": "Gelöscht, {size} freigegeben.",
   "asr.failedNow": "Löschen fehlgeschlagen: {reason}",
   "download.error.network": "Die Netzwerkverbindung wurde unterbrochen, der Download ist nicht fertig. Prüfen Sie die Verbindung und drücken Sie „Erneut herunterladen“.",
+  "download.error.tls": "Es konnte keine sichere Verbindung zur Download-Website hergestellt werden. Prüfen Sie Datum und Uhrzeit Ihres Computers. Falls es weiterhin fehlschlägt, kopieren Sie den Inhalt von „Details“ und melden Sie das Problem.",
   "download.error.integrity": "Die heruntergeladene Datei war unvollständig (meist wegen eines instabilen Netzwerks) und wurde entfernt. Drücken Sie „Erneut herunterladen“.",
   "download.error.diskFull": "Nicht genug Speicherplatz. Schaffen Sie Platz und drücken Sie „Erneut herunterladen“.",
   "download.error.cancelled": "Der Download wurde abgebrochen.",

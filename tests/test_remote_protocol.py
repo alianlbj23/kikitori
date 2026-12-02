@@ -271,6 +271,13 @@ class ManageMessageTest(unittest.TestCase):
         # 與引擎的代碼相同（protocol 不匯入 engine，所以各自列一份）
         self.assertEqual(rp.DOWNLOAD_ERROR_CODES, DOWNLOAD_ERROR_CODES)
 
+    def test_tls_download_code_is_recognized_and_round_trips(self) -> None:
+        self.assertIn("tls", rp.DOWNLOAD_ERROR_CODES)
+        message = rp.parse_server(
+            rp.host_download_progress("base", 0, 100, "error", "TLS failed", "tls")
+        )
+        self.assertEqual((message["code"], message["error"]), ("tls", "TLS failed"))
+
     def test_bad_replies_are_violations(self) -> None:
         good = json.loads(rp.host_download_progress("base", 1, 2, "downloading", None))
         for raw in (

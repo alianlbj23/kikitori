@@ -1348,6 +1348,7 @@ export const vi: Messages = {
   "asr.deletedNow": "Đã xóa, giải phóng {size}.",
   "asr.failedNow": "Xóa thất bại: {reason}",
   "download.error.network": "Mạng bị ngắt nên chưa tải xong. Hãy kiểm tra kết nối rồi nhấn “Tải xuống lại”.",
+  "download.error.tls": "Không thể thiết lập kết nối an toàn với trang tải xuống. Hãy kiểm tra ngày giờ trên máy tính. Nếu vẫn không thành công, hãy sao chép nội dung trong “Chi tiết” và gửi báo lỗi.",
   "download.error.integrity": "Tệp tải về không đầy đủ (thường do mạng không ổn định) và đã được tự động xóa. Hãy nhấn “Tải xuống lại”.",
   "download.error.diskFull": "Ổ đĩa không đủ dung lượng. Hãy giải phóng dung lượng rồi nhấn “Tải xuống lại”.",
   "download.error.cancelled": "Đã hủy tải.",

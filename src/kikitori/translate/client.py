@@ -13,13 +13,13 @@ import logging
 import math
 import os
 import re
-import ssl
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from kikitori.https import create_https_context
 from kikitori.translate.errors import (
     TranslationConnectionError,
     TranslationError,
@@ -529,22 +529,24 @@ class OpenAICompatibleTranslator:
 
         last_error: OSError | None = None
         for host in hosts:
-            conn: http.client.HTTPConnection
-            if ep.https:
-                conn = http.client.HTTPSConnection(
-                    host,
-                    ep.port,
-                    timeout=self.config.connect_timeout,
-                    context=ssl.create_default_context(),
-                )
-            else:
-                conn = http.client.HTTPConnection(
-                    host, ep.port, timeout=self.config.connect_timeout
-                )
+            conn: http.client.HTTPConnection | None = None
             try:
+                # context／連線物件建立失敗也屬連線錯誤，保留成因供診斷。
+                if ep.https:
+                    conn = http.client.HTTPSConnection(
+                        host,
+                        ep.port,
+                        timeout=self.config.connect_timeout,
+                        context=create_https_context(),
+                    )
+                else:
+                    conn = http.client.HTTPConnection(
+                        host, ep.port, timeout=self.config.connect_timeout
+                    )
                 conn.connect()
             except OSError as exc:  # 含 TimeoutError（連線逾時）
-                conn.close()
+                if conn is not None:
+                    conn.close()
                 last_error = exc
                 continue
             return conn

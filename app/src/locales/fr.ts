@@ -1399,6 +1399,7 @@ export const fr: Messages = {
   "download.error.network": "La connexion réseau a été coupée et le téléchargement n’a pas abouti. Vérifiez le réseau, puis appuyez sur «\u00A0Télécharger à nouveau\u00A0».",
   "download.error.integrity": "Le fichier téléchargé était incomplet (souvent à cause d’un réseau instable) et a été supprimé. Appuyez sur «\u00A0Télécharger à nouveau\u00A0».",
   "download.error.diskFull": "Espace disque insuffisant. Libérez de l’espace, puis appuyez sur «\u00A0Télécharger à nouveau\u00A0».",
+  "download.error.tls": "Impossible d’établir une connexion sécurisée avec le site de téléchargement. Vérifiez la date et l’heure de votre ordinateur. Si le problème persiste, copiez le contenu de «\u00A0Détails\u00A0» et signalez le problème.",
   "download.error.cancelled": "Le téléchargement a été annulé.",
   "download.error.other": "Appuyez sur «\u00A0Télécharger à nouveau\u00A0» pour réessayer\u00A0; si l’échec persiste, copiez le diagnostic dans Paramètres › À propos et signalez-le.",
   "tr.pull": "Télécharger dans Ollama (environ {size})",

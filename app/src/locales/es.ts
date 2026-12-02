@@ -1388,6 +1388,7 @@ export const es: Messages = {
   "asr.deletedNow": "Eliminado; se liberaron {size}.",
   "asr.failedNow": "No se pudo eliminar: {reason}",
   "download.error.network": "Se cortó la conexión y la descarga no terminó. Revisa la conexión y pulsa «Volver a descargar».",
+  "download.error.tls": "No se pudo establecer una conexión segura con el sitio de descarga. Comprueba la fecha y la hora del equipo. Si sigue fallando, copia el contenido de «Detalles» e informa del problema.",
   "download.error.integrity": "El archivo descargado estaba incompleto (normalmente por una red inestable) y se eliminó. Pulsa «Volver a descargar».",
   "download.error.diskFull": "No hay suficiente espacio en disco. Libera espacio y pulsa «Volver a descargar».",
   "download.error.cancelled": "Se canceló la descarga.",

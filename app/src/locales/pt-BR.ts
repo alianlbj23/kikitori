@@ -1389,6 +1389,7 @@ export const ptBR: Messages = {
   "asr.deletedNow": "Excluído; {size} liberados.",
   "asr.failedNow": "Não foi possível excluir: {reason}",
   "download.error.network": "A rede caiu e o download não terminou. Verifique a conexão e pressione \"Baixar novamente\".",
+  "download.error.tls": "Não foi possível estabelecer uma conexão segura com o site de download. Confira a data e a hora do computador. Se continuar falhando, copie o conteúdo de \"Detalhes\" e relate o problema.",
   "download.error.integrity": "O arquivo baixado veio incompleto (geralmente por rede instável) e foi removido. Pressione \"Baixar novamente\".",
   "download.error.diskFull": "Espaço em disco insuficiente. Libere espaço e pressione \"Baixar novamente\".",
   "download.error.cancelled": "O download foi cancelado.",

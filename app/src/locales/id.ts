@@ -1360,6 +1360,7 @@ export const id: Messages = {
   "asr.deletedNow": "Dihapus; {size} dibebaskan.",
   "asr.failedNow": "Gagal menghapus: {reason}",
   "download.error.network": "Jaringan terputus dan unduhan tidak selesai. Periksa koneksi, lalu tekan “Unduh ulang”.",
+  "download.error.tls": "Tidak dapat membuat koneksi aman ke situs unduhan. Periksa tanggal dan waktu komputer. Jika masih gagal, salin isi “Detail” dan laporkan masalahnya.",
   "download.error.integrity": "File yang diunduh tidak lengkap (biasanya karena jaringan tidak stabil) dan sudah dihapus otomatis. Tekan “Unduh ulang”.",
   "download.error.diskFull": "Ruang disk tidak cukup. Kosongkan sebagian ruang, lalu tekan “Unduh ulang”.",
   "download.error.cancelled": "Unduhan dibatalkan.",

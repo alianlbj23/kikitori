@@ -1340,6 +1340,7 @@ export const en: Messages = {
   "asr.deletedNow": "Deleted, {size} freed.",
   "asr.failedNow": "Couldn't delete: {reason}",
   "download.error.network": "The network dropped and the download did not finish. Check the connection, then press \"Download again\".",
+  "download.error.tls": "Couldn't establish a secure connection to the download site. Check your computer's date and time. If it still fails, copy the \"Details\" and report the problem.",
   "download.error.integrity": "The downloaded file was incomplete (usually an unstable network) and has been removed. Press \"Download again\".",
   "download.error.diskFull": "Not enough disk space. Free some space, then press \"Download again\".",
   "download.error.cancelled": "The download was cancelled.",

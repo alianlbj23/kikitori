@@ -1319,6 +1319,7 @@ export const ko: Messages = {
   "asr.deletedNow": "삭제했습니다({size} 확보).",
   "asr.failedNow": "삭제하지 못했습니다: {reason}",
   "download.error.network": "네트워크가 끊겨 다운로드가 끝나지 않았습니다. 연결을 확인한 뒤 '다시 다운로드'를 누르세요.",
+  "download.error.tls": "다운로드 사이트에 안전하게 연결할 수 없습니다. 컴퓨터의 날짜와 시간을 확인해 주세요. 그래도 실패하면 '자세히'의 내용을 복사해 문제를 보고해 주세요.",
   "download.error.integrity": "다운로드한 파일이 불완전해(보통 네트워크가 불안정한 경우) 자동으로 삭제했습니다. '다시 다운로드'를 누르세요.",
   "download.error.diskFull": "디스크 공간이 부족합니다. 공간을 확보한 뒤 '다시 다운로드'를 누르세요.",
   "download.error.cancelled": "다운로드를 취소했습니다.",

@@ -137,6 +137,16 @@ describe("other events", () => {
     expect(() => parseDownloadProgress({ model: "base", downloaded_bytes: -1, total_bytes: 2 })).toThrow();
   });
 
+  it("keeps TLS codes on failed downloads and preserves compatibility with older engines", () => {
+    const ev = { model: "tiny", kind: "asr", downloaded_bytes: 0, total_bytes: 100, state: "error", error: "URLError: certificate verify failed" };
+    expect(parseDownloadProgress({ ...ev, code: "tls" })).toMatchObject({ code: "tls", error: ev.error });
+    expect(parseDownloadProgress(ev)).toMatchObject({ code: null, error: ev.error });
+    expect(parseDownloadProgress({ ...ev, code: "future_error" })).toMatchObject({ code: null });
+    for (const state of ["downloading", "done"]) {
+      expect(parseDownloadProgress({ ...ev, state, code: "tls" })).toMatchObject({ code: null });
+    }
+  });
+
   it("parses GPU runtime progress with state and error", () => {
     const failed = parseDownloadProgress({
       model: "gpu-runtime",
