@@ -95,8 +95,23 @@
 
 Windows 已在本機完整驗收（見上方）；Linux 已在 Docker 驗證擷取、引擎、安裝檔與 Xvfb 下的 GUI；macOS 只有 CI 的打包、ad-hoc 簽章與引擎自我檢查。下面這些仍需要真實桌面與硬體：
 
-**macOS（Apple Silicon，macOS 14 以上；v0.5 起以 Preview 發布，下列全部未在實機驗證）**
-- [ ] 系統聲音擷取（ScreenCaptureKit）：第一次要允許螢幕錄製權限；播放時 RMS > 0；暫停播放時樣本是否持續送出（`experiments/capture_check/README.md` 有逐步說明）
+**macOS 實機驗證（2026-12-02，Apple M1、8 GB、macOS 27.0.1、Ollama 0.40.19；分支 `fix/macos-https-quick-test`）**
+
+| 項目 | 結果 | 證據 |
+|---|---|---|
+| 完成前必跑 | PASS | Python 2293（略過 3）、ruff、format、版本一致；tsc、vitest 1979、build；cargo fmt、clippy `-D warnings`（含 macOS 選單程式碼）、cargo test 133 |
+| 快速測試入口 | PASS | 以 Finder 式最小環境（`PATH=/usr/bin:/bin`、不讀 shell rc）執行 `quick-test.command` 選 3：uv、node、npm、cargo、rustc、xcode-select 都找到。啟動器補上 Homebrew keg-only 的 rustup 與 node@24 路徑 |
+| 打包引擎（選 2 的建置步驟） | PASS | `build.py --smoke`：CoreML provider、pyobjc ScreenCaptureKit、protocol ok |
+| 正式版 kikitori.app（`tauri build --bundles app`，sidecar 引擎） | PASS | 144 MB、ad-hoc 簽章；Info.plist 合併三個用途說明與 `LSMinimumSystemVersion 14.0`；啟動後主視窗正常（截圖）、準備清單全綠、引擎是子行程、結束 app 時引擎一起結束。本機建置未含第三方授權資料夾（缺 cargo-about）與 updater 產物 |
+| 系統聲音（ScreenCaptureKit） | PASS | 未授權時拋 `ScreenRecordingPermissionError`（附系統設定說明），不卡住；授權後播放已知日文語音同時擷取：穩定 15975 樣本/s、RMS 1522；**靜音時仍持續送樣本**（尾段 RMS 0、樣本數不缺），不需要補零；擷取內容經 Whisper base 辨識出同一句（只有同音字差異），音高與速度正常 |
+| 麥克風（CoreAudio） | **修正後 PASS** | 原本一開就 `TypeError: blocksize must be between 15.0 and 512`：20 ms（960 frames）超過 AudioUnit 的 MaximumFramesPerSlice，**口譯模式在 Mac 上完全無法開始**。改為 10 ms 區塊後 16 kHz、說話時 RMS 668 |
+| 麥克風權限 | **修正後 PASS（部分）** | 尚未詢問時 CoreAudio 開啟會卡到使用者回答，原本 5 秒後只報籠統的 `capture_error`。現在先查 AVFoundation 權限：被拒／受限制直接 `microphone_permission_denied`；尚未詢問時等 120 秒讓使用者回答，按「不允許」或逾時也是 `microphone_permission_denied`；等待期間按停止會立刻中斷（原本整個引擎卡住）。kikitori.app 自己跳出的詢問文字仍要使用者實際確認 |
+| 引擎端到端（stdio 協定，真實擷取＋ASR＋Ollama 翻譯） | PASS | 影片翻譯：3/3 句、繁中譯文正確、完整字幕在句尾後 2.9–3.3 s（tiny／base CPU 各 2 執行緒、qwen3.5:4b）；口譯（喇叭→麥克風）：原始碼引擎與 app 內打包引擎都 3/3 句 |
+| Ollama 下載進度 | PASS | 隔離的 `ollama serve` 下載 `qwen3.5:0.8b`（1.24 GB）：一開始就有正確總量、到 100% 並收到 success；細節見 `docs/specs/hardware.md` |
+| ASR 速度（M1 8 GB） | 已量測 | tiny／base CPU int8 RTF 0.05–0.13；4 執行緒最快（等於效能核數），8 執行緒反而慢 20–40%；`mps` 單獨跑只比 CPU int8 快 0–10%。目前自動值是每個模型 2 執行緒，即時與完整同時跑時完整路徑中位 670 ms（4＋4 為 470 ms，但即時路徑 P90 變差）——是否調整見交接文件 |
+
+**macOS 仍待驗證（Apple Silicon，macOS 14 以上；v0.5 起以 Preview 發布）**
+- [x] 系統聲音擷取（ScreenCaptureKit）：第一次要允許螢幕錄製權限；播放時 RMS > 0；暫停播放時樣本是否持續送出（2026-12-02 M1 實測，見上表）（`experiments/capture_check/README.md` 有逐步說明）
 - [ ] 引擎啟動時在主執行緒建立 NSApplication（`engine.main.prepare_platform`）是否必要、是否讓 ScreenCaptureKit 在 session 執行緒正常運作；引擎不出現在 Dock
 - [ ] 拒絕「螢幕與系統錄音」時錯誤碼是 `screen_recording_permission_denied`、「打開系統設定」開到正確的頁面；麥克風被拒時是靜音還是錯誤（`microphone_permission_denied`）；用 BlackHole 當替代來源
 - [ ] 麥克風第一次詢問會出現、文字是 Info.plist 的 `NSMicrophoneUsageDescription`、引擎不會被終止（hardened runtime 已關閉、沒有 entitlements）

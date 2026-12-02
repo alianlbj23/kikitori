@@ -367,7 +367,7 @@ import {
   type NoticeInput,
   type NoticeText,
 } from "../lib/notices";
-import { deviceMenuView, modeNoteText, railSummary, scrollHints, sessionInfoPreview } from "../lib/rail";
+import { deviceMenuView, modeNoteText, railSummary, scrollHints, sessionInfoPreview, sourceLabel } from "../lib/rail";
 import { readyChecklist, type ChecklistAction, type ChecklistRow } from "../lib/ready-checklist";
 import { platformOf, shortcutNoteView } from "../lib/shortcuts";
 import { ClearUndo, mergeLogs } from "../lib/transcript-clear";
@@ -1425,7 +1425,7 @@ function renderDevices(): void {
   const selected = state.mode === "media" ? state.settings?.media_device_id : state.settings?.interpret_device_id;
   // X-13: the default entry carries the device's own name; 「使用系統預設的裝置」 moved to the hint.
   const view = deviceMenuView(state.mode, state.devices, selected);
-  const options = [h("option", { value: "" }, view.defaultLabel), ...list.map((d) => h("option", { value: d.id }, d.name))];
+  const options = [h("option", { value: "" }, view.defaultLabel), ...list.map((d) => h("option", { value: d.id }, sourceLabel(d)))];
   replace(el.device, ...options);
   const known = list.some((d) => d.id === selected);
   el.device.value = selected && known ? selected : "";

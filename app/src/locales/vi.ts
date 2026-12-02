@@ -40,6 +40,7 @@ export const vi: Messages = {
   "device.hint.interpret": "Phiên dịch trực tiếp dùng micrô.",
   "device.hint.missing": "Thiết bị bạn chọn trước đó không khả dụng; sẽ dùng thiết bị mặc định của hệ thống.",
   "device.systemDefault": "Mặc định của hệ thống",
+  "device.macSystemAudio": "Âm thanh hệ thống",
   "start.start": "Bắt đầu",
   "start.stop": "Dừng",
   "nav.label": "Trang",
@@ -186,6 +187,7 @@ export const vi: Messages = {
   "notice.close": "Đóng",
   "notice.closeLabel": "Đóng thông báo này",
   "notice.settingsFieldsUnreadable": {
+    one: "Không đọc được {count} trường trong tệp cài đặt; tạm thời dùng giá trị mặc định: {fields}",
     other: "Không đọc được {count} trường trong tệp cài đặt; tạm thời dùng giá trị mặc định: {fields}",
   },
   "notice.initFailed": "Khởi tạo cửa sổ thất bại: {reason}",
@@ -240,6 +242,7 @@ export const vi: Messages = {
   "error.engineSentence": "{head}.",
   "error.engineDetail": "{head}: {message}",
   "error.timeout": {
+    one: "Engine không phản hồi trong {count} giây. Hãy thử lại sau hoặc khởi động lại engine.",
     other: "Engine không phản hồi trong {count} giây. Hãy thử lại sau hoặc khởi động lại engine.",
   },
   "error.disconnected":
@@ -274,7 +277,7 @@ export const vi: Messages = {
   "hw.server": "Dịch vụ dịch",
   "hw.cpuValue": "{model}, {cores}",
   "hw.cores": "{physical} nhân, {logical} luồng",
-  "hw.threads": { other: "{count} luồng" },
+  "hw.threads": { one: "{count} luồng", other: "{count} luồng" },
   "hw.coresUnknown": "không rõ số nhân",
   "hw.appleSilicon": "Apple Silicon (bộ nhớ dùng chung với bộ xử lý)",
   "hw.gpuVram": "{size} bộ nhớ đồ họa",
@@ -289,7 +292,7 @@ export const vi: Messages = {
   "hw.serverLocal": "cục bộ",
   "hw.serverRemote": "từ xa",
   "hw.serverModelsUnknown": "không rõ danh sách mô hình",
-  "hw.serverModelCount": { other: "{count} mô hình" },
+  "hw.serverModelCount": { one: "{count} mô hình", other: "{count} mô hình" },
   "hw.serverReachable": "{url} ({where}, {models})",
   "hw.serverUnreachable": "{url} (không kết nối được)",
   "hw.serverUnreachableError": "{url} (không kết nối được: {error})",
@@ -317,7 +320,7 @@ export const vi: Messages = {
   "tier.cpu_low": "CPU (cấu hình nhẹ)",
   "tier.apple_silicon": "Apple Silicon (CPU)",
   "threads.auto": "luồng tự động",
-  "threads.count": { other: "{count} luồng" },
+  "threads.count": { one: "{count} luồng", other: "{count} luồng" },
   "computeType.auto": "độ chính xác tự động",
 
   "machine.gpu": "{name}, {gb} GB",
@@ -416,9 +419,11 @@ export const vi: Messages = {
 
   "tr.title": "Mô hình dịch",
   "tr.installedCount": {
+    one: "Đã cài {count} mô hình trên dịch vụ dịch tại {url}.",
     other: "Đã cài {count} mô hình trên dịch vụ dịch tại {url}.",
   },
   "tr.installedCountLocal": {
+    one: "Đã cài {count} mô hình trên dịch vụ dịch tại {url} (cục bộ).",
     other: "Đã cài {count} mô hình trên dịch vụ dịch tại {url} (cục bộ).",
   },
   "tr.nonCommercial": "Phi thương mại",
@@ -548,7 +553,7 @@ export const vi: Messages = {
   "settings.positionBottom": "Phía dưới cửa sổ",
   "settings.positionTop": "Phía trên cửa sổ",
   "settings.lines": "Số câu hiển thị cùng lúc",
-  "settings.linesOption": { other: "{count} câu" },
+  "settings.linesOption": { one: "{count} câu", other: "{count} câu" },
   "settings.savedRegion":
     "Đã lưu cài đặt. Xác nhận khu vực giấy phép chỉ ảnh hưởng đến cảnh báo khi bạn tự chọn mô hình trong cấu hình tùy chỉnh.",
 
@@ -1002,6 +1007,7 @@ export const vi: Messages = {
   "serve.panelLabel": "Máy xử lý",
   "serve.headConnected": "{name} đã kết nối nhưng chưa bắt đầu phụ đề",
   "serve.headBusy": {
+    one: "Đang xử lý cho {name} · đã xong {count} câu",
     other: "Đang xử lý cho {name} · đã xong {count} câu",
   },
   "serve.headReconnect": "{name} mất kết nối; đang chờ kết nối lại",
@@ -1062,6 +1068,7 @@ export const vi: Messages = {
   "modeBar.linkStandby": "Kết nối khi bắt đầu",
   "modeBar.linkConnecting": "Đang kết nối…",
   "nav.suggestions": {
+    one: "{count} đề xuất",
     other: "{count} đề xuất",
   },
   "suggestions.heading": "Đề xuất cho máy này",
@@ -1125,12 +1132,14 @@ export const vi: Messages = {
   "ready.listening": "Đang nghe…",
   "ready.listeningBody": "Nghe thấy lời nói là phụ đề sẽ hiện ở đây: bản gốc ở trên, bản dịch ở dưới.",
   "ready.cleared": {
+    one: "Đã xóa {count} câu",
     other: "Đã xóa {count} câu",
   },
   "ready.undo": "Hoàn tác",
   "transcript.clearAll": "Xóa toàn bộ bản ghi",
   "transcript.clearAllHelp": "Xóa mọi phụ đề của phiên này (cả trong bản xuất và bản tự động lưu); có thể hoàn tác trong 10 giây",
   "transcript.newLines": {
+    one: "↓ {count} câu phụ đề mới",
     other: "↓ {count} câu phụ đề mới",
   },
   "transcript.shortcutSummary": "Phím tắt: {keys} bật/tắt nhấp xuyên qua, cùng {count} phím tắt khác.",

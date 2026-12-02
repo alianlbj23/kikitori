@@ -14,6 +14,8 @@ import threading
 import time
 import unittest
 import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from unittest import mock
 
@@ -237,6 +239,55 @@ class StartFailureReleasesComponentsTest(unittest.TestCase):
                 referrers = [type(r).__name__ for r in gc.get_referrers(built[0]())]
                 self.fail(f"components of the failed session still alive: {referrers}")
             time.sleep(0.02)
+
+
+class StopWhileOpeningTest(unittest.TestCase):
+    """macOS 第一次開麥克風時 CoreAudio 卡到使用者回答權限詢問（開啟最多等 120 秒）。
+
+    請求在單一執行緒處理，`session.stop` 若要等開啟結束，整個引擎都會停住；要先停掉
+    開啟中的來源，並以 idle（不是錯誤）結束。
+    """
+
+    def test_stop_returns_quickly_and_ends_idle(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"KIKITORI_CONFIG_DIR": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        release = threading.Event()
+        entered = threading.Event()
+        self.addCleanup(release.set)
+
+        @contextmanager
+        def prompt_pending() -> Iterator[Any]:
+            entered.set()
+            release.wait(30)
+            raise OSError("prompt closed")
+            yield  # pragma: no cover
+
+        def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource:
+            return ThreadedSource(prompt_pending, open_timeout=120.0)
+
+        sink = _Sink()
+        server = EngineServer(
+            dataclasses.replace(fake_services(), open_source=open_source),
+            MessageWriter(sink),  # type: ignore[arg-type]
+            version="test",
+        )
+        self.addCleanup(server.close)
+        server.handle_line(
+            json.dumps(
+                {"id": 1, "method": "session.start", "params": {"mode": "interpret"}}
+            ).encode()
+        )
+        self.assertTrue(entered.wait(WAIT))
+        began = time.monotonic()
+        server.handle_line(
+            json.dumps({"id": 2, "method": "session.stop", "params": {}}).encode()
+        )
+        self.assertLess(time.monotonic() - began, 1.0)
+        status = sink.wait_terminal(1)
+        self.assertEqual(status["state"], "idle")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import {
   railSummary,
   scrollHints,
   sessionInfoPreview,
+  sourceLabel,
   type LanguageSettings,
 } from "./rail";
 import type { ComputeSettings } from "./remote";
@@ -94,6 +95,18 @@ describe("deviceMenuView", () => {
 
   it("falls back to 「系統預設」 when the system names no default", () => {
     expect(deviceMenuView("interpret", [], null).defaultLabel).toBe("系統預設");
+  });
+
+  it("names the Mac system-audio source in the interface language, not the engine's English", () => {
+    const mac: DeviceInfo = {
+      id: "screencapturekit:loopback:system",
+      name: "System audio (ScreenCaptureKit)",
+      kind: "loopback",
+      is_default: true,
+    };
+    expect(deviceMenuView("media", [mac], null).defaultLabel).toBe("系統聲音");
+    expect(sourceLabel(mac)).toBe("系統聲音");
+    expect(sourceLabel(devices[1]!)).toBe("HDMI");
   });
 });
 

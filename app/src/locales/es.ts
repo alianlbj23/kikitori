@@ -39,6 +39,7 @@ export const es: Messages = {
   "device.hint.interpret": "La interpretación en tiempo real usa el micrófono.",
   "device.hint.missing": "El dispositivo que elegiste antes no está disponible; se usará el predeterminado del sistema.",
   "device.systemDefault": "Predeterminado del sistema",
+  "device.macSystemAudio": "Audio del sistema",
   "start.start": "Iniciar",
   "start.stop": "Detener",
   "nav.label": "Páginas",

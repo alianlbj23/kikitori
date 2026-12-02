@@ -44,6 +44,7 @@ export const zhTW = {
   "device.hint.interpret": "即時口譯會使用麥克風。",
   "device.hint.missing": "先前選擇的裝置目前找不到，會改用系統預設。",
   "device.systemDefault": "系統預設",
+  "device.macSystemAudio": "系統聲音",
   "start.start": "開始",
   "start.stop": "停止",
   "nav.label": "頁面",

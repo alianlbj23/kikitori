@@ -416,5 +416,34 @@ class ProcessTest(unittest.TestCase):
         child.wait.assert_called_once()
 
 
+@unittest.skipIf(sys.platform == "win32", "quick-test.command 是 POSIX shell 腳本")
+class CommandScriptTest(unittest.TestCase):
+    def test_finder_path_includes_homebrew_keg_only_tools(self) -> None:
+        # Finder 啟動不讀 shell 設定；Homebrew 的 rustup 與 node@24 是 keg-only，
+        # 不進 brew 的 bin。啟動器沒加它們的路徑，就算已安裝仍會回報缺少工具。
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            seen = home / "path.txt"
+            uv = home / ".local/bin/uv"
+            uv.parent.mkdir(parents=True)
+            uv.write_text(
+                f'#!/bin/sh\nprintf %s "$PATH" > "{seen}"\n', encoding="utf-8"
+            )
+            uv.chmod(0o755)
+            subprocess.run(
+                ["/bin/sh", str(ROOT / "quick-test.command")],
+                env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+            )
+            entries = seen.read_text(encoding="utf-8").split(os.pathsep)
+        self.assertIn("/opt/homebrew/opt/rustup/bin", entries)
+        self.assertIn("/usr/local/opt/rustup/bin", entries)
+        self.assertIn("/opt/homebrew/opt/node@24/bin", entries)
+        self.assertIn("/usr/local/opt/node@24/bin", entries)
+
+
 if __name__ == "__main__":
     unittest.main()

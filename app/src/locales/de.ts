@@ -40,6 +40,7 @@ export const de: Messages = {
   "device.hint.missing":
     "Das zuvor gewählte Gerät ist nicht verfügbar; stattdessen wird der Systemstandard verwendet.",
   "device.systemDefault": "Systemstandard",
+  "device.macSystemAudio": "Systemaudio",
   "start.start": "Starten",
   "start.stop": "Stoppen",
   "nav.label": "Seiten",

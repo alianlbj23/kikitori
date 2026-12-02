@@ -175,6 +175,24 @@ class ScreenCaptureKitSourceTest(unittest.TestCase):
         self.assertEqual(api.stopped_with, "stream")
         self.assertEqual(src.read(timeout=1.0).shape, (0,))
 
+    def test_stop_during_start_still_stops_the_stream(self) -> None:
+        # 引擎的 session.stop 會在 start() 進行中（例如等權限詢問）從別的執行緒呼叫 stop()；
+        # 不能讓剛開好的串流沒人停止（螢幕錄製指示會一直亮）。
+        api = FakeApi()
+        src = backend.ScreenCaptureKitSource(api_factory=lambda: api)
+        original = api.start_stream
+
+        def start_then_stopped(content: Any, handler: Any, timeout: float) -> Any:
+            stream = original(content, handler, timeout)
+            src.stop()  # 停止落在串流開好、還沒登記之間
+            return stream
+
+        api.start_stream = start_then_stopped  # type: ignore[method-assign]
+        with self.assertRaises(CaptureError):
+            src.start()
+        self.assertEqual(api.stopped_with, "stream")
+        src.stop()
+
     def test_permission_denied_from_start(self) -> None:
         api = FakeApi(content_error=backend.map_ns_error(-3801, "declined"))
         src = backend.ScreenCaptureKitSource(api_factory=lambda: api)

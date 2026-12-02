@@ -9,6 +9,7 @@
 import logging
 import math
 import threading
+import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Protocol
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 MAX_BUFFER_SECONDS = 5.0
 OPEN_TIMEOUT = 5.0
+OPEN_POLL_INTERVAL = 0.1
+"""`start()` 等開啟時多久檢查一次 `stop()`。"""
 JOIN_TIMEOUT = 2.0
 
 
@@ -72,7 +75,8 @@ def _default_mapper(exc: BaseException) -> CaptureError:
 class ThreadedSource:
     """以一條 daemon 擷取執行緒實作 `AudioSource`。
 
-    `start()` 最多等 `open_timeout` 秒讓裝置開啟；開啟失敗或逾時都會拋錯。
+    `start()` 最多等 `open_timeout` 秒讓裝置開啟；開啟失敗或逾時都會拋錯（逾時的錯誤可由
+    `open_timeout_error` 指定，例如 macOS 等使用者回答權限詢問時改報權限錯誤）。
     執行中的錯誤會在已收到的資料讀完後，由 `read()` 拋出。
     """
 
@@ -84,8 +88,10 @@ class ThreadedSource:
         max_buffer_seconds: float = MAX_BUFFER_SECONDS,
         open_timeout: float = OPEN_TIMEOUT,
         join_timeout: float = JOIN_TIMEOUT,
+        open_timeout_error: Callable[[float], CaptureError] | None = None,
     ) -> None:
         self._opener = opener
+        self._open_timeout_error = open_timeout_error
         self._map_error = map_error
         max_samples = round(
             positive_seconds("max_buffer_seconds", max_buffer_seconds) * SAMPLE_RATE
@@ -116,11 +122,20 @@ class ThreadedSource:
             target=self._run, name="kikitori-capture", daemon=True
         )
         self._thread.start()
-        if not self._opened.wait(self._open_timeout):
-            self._stop_event.set()
-            raise CaptureError(
-                f"timed out after {self._open_timeout:.1f}s opening audio device"
-            )
+        # 分段等待：等開啟期間（macOS 權限詢問可等兩分鐘）別的執行緒呼叫 stop() 要能立刻結束
+        deadline = time.monotonic() + self._open_timeout
+        while not self._opened.wait(
+            min(OPEN_POLL_INTERVAL, max(0.0, deadline - time.monotonic()))
+        ):
+            if self._stop_event.is_set():
+                raise CaptureError("capture was stopped before the audio device opened")
+            if time.monotonic() >= deadline:
+                self._stop_event.set()
+                if self._open_timeout_error is not None:
+                    raise self._open_timeout_error(self._open_timeout)
+                raise CaptureError(
+                    f"timed out after {self._open_timeout:.1f}s opening audio device"
+                )
         if self._open_error is not None:
             self._thread.join(self._join_timeout)
             # 丟出新的複本而不是保存的物件：否則呼叫端（Pipeline.start → GPU 上的模型）的
@@ -138,7 +153,12 @@ class ThreadedSource:
         """停止擷取並等待擷取執行緒結束；可重複呼叫。"""
         self._stop_event.set()
         thread = self._thread
-        if (
+        if thread is not None and not self._opened.is_set():
+            # 還卡在開啟裝置的系統呼叫裡（macOS 權限詢問）：join 也等不到，只會讓呼叫端
+            # （引擎的 session.stop，單執行緒處理請求）多卡 join_timeout。返回後它會看到
+            # stop 事件自己結束；執行緒是 daemon，不會阻擋程式結束。
+            logger.info("audio device is still opening; not waiting for it")
+        elif (
             thread is not None
             and thread.is_alive()
             and thread is not threading.current_thread()

@@ -41,6 +41,7 @@ export const ru: Messages = {
   "device.hint.interpret": "Синхронный перевод использует микрофон.",
   "device.hint.missing": "Выбранное ранее устройство недоступно; будет использовано системное по умолчанию.",
   "device.systemDefault": "Системное по умолчанию",
+  "device.macSystemAudio": "Системный звук",
   "start.start": "Запустить",
   "start.stop": "Остановить",
   "nav.label": "Страницы",

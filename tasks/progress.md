@@ -255,3 +255,13 @@
 - 新增三個測試，涵蓋整體進度與重複回報、到達 100% 後錯誤／斷線、非法識別字與數值。修正前有三個斷言失敗，修正後 Ollama 45 個測試通過。
 - 完整 Python 2276 個通過（既有 POSIX 權限測試在 Windows 略過 1 個）；前端型別、1978 個測試與 build，Rust fmt／Clippy／133 個測試，Ruff、212 檔格式與 0.5.0 版本檢查也通過。紀錄在 `build/ollama-progress/`，另經 agent 唯讀審查確認修改範圍與官方互斥下載路徑。
 - 目前證明的是官方回應格式的相容性缺陷；尚未取得 Mac 的 Ollama 版本與原始串流，更新後仍需實機確認。沒有修改版本、依賴、UI 或 CI。
+
+## 2026-12-02 — Mac 實機（M1 8 GB）驗證與修正
+
+- **口譯模式在 Mac 完全不能開始**：soundcard 的 CoreAudio 要求區塊 ≤ 512 frames，原本 20 ms（960）一開就 `TypeError`。macOS 改用 10 ms 區塊（`MACOS_BLOCK_SECONDS`），實機錄音正常。
+- **麥克風權限**：新增 `capture/_macos_permission.py`（pyobjc-core 動態載入 AVFoundation，不加依賴）。被拒直接報 `microphone_permission_denied`；尚未詢問時等使用者回答 120 秒，按「不允許」或逾時也報權限錯誤。
+- **停止不再卡住引擎**：`ThreadedSource.start()` 等開啟時可被 `stop()` 中斷；引擎把開啟中的來源記在 session，`session.stop` 不等鎖就先停它（本機與遠端路徑都是），以 idle 結束。獨立審查後再修兩點：ScreenCaptureKit 的 start／stop 同時執行時不會留下沒人停的串流（加鎖）；開啟還卡在系統呼叫時 `stop()` 不再 join 2 秒。
+- **介面**：Mac 系統聲音來源名稱改依介面語言顯示（`device.macSystemAudio`，13 語）；越南語複數補 `one`，測試容許 CLDR 版本差異（Node ICU 79 有 `one`，WebKit 沒有）。
+- **快速測試入口**：PATH 補 Homebrew keg-only 的 rustup、node@24。
+- 實機驗證：系統聲音、麥克風、引擎端到端（影片翻譯與口譯各 3/3 句）、打包引擎、正式版 app 啟動、Ollama 下載進度、ASR 速度；細節見 `tasks/acceptance-report.md` 的「macOS 實機驗證」。
+- 檢查：Python 2293（略過 3）、ruff、format、版本一致；tsc、vitest 1979、build；cargo fmt、clippy、test 133。尚未 commit。

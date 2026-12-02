@@ -41,6 +41,7 @@ export const fr: Messages = {
   "device.hint.missing":
     "Le périphérique choisi précédemment n’est pas disponible\u00A0; le périphérique par défaut du système sera utilisé.",
   "device.systemDefault": "Par défaut du système",
+  "device.macSystemAudio": "Son du système",
   "start.start": "Démarrer",
   "start.stop": "Arrêter",
   "nav.label": "Pages",

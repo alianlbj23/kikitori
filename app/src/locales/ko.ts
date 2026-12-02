@@ -42,6 +42,7 @@ export const ko: Messages = {
   "device.hint.interpret": "실시간 통역은 마이크를 사용합니다.",
   "device.hint.missing": "이전에 선택한 장치를 찾을 수 없어 시스템 기본 장치를 사용합니다.",
   "device.systemDefault": "시스템 기본값",
+  "device.macSystemAudio": "시스템 오디오",
   "start.start": "시작",
   "start.stop": "중지",
   "nav.label": "페이지",

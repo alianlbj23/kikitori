@@ -40,6 +40,7 @@ export const ptBR: Messages = {
   "device.hint.interpret": "A interpretação ao vivo usa o microfone.",
   "device.hint.missing": "O dispositivo escolhido antes não está disponível; será usado o padrão do sistema.",
   "device.systemDefault": "Padrão do sistema",
+  "device.macSystemAudio": "Áudio do sistema",
   "start.start": "Iniciar",
   "start.stop": "Parar",
   "nav.label": "Páginas",

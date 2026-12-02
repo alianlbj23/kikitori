@@ -1,6 +1,8 @@
 #!/bin/sh
 # Finder does not necessarily inherit the PATH configured in an interactive shell.
-PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Homebrew's rustup and node@24 are keg-only, so cargo/rustc/node/npm are not in
+# Homebrew's bin unless the user linked them; their shell rc adds these instead.
+PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/opt/homebrew/opt/node@24/bin:/usr/local/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export PATH
 
 if ! cd "$(dirname "$0")"; then

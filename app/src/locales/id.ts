@@ -40,6 +40,7 @@ export const id: Messages = {
   "device.hint.interpret": "Penerjemahan lisan langsung menggunakan mikrofon.",
   "device.hint.missing": "Perangkat yang Anda pilih sebelumnya tidak tersedia; perangkat bawaan sistem akan digunakan.",
   "device.systemDefault": "Bawaan sistem",
+  "device.macSystemAudio": "Audio sistem",
   "start.start": "Mulai",
   "start.stop": "Hentikan",
   "nav.label": "Halaman",

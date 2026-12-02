@@ -40,6 +40,7 @@ export const en: Messages = {
   "device.hint.interpret": "Live interpreting uses the microphone.",
   "device.hint.missing": "The device you chose earlier is not available; the system default will be used.",
   "device.systemDefault": "System default",
+  "device.macSystemAudio": "System audio",
   "start.start": "Start",
   "start.stop": "Stop",
   "nav.label": "Pages",

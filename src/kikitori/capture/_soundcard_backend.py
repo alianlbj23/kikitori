@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from kikitori.capture import _macos_permission
 from kikitori.capture.errors import (
     BackendUnavailableError,
     CaptureError,
@@ -42,6 +43,10 @@ BACKEND = "soundcard"
 CAPTURE_RATE = 48000
 # 20 ms：PulseAudio 的 fragsize 由它決定（不設會是秒級延遲）。
 BLOCK_SECONDS = 0.02
+# macOS：soundcard 的 CoreAudio 後端要求 blocksize 不超過 AudioUnit 的
+# MaximumFramesPerSlice（M1／macOS 27 實測 512 frames），20 ms（960 frames）一開就
+# TypeError。10 ms（48 kHz 時 480 frames）在限制內。
+MACOS_BLOCK_SECONDS = 0.01
 # 多久確認一次裝置還在。PulseAudio／PipeWire 在裝置移除時會把串流搬到預設 source
 # 而不報錯（例如拔掉 USB 耳機後，monitor 的串流被搬到麥克風），所以要自己檢查。
 # 不在清單上時隔 PRESENCE_RECHECK 秒當場再查一次，仍不在才算消失：避免列舉偶爾
@@ -49,6 +54,14 @@ BLOCK_SECONDS = 0.02
 # 只送秒級的區塊，多等一輪就多混進那麼多他處音訊——容器內 sine source 實測約 2 s）。
 PRESENCE_INTERVAL = 0.25
 PRESENCE_RECHECK = 0.1
+# macOS 第一次開麥克風時會跳權限詢問，CoreAudio 卡到使用者回答才返回；一般的開啟逾時
+# （幾秒）不夠人讀完對話框。session.start 在開啟裝置前就回應了，等久一點不會讓介面逾時。
+PERMISSION_PROMPT_TIMEOUT = 120.0
+MICROPHONE_SETTINGS_HINT = (
+    "enable kikitori in System Settings > Privacy & Security > Microphone, "
+    "then start again"
+)
+AuthorizationCheck = Callable[[], _macos_permission.MicrophoneAuthorization]
 
 _PULSE_STREAM_FAILED = "stream is in status failed"
 _ACCESS_DENIED = "0x80070005"
@@ -191,14 +204,66 @@ def open_microphone(
     native_id: str | None,
     *,
     presence_interval: float = PRESENCE_INTERVAL,
+    authorization: AuthorizationCheck | None = None,
+    open_timeout: float = OPEN_TIMEOUT,
+    prompt_timeout: float = PERMISSION_PROMPT_TIMEOUT,
 ) -> "SoundcardSource":
-    """找到裝置（同 `find_microphone()`）並建立來源；擷取中裝置從清單消失時拋 `DeviceLostError`。"""
+    """找到裝置（同 `find_microphone()`）並建立來源；擷取中裝置從清單消失時拋 `DeviceLostError`。
+
+    macOS 的所有輸入裝置（含 BlackHole）都受「麥克風」權限管制，而 CoreAudio 不回報權限
+    錯誤，所以先查權限（`authorization`，預設查 AVFoundation）：
+
+    - 被拒或受限制：直接拋 `MicrophonePermissionError`，不開裝置（否則只會錄到全零）。
+    - 尚未詢問：開啟時系統會跳出詢問並卡住，開啟逾時改為 `prompt_timeout`；開啟後再查一次，
+      使用者按了「不允許」或一直沒回答都拋 `MicrophonePermissionError`。
+
+    Raises:
+        DeviceNotFoundError: 找不到裝置。
+        MicrophonePermissionError: macOS 已拒絕麥克風權限。
+    """
+    status: _macos_permission.MicrophoneAuthorization = "unknown"
+    if platform == "darwin":
+        check = authorization or _macos_permission.microphone_authorization
+        status = check()
+        if status in ("denied", "restricted"):
+            raise MicrophonePermissionError(
+                f"microphone access is {status} for this app; "
+                f"{MICROPHONE_SETTINGS_HINT}"
+            )
     mic = find_microphone(sc, platform, kind, native_id)
     mic_id = str(mic.id)
+    block_seconds = MACOS_BLOCK_SECONDS if platform == "darwin" else BLOCK_SECONDS
+    if status != "not_determined":
+        return SoundcardSource(
+            mic,
+            is_present=lambda: _device_listed(sc, platform, kind, mic_id),
+            presence_interval=presence_interval,
+            block_seconds=block_seconds,
+            open_timeout=open_timeout,
+        )
+    logger.info("macOS has not asked for microphone access yet; waiting for an answer")
+
+    def answered() -> None:
+        after = check()
+        if after in ("denied", "restricted"):
+            raise MicrophonePermissionError(
+                f"microphone access was not allowed; {MICROPHONE_SETTINGS_HINT}"
+            )
+
+    def unanswered(seconds: float) -> CaptureError:
+        return MicrophonePermissionError(
+            f"no answer to the macOS microphone permission prompt within "
+            f"{seconds:.0f}s; {MICROPHONE_SETTINGS_HINT}"
+        )
+
     return SoundcardSource(
         mic,
         is_present=lambda: _device_listed(sc, platform, kind, mic_id),
         presence_interval=presence_interval,
+        block_seconds=block_seconds,
+        open_timeout=prompt_timeout,
+        after_open=answered,
+        open_timeout_error=unanswered,
     )
 
 
@@ -270,6 +335,8 @@ class SoundcardSource(ThreadedSource):
     `is_present` 給了的話，擷取中每 `presence_interval` 秒呼叫一次，回傳 False 且
     `PRESENCE_RECHECK` 秒後再查仍是 False 時以 `DeviceLostError` 結束；它拋出 `CaptureError`
     （列舉失敗）時只記錄、不結束（`open_microphone()` 會設定它）。
+    `after_open` 在裝置開啟後、開始讀取前於擷取執行緒呼叫，拋出的 `CaptureError` 即開啟失敗
+    （macOS 用來確認使用者在權限詢問中的回答）。
     """
 
     def __init__(
@@ -283,6 +350,8 @@ class SoundcardSource(ThreadedSource):
         max_buffer_seconds: float = MAX_BUFFER_SECONDS,
         open_timeout: float = OPEN_TIMEOUT,
         join_timeout: float = JOIN_TIMEOUT,
+        after_open: Callable[[], None] | None = None,
+        open_timeout_error: Callable[[float], CaptureError] | None = None,
     ) -> None:
         if isinstance(capture_rate, bool) or not isinstance(capture_rate, int):
             raise TypeError(f"capture_rate must be an int, got {capture_rate!r}")
@@ -304,6 +373,8 @@ class SoundcardSource(ThreadedSource):
                 samplerate=capture_rate, channels=channels, blocksize=block_frames
             )
             with recorder as rec:
+                if after_open is not None:
+                    after_open()
                 yield _RecorderReader(
                     rec,
                     capture_rate,
@@ -319,4 +390,5 @@ class SoundcardSource(ThreadedSource):
             max_buffer_seconds=max_buffer_seconds,
             open_timeout=open_timeout,
             join_timeout=join_timeout,
+            open_timeout_error=open_timeout_error,
         )

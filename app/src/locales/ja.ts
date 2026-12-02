@@ -40,6 +40,7 @@ export const ja: Messages = {
   "device.hint.interpret": "リアルタイム通訳ではマイクを使用します。",
   "device.hint.missing": "以前選択したデバイスが見つからないため、システムの既定のデバイスを使用します。",
   "device.systemDefault": "システムの既定",
+  "device.macSystemAudio": "システムの音声",
   "start.start": "開始",
   "start.stop": "停止",
   "nav.label": "ページ",

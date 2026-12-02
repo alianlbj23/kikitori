@@ -438,6 +438,7 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
   - 進度：各層（digest）的 completed／total 加總後回報 `(completed, total)`，只在改變時回報；新的層出現時 total 會變大。
     Ollama 的 tensor／transfer 路徑以 `status: "pulling model"`、`digest: "sha256:model"` 回報整個模型的進度，取代逐層回報；必須接受這個固定識別字，否則 UI 會停在初始 0，直到成功。它只用來分組進度，檔案驗證仍由 Ollama 負責。數字驗證、去重、取消、逾時與收到 `success` 才完成的規則不變。
     依據：2026-12-02 查核的 [Ollama 官方原始碼](https://github.com/ollama/ollama/blob/abd187bdc55a9e6ebaf96fa0c6e142efd21a769d/server/images.go#L1527-L1533)；`tests/test_hardware_ollama.py` 以本機 HTTP 串流重播此格式，涵蓋進度、錯誤／缺少 success 與非法欄位。
+    Mac 實機（2026-12-02，M1 8 GB、macOS 27.0.1、Ollama 0.40.19）：以隔離的 `ollama serve`（另一個 port 與模型資料夾，不碰使用者模型庫）用 `pull_model()` 下載 `qwen3.5:0.8b`（1.24 GB），兩次各約 140 s，第一行就有正確的 total、最後 100% 並收到 `success`。串流約 7.7 萬行裡有約 1000 次 completed 往回 16384 bytes（Ollama 並行區塊的計數順序），佔總量 0.001%；引擎每 0.25 s／1% 才送一次 `download_progress`，介面只顯示百分比與容量、不算速度，所以不另外處理。
   - 收到 `success` 才算完成；串流在那之前結束 → `PullError`。串流開始後狀態碼已是 200，官方文件說明錯誤只會以最後一行
     `{"error": …}` 出現（實測不存在的模型就是這樣）。HTTP 狀態碼不是 200 → `PullError("HTTP <code> from /api/pull: <error>")`
     （官方錯誤格式 `{"error": "…"}`，`application/json`）；401／403 → `OllamaAuthError`；3xx → `PullError`（寫明不跟隨轉址）。

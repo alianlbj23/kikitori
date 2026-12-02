@@ -6,8 +6,12 @@ memory_soak #1：開裝置失敗時 `start()` 重新丟出存在 source 裡的�
 """
 
 import gc
+import threading
+import time
 import unittest
 import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -70,6 +74,63 @@ class ThreadedSourceOpenErrorTest(unittest.TestCase):
         source.stop()
         del source
         self.assertIsNone(source_ref())
+
+
+class ThreadedSourceStopWhileOpeningTest(unittest.TestCase):
+    """macOS 第一次開麥克風時 CoreAudio 會卡到使用者回答權限詢問（最多等兩分鐘）；
+    這段期間 `stop()` 要讓 `start()` 立刻結束，引擎的 session.stop 才不會跟著卡住。"""
+
+    def test_stop_from_another_thread_ends_a_pending_open(self) -> None:
+        release = threading.Event()
+        entered = threading.Event()
+
+        @contextmanager
+        def stuck() -> Iterator[Any]:
+            entered.set()
+            release.wait(10)
+            raise OSError("closed")
+            yield  # pragma: no cover
+
+        self.addCleanup(release.set)
+        source = ThreadedSource(stuck, open_timeout=60.0, join_timeout=2.0)
+        errors: list[BaseException] = []
+
+        def start() -> None:
+            try:
+                source.start()
+            except CaptureError as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=start)
+        thread.start()
+        self.assertTrue(entered.wait(5))
+        began = time.monotonic()
+        source.stop()
+        # 開啟還卡在系統呼叫裡的執行緒等也沒用：stop() 不能為它 join（引擎單執行緒處理請求）
+        self.assertLess(time.monotonic() - began, 0.5)
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIn("stopped", str(errors[0]))
+
+    def test_custom_timeout_error(self) -> None:
+        release = threading.Event()
+
+        @contextmanager
+        def stuck() -> Iterator[Any]:
+            release.wait(10)
+            raise OSError("closed")
+            yield  # pragma: no cover
+
+        self.addCleanup(release.set)
+        source = ThreadedSource(
+            stuck,
+            open_timeout=0.05,
+            join_timeout=0.1,
+            open_timeout_error=lambda s: DeviceNotFoundError(f"waited {s}"),
+        )
+        with self.assertRaises(DeviceNotFoundError):
+            source.start()
 
 
 class ChunkBufferErrorTest(unittest.TestCase):

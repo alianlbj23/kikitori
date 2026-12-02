@@ -85,6 +85,18 @@ export function sessionInfoPreview(text: string, max = SESSION_INFO_PREVIEW_CHAR
   return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : oneLine;
 }
 
+/** The engine's id for macOS system audio (ScreenCaptureKit); the engine names it in English only. */
+export const MAC_SYSTEM_AUDIO_ID = "screencapturekit:loopback:system";
+
+/**
+ * A sound source's name for the menu. Device names come from the OS (already in
+ * the user's language) except the Mac system-audio source, which the engine
+ * names itself, so it is translated here.
+ */
+export function sourceLabel(device: DeviceInfo): string {
+  return device.id === MAC_SYSTEM_AUDIO_ID ? t("device.macSystemAudio") : device.name;
+}
+
 export interface DeviceMenuView {
   /** The default entry's text: the default device's own name, so the narrow menu shows the name (X-13). */
   readonly defaultLabel: string;
@@ -110,7 +122,7 @@ export function deviceMenuView(
   let hint = purpose;
   if (selected && !known) hint = t("device.hint.missing");
   else if (!selected) hint = t("device.hint.usingDefault", { purpose });
-  return { defaultLabel: fallback ? fallback.name : t("device.systemDefault"), hint };
+  return { defaultLabel: fallback ? sourceLabel(fallback) : t("device.systemDefault"), hint };
 }
 
 /** What the rail's scrolling middle hides: something above the top edge, below the bottom edge, or both. */

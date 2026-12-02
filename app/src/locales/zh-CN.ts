@@ -40,6 +40,7 @@ export const zhCN: Messages = {
   "device.hint.interpret": "实时口译会使用麦克风。",
   "device.hint.missing": "之前选择的设备当前找不到，将改用系统默认设备。",
   "device.systemDefault": "系统默认",
+  "device.macSystemAudio": "系统声音",
   "start.start": "开始",
   "start.stop": "停止",
   "nav.label": "页面",

@@ -375,6 +375,10 @@ class ScreenCaptureKitSource:
         self._api: _ScreenCaptureApi | None = None
         self._stream: Any = None
         self._started = False
+        # 引擎的 session.stop 可能在 start() 進行中從別的執行緒呼叫 stop()：串流的登記與
+        # 取走互斥，start() 開好串流時若已停止就自己停掉它，不會留下沒人停的串流。
+        self._lock = threading.Lock()
+        self._stopped = False
 
     @property
     def dropped_samples(self) -> int:
@@ -392,8 +396,15 @@ class ScreenCaptureKitSource:
             handler = _StreamHandler(
                 self._buffer, api.audio_output_type, api.extract_audio
             )
-            self._stream = api.start_stream(content, handler, self._open_timeout)
-            self._api = api
+            stream = api.start_stream(content, handler, self._open_timeout)
+            with self._lock:
+                stopped = self._stopped
+                if not stopped:
+                    self._stream = stream
+                    self._api = api
+            if stopped:
+                api.stop_stream(stream, self._join_timeout)
+                raise CaptureError("capture was stopped while ScreenCaptureKit started")
         except CaptureError as exc:
             logger.error("cannot start ScreenCaptureKit capture: %s", exc)
             self._buffer.close()
@@ -414,10 +425,12 @@ class ScreenCaptureKitSource:
         return self._buffer.get(timeout)
 
     def stop(self) -> None:
-        """停止擷取；可重複呼叫。"""
-        api, stream = self._api, self._stream
-        self._api = None
-        self._stream = None
+        """停止擷取；可重複呼叫，也可在 `start()` 進行中從別的執行緒呼叫。"""
+        with self._lock:
+            self._stopped = True
+            api, stream = self._api, self._stream
+            self._api = None
+            self._stream = None
         try:
             if api is not None and stream is not None:
                 api.stop_stream(stream, self._join_timeout)

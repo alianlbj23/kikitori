@@ -42,6 +42,7 @@ export const th: Messages = {
   "device.hint.interpret": "การล่ามแบบเรียลไทม์ใช้ไมโครโฟน",
   "device.hint.missing": "อุปกรณ์ที่คุณเลือกไว้ก่อนหน้านี้ไม่พร้อมใช้งาน จะใช้อุปกรณ์เริ่มต้นของระบบแทน",
   "device.systemDefault": "ค่าเริ่มต้นของระบบ",
+  "device.macSystemAudio": "เสียงของระบบ",
   "start.start": "เริ่ม",
   "start.stop": "หยุด",
   "nav.label": "หน้า",
