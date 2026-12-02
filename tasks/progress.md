@@ -147,3 +147,25 @@
 
 **下一步**
 - push 後在 alian_server `git pull` 並重開 app，用這台當用戶端實測。
+
+## 2026-12-02 — v0.5.0：介面全面改版、效能與翻譯、macOS（Preview）
+
+**完成**（分支 feat/ux-perf-mac；計畫與審查紀錄在 scratchpad/ui-audit，正式文件見 docs/specs/ui.md、hardware.md、ADR 0005–0007）
+- UI 審查：5 個 agent 分區（字幕頁、側欄、模型頁、設定頁、跨頁面）依 Vercel Web Interface Guidelines 與 frontend-design 準則實機截圖審查；Fable 5.2 審計畫後修訂（提醒三類、逐欄改了就存、側欄三段、準備清單、無聲音偵測、字幕視窗狀態列）。
+- 實作 WP0（共用基礎）→ WP1a–1d（開始競態、提醒系統、側欄、字幕頁）→ WP2（設定改了就存、配對對話框）→ WP3（模型頁、效能告知、下載錯誤代碼與取消、翻譯模型下載）→ WP4a（清理、引擎小修正、文件）→ WP4b（11 語言翻譯）→ 最後修正。
+- WP5 macOS：release 恢復（Preview）、Info.plist、macOS 14、⌃⌥ 與全域快速鍵開關、hardened runtime 關、權限錯誤碼、被動速度校正；CI macOS python 測試 28 → 3 分鐘（local_addresses 名稱解析）。
+- WP6：CTranslate2 4.9.1（large-v3 完整路徑中位 537→488 ms、P90 1023→783 ms，輸出相同）、keep_alive 30m、mps（實驗性）、CPS 只記 log、T3／T4 開關預設關（實測沒有變好）。
+- 版本 0.5.0、英文 release notes（3,957 字元）。
+
+**指令與結果**
+- Python 2213 OK（skip 1）、ruff check／format 通過；vitest 1944、tsc、build 通過；cargo fmt／clippy／test 124 通過。
+- CI 試建置（89e31db，[release-dry-run]）：test、app、release 三平台全綠，含 macOS 打包與冒煙測試。
+- 驗收：五份審查的高／中 46 項 → 修正後全部已修；新發現 12 項已修；全部情境無 JS 例外。
+
+**未完成 / 卡住**
+- 尚未合併、尚未發布。Mac 相關項目未在實機驗證（清單：tasks/acceptance-report.md）。
+- 可延後：關視窗保護在 macOS ⌘Q／更新重啟時不經過；全域快速鍵在讀到設定前先註冊；新增設定欄位的降版相容（release notes 已註明）。
+- 使用者決定是否刪除：D:\tmp_old_main.ts（審查 agent 產生）、app/src/lib/auto-dismiss.ts（已無引用）、Documents\kikitori\transcripts 裡驗收時產生的測試字幕檔。
+
+**下一步**
+- 使用者確認 PR 後合併到 main，CI 會發布 v0.5.0。
