@@ -240,3 +240,10 @@
 - `QUICK-TEST.md` 補充分支取得方式；Mac 入口以 Git mode `100755` 保存，clone 後可雙擊。
 - 使用本輪已通過的驗證：Python 2273（既有略過 1）、前端 1978、Rust 133，以及 lint、格式、版本檢查、正式版 TLS UI 和快速啟動實測。此輪交付只補文件，未變更受測程式。
 - 版本維持 0.5.0；不合併 main、不觸發正式發布，Mac 實際下載仍待測試。
+
+## 2026-12-02 — 修正 Actions 的快速測試路徑比較
+
+- 首次 push `6487ba1` 的 [test workflow](https://github.com/alianlbj23/kikitori/actions/runs/46855910082) 在 Windows／macOS 各有 8 個失敗，全部來自 `tests/test_quick_test.py`；Ubuntu Python、三平台引擎打包與 app workflow 均通過。
+- 原因是測試暫存根目錄未 `resolve()`，但啟動器會解析實際路徑：macOS `/var` 對 `/private/var`、Windows `RUNNER~1` 對 `runneradmin`。除了命令字串比較，也讓模擬缺檔的路徑比對失效。
+- 在工作區建立 junction 暫存別名，先重現相同的 8 個失敗，再將 fixture 根目錄改為解析後路徑；26 個相關測試全部通過。保留全部測試與斷言，沒有修改啟動器、下載邏輯或 CI。
+- Ruff、212 檔格式與版本一致性通過；重現紀錄在 `build/ci-path-alias/red.log`／`green.log`，完整 Python 紀錄在 `python-full.log`。修正推送至同一測試分支，由既有 Actions 再驗證三平台。

@@ -39,7 +39,9 @@ class LauncherTest(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="quick test ")
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        # macOS 的 /var 與 Windows 短檔名可能是別名；與啟動器使用同一個實際路徑，
+        # 才能正確比對命令與模擬缺檔，不把同一個檔案誤認為不同位置。
+        self.root = Path(folder.name).resolve()
         self.bin = self.root / "tools with spaces"
         self.bin.mkdir()
         self.tools = {
