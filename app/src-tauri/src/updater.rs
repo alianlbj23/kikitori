@@ -12,9 +12,16 @@
 //! (`AppHandle::cleanup_before_exit`). macOS and Linux do not exit after installing;
 //! their restart goes through `request_restart` → `RunEvent::Exit`, which already
 //! shuts the engine down.
+//!
+//! Downloading and installing are two commands so the page can save what it holds
+//! in between: on Windows installing quits at once, with no exit request the close
+//! guard (`close_guard.rs`) could stop, so the page runs its quit preparation
+//! (save, ask about unsaved work) after [`update_download`] and before
+//! [`update_install`]; minutes of downloading must not be a gap in which edits
+//! are lost. Elsewhere it does so before the restart.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -29,18 +36,42 @@ use crate::overlay::{MAIN_LABEL, OVERLAY_LABEL, OverlayState};
 const MIN_TIMEOUT_MS: u64 = 1_000;
 const MAX_TIMEOUT_MS: u64 = 30 * 60_000;
 
-/// The update found by the last [`update_check`], waiting for [`update_install`].
+/// The update found by the last [`update_check`], waiting for [`update_download`]
+/// and [`update_install`].
 #[derive(Default)]
 pub struct PendingUpdate {
     update: Mutex<Option<Update>>,
+    /// The verified package kept by [`update_download`] for [`update_install`].
+    downloaded: Mutex<Option<Downloaded>>,
     /// Set by the `on_before_exit` hook: if installing fails after it ran, the
     /// engine is down and has to be started again.
     hook_ran: AtomicBool,
-    /// An install is downloading or running; a second click must not start another.
+    /// A download or install is running; a second click must not start another.
     installing: AtomicBool,
 }
 
-/// Clears [`PendingUpdate::installing`] however `update_install` returns.
+/// A downloaded package and the version it is (an install checks it is still the pending update's).
+#[derive(Debug, Clone)]
+struct Downloaded {
+    version: String,
+    /// Shared, not copied: an installer is tens of MB.
+    bytes: Arc<Vec<u8>>,
+}
+
+/// The package to install for the pending update `version`: the one downloaded
+/// for exactly that version, never one left from an older check.
+fn package_for(version: &str, downloaded: Option<&Downloaded>) -> Result<Arc<Vec<u8>>, String> {
+    match downloaded {
+        Some(d) if d.version == version => Ok(Arc::clone(&d.bytes)),
+        Some(d) => Err(format!(
+            "the downloaded package is {}, not {version}; download the update again",
+            d.version
+        )),
+        None => Err("the update is not downloaded yet".to_string()),
+    }
+}
+
+/// Clears [`PendingUpdate::installing`] however `update_download` or `update_install` returns.
 struct InstallGuard<'a>(&'a AtomicBool);
 
 impl Drop for InstallGuard<'_> {
@@ -140,6 +171,10 @@ pub async fn update_check(
     timeout_ms: u64,
 ) -> Result<Option<UpdateInfo>, String> {
     let timeout = validate_timeout_ms(timeout_ms)?;
+    // A new answer would replace the update a running download or install belongs to.
+    if pending.installing.load(Ordering::SeqCst) {
+        return Err("an update is being downloaded or installed".to_string());
+    }
     let updater = app
         .updater_builder()
         .timeout(timeout)
@@ -153,38 +188,41 @@ pub async fn update_check(
         notes: u.body.clone(),
     });
     *lock(&pending.update) = found;
+    // A package downloaded for an older answer is not this update's.
+    *lock(&pending.downloaded) = None;
     Ok(info)
 }
 
-/// Downloads, verifies and installs the update found by [`update_check`],
-/// reporting progress on `on_event`. On Windows the app exits from inside this
-/// call (after the hook shut the engine down); elsewhere it returns and the
-/// webview offers a restart.
+/// Marks a download or install as running; an error if one already is.
+fn start_busy(pending: &PendingUpdate) -> Result<InstallGuard<'_>, String> {
+    if pending.installing.swap(true, Ordering::SeqCst) {
+        return Err("an update is already being downloaded or installed".to_string());
+    }
+    Ok(InstallGuard(&pending.installing))
+}
+
+/// Downloads and verifies the update found by [`update_check`], reporting
+/// progress on `on_event`, and keeps the package for [`update_install`].
 #[tauri::command]
-pub async fn update_install(
-    app: AppHandle,
+pub async fn update_download(
     pending: State<'_, PendingUpdate>,
     on_event: Channel<DownloadEvent>,
     timeout_ms: u64,
 ) -> Result<(), String> {
     let timeout = validate_timeout_ms(timeout_ms)?;
-    if pending.installing.swap(true, Ordering::SeqCst) {
-        return Err("an update is already being installed".to_string());
-    }
-    let _guard = InstallGuard(&pending.installing);
+    let _busy = start_busy(&pending)?;
     let mut update = lock(&pending.update)
         .clone()
-        .ok_or_else(|| "no update to install; check for updates first".to_string())?;
+        .ok_or_else(|| "no update to download; check for updates first".to_string())?;
     update.timeout = Some(timeout);
-    pending.hook_ran.store(false, Ordering::SeqCst);
     let send = |event: DownloadEvent| {
         if let Err(e) = on_event.send(event) {
             log::warn!("cannot report update progress: {e}");
         }
     };
     let mut first_chunk = true;
-    let result = update
-        .download_and_install(
+    let bytes = update
+        .download(
             |chunk_length, content_length| {
                 if first_chunk {
                     first_chunk = false;
@@ -194,7 +232,33 @@ pub async fn update_install(
             },
             || send(DownloadEvent::Finished),
         )
-        .await;
+        .await
+        .map_err(|e| {
+            log::error!("update download failed: {e}");
+            e.to_string()
+        })?;
+    *lock(&pending.downloaded) = Some(Downloaded {
+        version: update.version.clone(),
+        bytes: Arc::new(bytes),
+    });
+    Ok(())
+}
+
+/// Installs the package [`update_download`] kept (verified again by the plugin).
+/// On Windows the app exits from inside this call (after the hook shut the
+/// engine down); elsewhere it returns and the webview offers a restart.
+#[tauri::command]
+pub async fn update_install(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<(), String> {
+    let _busy = start_busy(&pending)?;
+    let update = lock(&pending.update)
+        .clone()
+        .ok_or_else(|| "no update to install; check for updates first".to_string())?;
+    let bytes = package_for(&update.version, lock(&pending.downloaded).as_ref())?;
+    pending.hook_ran.store(false, Ordering::SeqCst);
+    let result = update.install(bytes.as_slice());
     if let Err(e) = result {
         log::error!("update install failed: {e}");
         if pending.hook_ran.load(Ordering::SeqCst) {
@@ -245,6 +309,21 @@ mod tests {
         assert!(validate_timeout_ms(0).is_err());
         assert!(validate_timeout_ms(999).is_err());
         assert!(validate_timeout_ms(MAX_TIMEOUT_MS + 1).is_err());
+    }
+
+    #[test]
+    fn only_the_package_of_the_pending_version_is_installed() {
+        assert!(package_for("0.6.0", None).is_err());
+        let d = Downloaded {
+            version: "0.6.0".to_string(),
+            bytes: Arc::new(vec![1, 2, 3]),
+        };
+        assert_eq!(
+            package_for("0.6.0", Some(&d)).unwrap().as_slice(),
+            &[1, 2, 3]
+        );
+        // A newer check found 0.6.1 after 0.6.0 was downloaded: never install the old package for it.
+        assert!(package_for("0.6.1", Some(&d)).is_err());
     }
 
     #[test]

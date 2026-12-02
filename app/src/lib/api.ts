@@ -223,11 +223,8 @@ export const api = {
   async updateCheck(timeoutMs: number): Promise<UpdateInfo | null> {
     return parseUpdateInfo(await invoke("update_check", { timeoutMs }));
   },
-  /**
-   * Downloads, verifies and installs the update found by `updateCheck`. On
-   * Windows the app exits during this call (the engine is shut down first).
-   */
-  async updateInstall(onEvent: (event: UpdateDownloadEvent) => void, timeoutMs: number): Promise<void> {
+  /** Downloads and verifies the update found by `updateCheck`; Rust keeps it for `updateInstall`. */
+  async updateDownload(onEvent: (event: UpdateDownloadEvent) => void, timeoutMs: number): Promise<void> {
     const channel = new Channel<unknown>();
     channel.onmessage = (message) => {
       let event: UpdateDownloadEvent;
@@ -239,7 +236,14 @@ export const api = {
       }
       onEvent(event);
     };
-    await invoke("update_install", { onEvent: channel, timeoutMs });
+    await invoke("update_download", { onEvent: channel, timeoutMs });
+  },
+  /**
+   * Installs the update `updateDownload` fetched. On Windows the app exits during
+   * this call (the engine is shut down first), so the page saves before it.
+   */
+  async updateInstall(): Promise<void> {
+    await invoke("update_install");
   },
   /** Opens the NVIDIA CUDA EULA (one of the two URLs the opener permission allows). */
   async openNvidiaEula(): Promise<void> {

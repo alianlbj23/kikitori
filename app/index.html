@@ -1088,5 +1088,16 @@
         <button type="button" class="ghost" id="leave-stay"></button>
       </div>
     </dialog>
+
+    <!-- Quitting with settings that could not be saved, or after a failure while quitting (lib/close-guard.ts). -->
+    <dialog class="pair-dialog quit-dialog" id="quit-dialog" aria-labelledby="quit-title" aria-describedby="quit-text">
+      <h2 id="quit-title"></h2>
+      <p id="quit-text"></p>
+      <ul class="quit-items" id="quit-items"></ul>
+      <div class="form-actions">
+        <button type="button" class="primary" id="quit-stay"></button>
+        <button type="button" class="ghost" id="quit-close"></button>
+      </div>
+    </dialog>
   </body>
 </html>

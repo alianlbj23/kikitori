@@ -1218,7 +1218,7 @@ pub fn overlay_get_state(overlay: State<'_, OverlayState>) -> OverlaySnapshot {
     overlay.snapshot()
 }
 
-fn broadcast_overlay(app: &AppHandle, overlay: &OverlayState) {
+pub(crate) fn broadcast_overlay(app: &AppHandle, overlay: &OverlayState) {
     if let Err(e) = app.emit(EVENT_OVERLAY_STATE, overlay.snapshot()) {
         log::error!("cannot emit overlay state: {e}");
     }
@@ -1309,22 +1309,24 @@ pub async fn shortcuts_set_enabled(
 }
 
 /// The settings page holds unsaved work (a typed field, 語言 or 術語表 not
-/// applied): closing the window asks the page first (close_guard.rs).
+/// applied, 本場資訊 or the compute host address not saved): closing the window
+/// or quitting asks the page first (close_guard.rs).
 #[tauri::command]
 pub fn app_close_guard(enabled: bool) {
-    crate::close_guard::set_guard(enabled);
+    crate::close_guard::state().set_guard(enabled);
 }
 
 /// The page got close request `request` and handles it (saves, asks, then `app_exit`).
 #[tauri::command]
 pub fn app_close_ack(request: u64) {
-    crate::close_guard::acknowledge(request);
+    crate::close_guard::state().acknowledge(request);
 }
 
-/// Quits after the page saved or the user chose to close (the overlay and engine go too).
+/// Quits after the page saved or the user chose to close (the overlay and engine
+/// go too). The exit request this causes is not handed to the page again.
 #[tauri::command]
 pub fn app_exit(app: AppHandle) {
-    app.exit(0);
+    crate::close_guard::quit(&app);
 }
 
 /// The settings file's folder from the engine's own answer (`settings.get` `path`).

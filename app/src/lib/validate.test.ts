@@ -255,6 +255,10 @@ describe("command results", () => {
     expect(parseOverlaySnapshot({ ...snap, shortcuts_enabled: false }).shortcuts_enabled).toBe(false);
     // Not a boolean: ignored (on), never read as "off" or "on" by accident.
     expect(parseOverlaySnapshot({ ...snap, shortcuts_enabled: "false" }).shortcuts_enabled).toBe(true);
+    // Not registered yet at launch (Rust waits for the setting): older builds registered at once.
+    expect(parseOverlaySnapshot(snap).shortcuts_pending).toBe(false);
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_pending: true }).shortcuts_pending).toBe(true);
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_pending: "true" }).shortcuts_pending).toBe(false);
   });
 
   it("recognises serialized command errors only", () => {

@@ -265,6 +265,11 @@ export interface OverlaySnapshot {
   status: OverlayStatus;
   /** The global shortcuts are switched on (`shortcuts.enabled`, WP5); older Rust builds: true. */
   shortcuts_enabled: boolean;
+  /**
+   * Rust has not applied `shortcuts.enabled` yet (launch: it waits for the main window's
+   * first `shortcuts_set_enabled`, or its fallback), so nothing is registered; older Rust builds: false.
+   */
+  shortcuts_pending: boolean;
 }
 
 export interface DeviceInfo {

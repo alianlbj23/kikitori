@@ -3271,7 +3271,8 @@ body[data-mode="serve"] .start:focus-visible {
   color: var(--nezumi);
 }
 
-.perf-confirm-models {
+.perf-confirm-models,
+.quit-items {
   margin: 0 0 8px;
   padding-left: 1.2em;
 }

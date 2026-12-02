@@ -507,6 +507,8 @@ export function parseOverlaySnapshot(v: unknown): OverlaySnapshot {
     status: parseOverlayStatus(o.status),
     // Older Rust builds cannot turn the shortcuts off.
     shortcuts_enabled: typeof o.shortcuts_enabled === "boolean" ? o.shortcuts_enabled : true,
+    // Older Rust builds registered at launch: never pending.
+    shortcuts_pending: o.shortcuts_pending === true,
   };
 }
 

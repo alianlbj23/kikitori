@@ -107,6 +107,9 @@ Windows 已在本機完整驗收（見上方）；Linux 已在 Docker 驗證擷�
 - [ ] 自動更新後是否需要重新授權螢幕錄製與麥克風（ad-hoc 簽章每版不同）
 - [ ] 遠端運算：Mac 當用戶端連區網的運算主機（macOS 15「區域網路」權限詢問、`NSLocalNetworkUsageDescription`）、Tailscale；`remote.status` 不再卡住（`local_addresses` 不解析 `.local`）
 - [ ] 30 分鐘 session 的溫度降頻與 App Nap
+- [ ] 關閉保護（v0.5 延後項目，Windows 已以 WM_CLOSE 實測）：設定頁有未存內容（例如服務網址存檔失敗、本場資訊剛打完字、運算主機位址沒送出）時按 ⌘Q，應出現與按 ✕ 相同的詢問而不是直接結束；沒有未存內容時 ⌘Q 立即結束；App 選單裡的「Quit kikitori」與 ⌘Q 快捷鍵顯示正常（Rust 以一般選單項目取代預設的 Quit，其餘選單同 Tauri 預設）；⌘W 關主視窗同樣會詢問；Dock 選單「結束」與登出時不經過保護（已知限制）
+- [ ] 自動更新「立即重新啟動」前有未存內容時先詢問，選「留下」不重啟
+- [ ] 關掉全域快速鍵後重開 App：啟動期間 ⌃⌥ 組合不被佔用（Windows 已實測 Ctrl+Alt+K）
 
 **Linux（建議 Ubuntu 或 Fedora，X11 與 Wayland 各一）**
 - [ ] PulseAudio／PipeWire monitor 擷取；換預設輸出後預設來源是否跟著改；拔除 USB 裝置時的錯誤

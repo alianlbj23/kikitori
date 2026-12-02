@@ -81,6 +81,19 @@
   「尚未套用」。
 - **離開詢問**：有未套用的「語言」「術語表」「自訂組合」時，換頁或關視窗先問「套用後離開／不套用，離開／留在這頁」（關視窗時是
   「套用後關閉／不套用，直接關閉／不要關閉」）。Rust `close_guard.rs`：有未存內容時關視窗先交給頁面，3 秒沒回應照常結束。
+- **關閉保護**（`lib/close-guard.ts`、Rust `close_guard.rs`）：頁面在下列情況升起保護（`app_close_guard`）：打字還沒送出的欄位、
+  存檔中或存檔失敗的欄位、未套用的區塊、「本場資訊」打字後 800 ms 內（還沒存）、運算主機位址＋連接埠改了但還沒送出（與已存的
+  不同）、場次結束的自動存檔還在等。有保護時，關視窗（✕、macOS ⌘W）與**所有帶結束碼的結束要求**（`RunEvent::ExitRequested`：
+  macOS 的 ⌘Q／App 選單「結束」——Rust 把預設選單的 Quit 換成一般選單項目，按下時呼叫 `exit(0)`，否則它會直接送 `terminate:`、
+  不經過任何可攔的事件）都改送 `app://close-requested` 給頁面；頁面先 `app_close_ack`，3 秒內沒確認就照常結束，不會困住使用者。
+  頁面的流程（`prepareToQuit`）：送出打字中的欄位、存檔失敗的欄位再試一次、本場資訊立刻存（最多等 2 秒）→ 問未套用的區塊 →
+  仍沒存到的項目（重試仍失敗或仍在存的欄位、本場資訊、未送出的運算主機位址）列在「有設定沒有存到」詢問裡，選「仍要關閉」或
+  「留下」（留下時聚焦第一個沒存到的欄位）→ 跑完場次結束的自動存檔 → `app_exit`。流程中任何一步丟出例外都不直接結束：記錄錯誤後
+  問「關閉時發生問題，仍要關閉嗎？」（關閉／留下）；連這個都問不了才結束。`app_exit`、3 秒逾時與送不出請求時先設「允許結束」
+  旗標，它們引發的結束要求直接放行（不會再問一次、不會無限迴圈）；重啟（`RESTART_EXIT_CODE`，Tauri 不讓它被擋）與沒有結束碼的
+  結束（所有視窗都已關閉）也放行。自動更新不經過結束要求，所以頁面在真正結束前自己跑同一套流程：Windows 在下載完、安裝前
+  （安裝會直接結束程式），macOS／Linux 在按「立即重新啟動」後、`relaunch` 前；使用者選留下就不安裝（之後再按會直接安裝，不重新
+  下載）或不重啟。限制：macOS 從 Dock 選「結束」或登出關機時系統直接送 `terminate:`，不經過這套保護。
 - **配對對話框**（設定頁「多台電腦一起用」）：B 端等待時三步說明、位址與連接埠大字可複製、倒數，到期可「再開放 5 分鐘」；A 端
   失敗給「重試／修改位址／關閉」，完成給「改用這台運算主機」。按鈕重用、開啟時聚焦主要按鈕、Tab 鎖在對話框內、關閉還原焦點。
   已配對清單兩邊都用對方回報的電腦名稱（`remote-compute.md`）。
@@ -349,7 +362,7 @@ v0.5 起分三類（ADR-0007，`lib/notices.ts`）：**錯誤**常駐到使用�
 
 - **macOS 用 ⌃⌥（Control＋Option）**，Windows／Linux 是 Ctrl+Alt（`overlay.rs` 的 `shortcut!` 巨集，依 `target_os` 在編譯時決定；`keys` 字串照樣給介面：Mac 是 `Control+Alt+K`，其他是 `CommandOrControl+Alt+K`）。不用 ⌘⌥：全域註冊會從所有 App 搶走 ⌘⌥H（系統的「隱藏其他」）與 Chrome 的 ⌘⌥J／⌘⌥U。⌃⌥ 是 VoiceOver 的 VO 鍵，所以要能關掉（下一點）。介面在 Mac 應顯示「⌃⌥K」而不是「Control+Alt+K」（主線 T6）。`global-hotkey` 在 macOS 用 Carbon `RegisterEventHotKey`，不需要輔助使用權限（待實機確認）。
 - **關閉全域快速鍵**（v0.5）：設定 `shortcuts.enabled`（預設 `true`；引擎只保存、驗證布林，`config/settings.py` 的 `ShortcutSettings`）。套用由主視窗呼叫 Tauri 指令 `shortcuts_set_enabled {enabled}`（權限 `allow-shortcuts-set-enabled`，只給主視窗）：`false` 時 `unregister_all()` 放掉這個 App 註冊的全部組合、每個 `registered` 變成 `false`；`true` 時重新註冊（已經是開的就不做事）。回傳並廣播 `OverlaySnapshot`，多一個 `shortcuts_enabled`（啟動時 `true`）。介面契約（主線 WP2 實作開關）：
-  1. 讀到設定後（`settings.get`、引擎重連）呼叫一次 `shortcuts_set_enabled(settings.shortcuts.enabled)`；Rust 在啟動時一律先註冊（還不知道設定），所以設定為關時有一小段時間是開的。
+  1. 讀到設定後（`settings.get`、引擎重連）呼叫一次 `shortcuts_set_enabled(settings.shortcuts.enabled)`。**Rust 啟動時不註冊**，等這第一次呼叫才決定註冊或不註冊，所以設定為關的使用者在啟動期間也不會被搶走 ⌃⌥／Ctrl+Alt。後備（`lib.rs` 的 `default_shortcuts_due`）：啟動 10 秒後仍沒有呼叫，且引擎已停止／失敗、或已就緒 5 秒仍沒讀到設定，就照預設（開）註冊並廣播 `overlay://state`；引擎還在啟動或重啟時繼續等（讀到設定前不搶鍵），最多等 60 秒。在那之前快照的 `shortcuts_pending` 是 `true`、每個 `registered` 都是 `false`，字幕頁的快速鍵說明**不顯示**「被其他程式占用」（`lib/shortcuts.ts`）。
   2. 使用者切換開關：`settings.set {"shortcuts": {"enabled": x}}` 成功後再呼叫 `shortcuts_set_enabled(x)`。
   3. `shortcuts_enabled == false` 時字幕紀錄頁的快速鍵說明改成「全域快速鍵已關閉（設定頁可打開）」，不要顯示成「已被其他程式占用」。
 - 都用 `tauri-plugin-global-shortcut` 註冊；任何一個註冊失敗（被其他程式占用）只記 log、在 `OverlaySnapshot.shortcuts` 標 `registered: false`，字幕紀錄頁的說明改為「已被其他程式占用，無法使用」，不影響其他快速鍵。
@@ -450,7 +463,7 @@ v0.5 起分三類（ADR-0007，`lib/notices.ts`）：**錯誤**常駐到使用�
 | `output.rs` | 使用者看得到的輸出檔：`<文件>/kikitori/{transcripts,obs}` 的位置、字幕紀錄檔名驗證與資料夾內的路徑檢查（`validate_transcript_name`、`contained_path`）、原子寫入（`write_atomic`）、`OutputFolder`（`transcripts`／`obs`）。見「匯出字幕紀錄」。 |
 | `obs.rs` | OBS 文字檔：與字幕視窗相同規則的 `ObsLines`、專用寫入執行緒（節流、合併、閒置清空、結束時清空）、`ObsStatus`。見「OBS 文字檔」。 |
 | `overlay.rs` | 字幕外觀（`deny_unknown_fields` 與範圍檢查；含閱讀節奏的 `min_display_ms`、`idle_clear_secs`，缺少時用預設值）、六個全域快速鍵（`ShortcutAction`、各自是否註冊成功）、穿透與可見狀態、介面語系（`locale`，`validate_locale` 只檢查格式：2–3 個字母，可接一個 2–8 字元的子標籤，最長 16 字元）、`show_translation`（「顯示翻譯」，初始 `true`）。`show_translation` 刻意不放進 `OverlayStyle`：它不是外觀、引擎存在 `translation.enabled` 而不是不透明的 `subtitle` 物件；放進 style 會讓 `settings.subtitle` 多一個與 `translation.enabled` 重複的欄位，也得放寬 `deny_unknown_fields`。改由獨立指令 `overlay_set_show_translation {enabled}` 設定並放進快照。 |
-| `updater.rs` | 檢查與安裝更新的指令 `update_check`／`update_install`（tauri-plugin-updater 的 Rust API），安裝前關閉引擎（見「自動更新」）。 |
+| `updater.rs` | 檢查、下載與安裝更新的指令 `update_check`／`update_download`／`update_install`（tauri-plugin-updater 的 Rust API），安裝前關閉引擎（見「自動更新」）。 |
 | `lib.rs` | 外掛（log、window-state、updater、process、opener、global-shortcut）、狀態（含 `ObsOutput`）、事件轉發（字幕事件同時交給 `ObsOutput`；`idle`／`error` 狀態與引擎不在就緒時清空 OBS 文字檔）、三個全域快速鍵（`run_shortcut`）、生命週期（關閉主視窗即結束程式；結束時清空 OBS 文字檔）。 |
 
 ### 引擎指令的選擇
@@ -470,7 +483,7 @@ v0.5 起分三類（ADR-0007，`lib/notices.ts`）：**錯誤**常駐到使用�
 | `bridge://state` | `{phase: starting|ready|restarting|stopped|failed, detail, restarts, command, source, info}` |
 | `shortcut://action` | 只送給主視窗：`"toggle_translation"`（全域快速鍵） |
 | `overlay://clear` | 「清除字幕」快速鍵；字幕視窗清空畫面（payload `null`） |
-| `overlay://state` | `{style, click_through, visible, shortcut, shortcut_registered, locale, show_translation, shortcuts, shortcuts_enabled}`（`shortcuts_enabled`：設定 `shortcuts.enabled` 最後一次套用的值，啟動時 `true`；舊版 Rust 沒有時前端當作 `true`）（`shortcuts`：`[{action, keys, registered}]`，三個快速鍵；舊版 Rust 沒有時前端當作空清單）（`locale` 在主視窗送出前是 `null`；`show_translation` 在主視窗送出前是 `true`，舊版 Rust 沒有這個欄位時前端也當作 `true`） |
+| `overlay://state` | `{style, click_through, visible, shortcut, shortcut_registered, locale, show_translation, shortcuts, shortcuts_enabled, shortcuts_pending}`（`shortcuts_enabled`：設定 `shortcuts.enabled` 最後一次套用的值，啟動時 `true`；舊版 Rust 沒有時前端當作 `true`）（`shortcuts_pending`：啟動後設定還沒套用、什麼都還沒註冊；舊版 Rust 沒有時前端當作 `false`）（`shortcuts`：`[{action, keys, registered}]`，三個快速鍵；舊版 Rust 沒有時前端當作空清單）（`locale` 在主視窗送出前是 `null`；`show_translation` 在主視窗送出前是 `true`，舊版 Rust 沒有這個欄位時前端也當作 `true`） |
 
 前端（`src/lib/validate.ts`）再驗證一次所有事件與指令結果；不合格的 payload 記錄後丟棄。指令錯誤統一為 `{kind: engine|timeout|disconnected|invalid_input, …}`，由 `describeError` 轉成介面語言的說明。
 
@@ -484,7 +497,7 @@ Milestone 12–14 新增的指令：`languages_list`、`settings_preview_languag
 
 | 視窗 | 權限 |
 |---|---|
-| `main`（`capabilities/main.json`） | 事件 listen／unlisten、讀版本號、Milestone 12–14 的五個指令、`update_check`／`update_install`（不給 `updater:default`：外掛自己的 JavaScript 指令會繞過關閉引擎的步驟）、`process:allow-restart`、`opener:allow-open-url`（scope 只有 `https://docs.nvidia.com/cuda/eula/index.html` 與 `https://ollama.com/download`）、全部引擎與字幕視窗指令（含 `overlay_set_locale`）、`app_about`、`open_third_party_licenses`、`output_info`、`transcript_save`、`open_output_folder`、`obs_set_output`、`models_delete`（`engine_shutdown` 除外：只在程式結束時由 Rust 呼叫） |
+| `main`（`capabilities/main.json`） | 事件 listen／unlisten、讀版本號、Milestone 12–14 的五個指令、`update_check`／`update_download`／`update_install`（不給 `updater:default`：外掛自己的 JavaScript 指令會繞過關閉引擎的步驟）、`process:allow-restart`、`opener:allow-open-url`（scope 只有 `https://docs.nvidia.com/cuda/eula/index.html` 與 `https://ollama.com/download`）、全部引擎與字幕視窗指令（含 `overlay_set_locale`）、`app_about`、`open_third_party_licenses`、`output_info`、`transcript_save`、`open_output_folder`、`obs_set_output`、`models_delete`（`engine_shutdown` 除外：只在程式結束時由 Rust 呼叫） |
 | `overlay`（`capabilities/overlay.json`） | 事件 listen／unlisten、`start-dragging`、`start-resize-dragging`、`set-title`（依介面語系改視窗標題）、`overlay_get_state`、`overlay_set_visible` |
 
 opener 外掛（`tauri-plugin-opener` 2.7.2，Apache-2.0 OR MIT）只給前端開這兩個網址（NVIDIA CUDA EULA、Ollama 官方下載頁）；沒有 `allow-default-urls`、沒有 `open-path`／`reveal-item-in-dir`。兩個授權資料夾與兩個輸出資料夾由 Rust 指令以 opener 的 Rust API 開啟（前端只選 `app`／`engine`、`transcripts`／`obs`，路徑在 Rust 端決定）。`combination.test.ts` 檢查 capability 裡的 opener 權限正好是這兩個網址。
@@ -496,9 +509,9 @@ opener 外掛（`tauri-plugin-opener` 2.7.2，Apache-2.0 OR MIT）只給前端�
 - `tauri-plugin-updater`，端點 `https://github.com/alianlbj23/kikitori/releases/latest/download/latest.json`，公鑰已寫入 `tauri.conf.json`（對應的私鑰只在維護者本機與 GitHub Secrets，不在 repo）。
 - `bundle.createUpdaterArtifacts: true`（Tauri v2 格式）。打包時需要 `TAURI_SIGNING_PRIVATE_KEY`（與密碼）環境變數，只放在本機與 GitHub Secrets。發布流程、`latest.json` 的平台鍵與 Secrets 設定見 `release-update.md`。
 - macOS：`bundle.macOS.signingIdentity` 為 `"-"`（ad-hoc 簽章，不做付費簽章與公證）。
-- 正式版啟動時檢查一次（15 秒逾時，失敗不打擾）；設定頁可手動檢查。流程：「kikitori x.y.z 已經推出」（有更新說明時附「看更新內容」）→「下載並安裝」→ 下載進度 →「已安裝，重新啟動後生效」→「立即重新啟動」（`relaunch`）。Windows 安裝程式使用 `passive` 模式，通常會自行關閉並重開程式。
+- 正式版啟動時檢查一次（15 秒逾時，失敗不打擾）；設定頁可手動檢查。流程：「kikitori x.y.z 已經推出」（有更新說明時附「看更新內容」）→「下載並安裝」→ 下載進度 →「已安裝，重新啟動後生效」→「立即重新啟動」（`relaunch`）。下載與安裝分成兩個指令，中間（Windows）或重啟前（macOS／Linux）先跑關閉保護的流程（見「v0.5 的介面結構」的「關閉保護」）。Windows 安裝程式使用 `passive` 模式，通常會自行關閉並重開程式。
 - **更新說明**：`update_check` 回傳的 `notes`（`latest.json` 的 `notes`，即 `docs/release-notes/v<版本>.md`，見 `release-update.md`）放在更新提示裡的 `<details>`「看更新內容」，預設收合；展開後最高 `min(16rem, 40vh)`、超過就捲動（訊息列固定在內容區上方，不能把畫面推太多）。說明來自網路，一律當純文字：`lib/update-notes.ts` 的純函式 `updateNotesBlocks` 只辨識整行的結構——`#` 標題、`-`／`*`／`+` 清單項目（縮排的也攤平成同一層）、空行分段——並去掉成對的 `**`，其他 Markdown（連結、程式碼、表格、HTML）原樣顯示；`main.ts` 只以 `textContent` 建立 `p`／`ul`／`li`，不使用 `innerHTML`。`notes` 為 `null`、空白或只是預設的 `kikitori v<版本>`（沒有說明檔的版本與以前的 `latest.json`）時不顯示「看更新內容」。按「下載並安裝」後換成進度訊息，說明一併收起。測試：`update-notes.test.ts`（預設字串與空白、標題／段落／清單、CRLF 與縮排、不是標題或清單的 `#`／`-`、HTML 原樣、空的標題與項目、截斷標示）。
-- **更新前關閉引擎**：Windows 上外掛在啟動 NSIS 安裝程式後直接 `std::process::exit(0)`，不會經過 `RunEvent::Exit`，`lib.rs` 結束時的 `engine.shutdown` 不會執行，引擎只會在 stdin 關閉後自己結束（實測約 50 ms，但推論中可能較慢，而安裝程式正要覆寫它的檔案）。外掛的 JavaScript 指令以固定的 `on_before_exit`（只呼叫 `cleanup_before_exit`）建立更新器，無法換掉，所以檢查與安裝改由 `updater.rs` 的 `update_check {timeoutMs}`（以 `UpdaterExt::updater_builder()` 建立更新器並掛上自己的 `on_before_exit`，找到的 `Update` 存在 Rust 端）與 `update_install {onEvent: Channel, timeoutMs}`（`download_and_install`，進度事件與外掛相同的 `Started`／`Progress`／`Finished`）執行；兩個逾時都只接受 1 秒–30 分鐘。`on_before_exit`（tauri-plugin-updater 2.14.1 只在 Windows、驗證簽章之後、啟動安裝程式之前呼叫）：`shutdown_engine_before_exit()` → `EngineBridge::shutdown_blocking(runtime, 3 s)`——送 `engine.shutdown`，3 秒內沒結束就強制結束，整體最多約 7 秒（`blocking_shutdown_bound`），失敗只記 log、更新照常進行——再呼叫外掛預設的 `cleanup_before_exit()`。之後若安裝程式啟動失敗（`update_install` 回錯誤），重新顯示主視窗（字幕視窗原本可見時也一起）並重啟引擎。同時只能有一個 `update_install`（第二次呼叫直接回錯誤）。簽章錯誤在下載階段就失敗，引擎不受影響。macOS／Linux 安裝後不會結束程式，「立即重新啟動」走 `request_restart` → `RunEvent::Exit`，原本的結束流程就會關閉引擎。
+- **更新前關閉引擎**：Windows 上外掛在啟動 NSIS 安裝程式後直接 `std::process::exit(0)`，不會經過 `RunEvent::Exit`，`lib.rs` 結束時的 `engine.shutdown` 不會執行，引擎只會在 stdin 關閉後自己結束（實測約 50 ms，但推論中可能較慢，而安裝程式正要覆寫它的檔案）。外掛的 JavaScript 指令以固定的 `on_before_exit`（只呼叫 `cleanup_before_exit`）建立更新器，無法換掉，所以檢查與安裝改由 `updater.rs` 的 `update_check {timeoutMs}`（以 `UpdaterExt::updater_builder()` 建立更新器並掛上自己的 `on_before_exit`，找到的 `Update` 存在 Rust 端）、`update_download {onEvent: Channel, timeoutMs}`（`Update::download`，下載並驗證簽章，套件存在 Rust 端；進度事件與外掛相同的 `Started`／`Progress`／`Finished`）與 `update_install`（`Update::install`，再驗證一次後安裝）執行；兩個逾時都只接受 1 秒–30 分鐘。拆成兩步是為了讓頁面在下載後、安裝（Windows 會直接結束程式）前先存好未存的內容。`on_before_exit`（tauri-plugin-updater 2.14.1 只在 Windows、驗證簽章之後、啟動安裝程式之前呼叫）：`shutdown_engine_before_exit()` → `EngineBridge::shutdown_blocking(runtime, 3 s)`——送 `engine.shutdown`，3 秒內沒結束就強制結束，整體最多約 7 秒（`blocking_shutdown_bound`），失敗只記 log、更新照常進行——再呼叫外掛預設的 `cleanup_before_exit()`。之後若安裝程式啟動失敗（`update_install` 回錯誤），重新顯示主視窗（字幕視窗原本可見時也一起）並重啟引擎。同時只能有一個 `update_download` 或 `update_install`（第二次呼叫直接回錯誤）；重新 `update_check` 會丟掉之前下載的套件。簽章錯誤在下載階段就失敗，引擎不受影響。macOS／Linux 安裝後不會結束程式，「立即重新啟動」走 `request_restart` → `RunEvent::Exit`，原本的結束流程就會關閉引擎。
 
 ## 打包與引擎資源
 

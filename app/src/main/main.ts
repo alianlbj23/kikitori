@@ -276,6 +276,14 @@ import {
   type SettingsForm,
 } from "../lib/settings";
 import { FieldEdits, FieldSaves, fieldsToRefill } from "../lib/autosave";
+import {
+  closeGuardNeeded,
+  prepareToQuit,
+  remoteUnsubmitted,
+  unsavedAtQuit,
+  type QuitSteps,
+  type UnsavedItem,
+} from "../lib/close-guard";
 import { FieldStatus, fieldStatusDom } from "../lib/field-status";
 import { canTakeFocus, firstFocusable, rememberFocus, wrapTabTarget, type FocusReturn } from "../lib/focus-return";
 import { setRadioDisabled, wireRadioGroup, type RadioGroup } from "../lib/radio-group";
@@ -900,6 +908,12 @@ const el = {
   leaveApply: byId<HTMLButtonElement>("leave-apply"),
   leaveDiscard: byId<HTMLButtonElement>("leave-discard"),
   leaveStay: byId<HTMLButtonElement>("leave-stay"),
+  quitDialog: byId<HTMLDialogElement>("quit-dialog"),
+  quitTitle: byId("quit-title"),
+  quitText: byId("quit-text"),
+  quitItems: byId<HTMLUListElement>("quit-items"),
+  quitStay: byId<HTMLButtonElement>("quit-stay"),
+  quitClose: byId<HTMLButtonElement>("quit-close"),
   preview: byId("style-preview"),
   oFontSize: byId<HTMLOutputElement>("o-font-size"),
   oOpacity: byId<HTMLOutputElement>("o-opacity"),
@@ -1545,12 +1559,18 @@ function renderSessionInfoPreview(): void {
 function onSessionInfoInput(): void {
   renderSessionInfoPreview();
   sessionInfoDirty = true;
+  // Closing within the 800 ms would lose the text: quitting saves it first (lib/close-guard.ts).
+  syncCloseGuard();
   el.sessionInfoStatus.textContent = "";
   window.clearTimeout(sessionInfoTimer);
   sessionInfoTimer = window.setTimeout(() => void saveSessionInfo(), SESSION_INFO_SAVE_MS);
 }
 
-/** Saves the box now if it has unsaved text (also before a session starts, so it takes effect). */
+/**
+ * Saves the box now if it has unsaved text (also before a session starts, so it
+ * takes effect, and before quitting). A failure is reported and the text stays
+ * unsaved (`sessionInfoDirty`), so quitting lists it.
+ */
 async function saveSessionInfo(): Promise<void> {
   window.clearTimeout(sessionInfoTimer);
   if (!sessionInfoDirty || !engineReady()) return;
@@ -1560,6 +1580,7 @@ async function saveSessionInfo(): Promise<void> {
     adoptSettings(settings, revision);
     // Typed more while saving: keep the newer text and save again later.
     if (el.sessionInfo.value === value) sessionInfoDirty = false;
+    syncCloseGuard();
     el.sessionInfoStatus.textContent = sessionActive() ? t("rail.sessionInfoSavedNext") : t("rail.sessionInfoSaved");
   } catch (e) {
     reportError("error.saveSessionInfo", e);
@@ -6068,6 +6089,7 @@ function fillRemoteForm(settings: Settings, force = false): void {
   el.remoteHost.value = form.host;
   el.remotePort.value = form.port;
   state.remoteDirty = false;
+  syncCloseGuard();
   showRemoteErrors({});
 }
 
@@ -6081,6 +6103,7 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
   }
   if (!state.settings || !remoteFormDiffers(form, state.settings.compute)) {
     state.remoteDirty = false;
+    syncCloseGuard();
     return true;
   }
   try {
@@ -6094,6 +6117,7 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
     void refreshHostInfo();
     // Typed more while saving: keep the newer text (it is still unsaved).
     if (el.remoteHost.value === form.host && el.remotePort.value === form.port) state.remoteDirty = false;
+    syncCloseGuard();
     renderComputeRail();
     return true;
   } catch (e) {
@@ -7252,6 +7276,8 @@ function wireRemote(): void {
   el.computePair.addEventListener("click", () => void openServerPairing());
   el.remoteForm.addEventListener("input", () => {
     state.remoteDirty = true;
+    // Saved only when submitted: quitting lists an address typed and not submitted.
+    syncCloseGuard();
     el.remoteStatus.textContent = "";
   });
   el.remoteForm.addEventListener("submit", (e) => {
@@ -7614,21 +7640,30 @@ function unappliedSections(page?: Page): UnappliedSection[] {
 /** The guard last sent to Rust (null = not sent, or sending failed). */
 let closeGuardSent: boolean | null = null;
 
+/** The compute host form holds an address typed and not submitted (it is saved only by 「配對」/ submit). */
+function remoteFormUnsubmitted(): boolean {
+  return remoteUnsubmitted(state.remoteDirty, state.settings ? remoteFormDiffers(readRemoteForm(), state.settings.compute) : null);
+}
+
 /**
- * Closing the window asks this page first while something here is not saved:
- * a typed field not committed, a field being saved, 語言 or 術語表 not applied,
- * or a session-end auto-save still waiting (Rust close_guard.rs). Otherwise
- * closing quits at once, as before.
+ * Closing the window or quitting (⌘Q, an update) asks this page first while
+ * something here is not saved: a typed field not committed, a field being saved
+ * or whose save failed, 語言 or 術語表 not applied, 本場資訊 within its 800 ms,
+ * a compute host address not submitted, or a session-end auto-save still waiting
+ * (Rust close_guard.rs, lib/close-guard.ts). Otherwise quitting is immediate, as before.
  */
 function syncCloseGuard(): void {
-  const guard =
-    unappliedSections().length > 0 ||
-    settingsEdits.uncommitted().length > 0 ||
-    settingsEdits.failedFields().length > 0 ||
-    settingsSaves.anyBusy() ||
+  const guard = closeGuardNeeded({
+    unappliedSections: unappliedSections().length,
+    uncommittedFields: settingsEdits.uncommitted().length,
+    failedFields: settingsEdits.failedFields().length,
+    savesInFlight: settingsSaves.anyBusy(),
+    sessionInfoUnsaved: sessionInfoDirty,
+    remoteUnsubmitted: remoteFormUnsubmitted(),
     // The session-end auto-save waiting for the engine or for 復原's window (item 4, finishAutoSaveBeforeClosing).
-    sessionEnd.waiting ||
-    clearUndo.waitingSave;
+    sessionEndWaiting: sessionEnd.waiting,
+    clearUndoWaitingSave: clearUndo.waitingSave,
+  });
   if (guard === closeGuardSent) return;
   closeGuardSent = guard;
   api.closeGuard(guard).catch((e: unknown) => {
@@ -7742,33 +7777,150 @@ async function mayLeavePage(page: Page, closing: boolean): Promise<boolean> {
   return false;
 }
 
-/** A close request is being handled (a second click on ✕ while asking does nothing more). */
+/** A quit is being prepared (a second ✕ or ⌘Q while asking does nothing more). */
 let closingApp = false;
 
-/** The window's ✕ while the page guards unsaved work (Rust waits for the acknowledgement). */
-async function onCloseRequested(request: number): Promise<void> {
-  api.closeAck(request).catch((e: unknown) => console.error("app_close_ack failed:", describeError(e), e));
-  if (closingApp) return;
-  closingApp = true;
-  try {
+/** How long quitting waits for the saves it just sent (never block quitting for long). */
+const CLOSE_SETTLE_MS = 2000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** The page's part of quitting (lib/close-guard.ts `prepareToQuit`). */
+const quitSteps: QuitSteps = {
+  async saveNow() {
     flushSettingsEdits();
     // A save that failed gets one more try; a value with a mistake cannot be saved and is dropped.
     for (const field of settingsEdits.failedFields()) if (isSettingsField(field)) commitSettingsField(field, true);
-    // Give the values just sent a moment to be written (never block quitting for long).
-    await Promise.race([settingsSaves.settled(), new Promise((r) => window.setTimeout(r, 2000))]);
+    // 本場資訊 waits 800 ms after the last keystroke: save it now.
+    await Promise.race([Promise.all([settingsSaves.settled(), saveSessionInfo()]), delay(CLOSE_SETTLE_MS)]);
+  },
+  async settleUnapplied() {
     for (const page of ["settings", "models"] as const) {
       if (unappliedSections(page).length === 0) continue;
       if (state.page !== page) await openPage(page);
-      if (!(await mayLeavePage(page, true))) return;
+      if (!(await mayLeavePage(page, true))) return false;
     }
-    await finishAutoSaveBeforeClosing();
-    await api.exitApp();
-  } catch (e) {
-    console.error("closing the window failed:", describeError(e), e);
-    await api.exitApp().catch((err: unknown) => console.error("app_exit failed:", describeError(err), err));
+    return true;
+  },
+  unsaved() {
+    return unsavedAtQuit({
+      failedFields: settingsEdits.failedFields().filter(isSettingsField),
+      savingFields: SETTINGS_FIELDS.filter((field) => settingsSaves.busy(field)),
+      sessionInfoUnsaved: sessionInfoDirty,
+      remoteUnsubmitted: remoteFormUnsubmitted(),
+    });
+  },
+  confirmUnsaved: (items) => askQuit({ kind: "unsaved", items }).then((choice) => choice === "close"),
+  finishAutoSave: finishAutoSaveBeforeClosing,
+  confirmAfterError: () => askQuit({ kind: "error" }).then((choice) => choice === "close"),
+  logError: (message, error) => console.error(message, describeError(error), error),
+};
+
+/**
+ * Runs the quit preparation once at a time; true when the app may quit now
+ * (closing the window, ⌘Q, installing an update or restarting after one).
+ */
+async function readyToQuit(): Promise<boolean> {
+  if (closingApp) return false;
+  closingApp = true;
+  try {
+    return (await prepareToQuit(quitSteps)) === "quit";
   } finally {
     closingApp = false;
   }
+}
+
+/** ✕, ⌘Q or another exit while the page guards unsaved work (Rust waits for the acknowledgement). */
+async function onCloseRequested(request: number): Promise<void> {
+  api.closeAck(request).catch((e: unknown) => console.error("app_close_ack failed:", describeError(e), e));
+  if (!(await readyToQuit())) return;
+  try {
+    await api.exitApp();
+  } catch (e) {
+    // The window stays; ✕ again asks again (and Rust's 3 s timeout no longer applies: it was acknowledged).
+    console.error("app_exit failed:", describeError(e), e);
+  }
+}
+
+type QuitQuestion = { readonly kind: "unsaved"; readonly items: readonly UnsavedItem[] } | { readonly kind: "error" };
+type QuitChoice = "close" | "stay";
+
+/** The open quit question's answer, while the quit dialog is open. */
+let quitAnswer: ((choice: QuitChoice) => void) | null = null;
+let quitFocus: FocusReturn | null = null;
+/** The open question's settings field to show when the user stays. */
+let quitFirstItem: UnsavedItem | null = null;
+
+/** What a not-saved item is called in the quit question. */
+function unsavedItemName(item: UnsavedItem): string {
+  if (item.kind === "session_info") return t("rail.sessionInfo");
+  if (item.kind === "remote") return t("remote.host");
+  return isSettingsField(item.field) ? t(FIELD_LABELS[item.field]) : item.field;
+}
+
+/** Asks whether to quit with settings not saved, or after quitting failed. */
+function askQuit(question: QuitQuestion): Promise<QuitChoice> {
+  const unsaved = question.kind === "unsaved";
+  el.quitTitle.textContent = t(unsaved ? "quit.unsavedTitle" : "quit.errorTitle");
+  el.quitText.textContent = t(unsaved ? "quit.unsavedText" : "quit.errorText");
+  replace(el.quitItems, ...(unsaved ? question.items.map((item) => h("li", {}, unsavedItemName(item))) : []));
+  el.quitItems.hidden = !unsaved;
+  el.quitStay.textContent = t("quit.stay");
+  el.quitClose.textContent = t(unsaved ? "quit.closeAnyway" : "quit.close");
+  quitFirstItem = unsaved ? (question.items[0] ?? null) : null;
+  quitFocus = rememberFocus(document, () => [el.pages[state.page].querySelector<HTMLElement>("h1")]);
+  if (!el.quitDialog.open) el.quitDialog.showModal();
+  el.quitStay.focus();
+  return new Promise((resolve) => {
+    quitAnswer = resolve;
+  });
+}
+
+function answerQuit(choice: QuitChoice): void {
+  const answer = quitAnswer;
+  quitAnswer = null;
+  if (el.quitDialog.open) el.quitDialog.close();
+  answer?.(choice);
+  if (choice === "stay") showUnsavedItem(quitFirstItem);
+  quitFirstItem = null;
+}
+
+/** 留下 after the unsaved list: shows the first thing that was not saved. */
+function showUnsavedItem(item: UnsavedItem | null): void {
+  if (!item) return;
+  const target =
+    item.kind === "session_info" ? el.sessionInfo : item.kind === "remote" ? el.remoteHost : isSettingsField(item.field) ? settingsInput(item.field) : null;
+  if (!target) return;
+  if (item.kind === "session_info") {
+    el.sessionInfoBlock.open = true;
+    target.focus();
+    return;
+  }
+  void showPage("settings").then(() => {
+    revealInPage(target.closest<HTMLElement>(".field") ?? target);
+    target.focus({ preventScroll: true });
+  });
+}
+
+function wireQuitDialog(): void {
+  trapTab(el.quitDialog);
+  el.quitStay.addEventListener("click", () => answerQuit("stay"));
+  el.quitClose.addEventListener("click", () => answerQuit("close"));
+  el.quitDialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    answerQuit("stay");
+  });
+  el.quitDialog.addEventListener("close", () => {
+    // `close` fires after a task: a newer question may already be open (an answer led
+    // straight to the next one), and this late event must not answer it.
+    if (el.quitDialog.open) return;
+    // Closed some other way: the safe answer is to stay.
+    if (quitAnswer) answerQuit("stay");
+    quitFocus?.restore(el.quitDialog);
+    quitFocus = null;
+  });
 }
 
 /** The leave dialog's buttons, Esc and the anchors row of the settings page. */
@@ -7999,6 +8151,8 @@ function updateUi(): UpdateUi {
       notices.add(updateFailedNotice(message));
       el.updateStatus.textContent = message;
     },
+    // Installing (Windows) or restarting quits with no exit request Rust could stop: save and ask first.
+    beforeQuit: readyToQuit,
   };
 }
 
@@ -8007,7 +8161,7 @@ async function manualUpdateCheck(): Promise<void> {
   const checking = t("update.checking");
   el.updateStatus.textContent = checking;
   try {
-    const version = await checkForUpdate(updateUi(), true);
+    const version = await checkForUpdate(updateUi(), true, PLATFORM);
     if (version) el.updateStatus.textContent = t("update.found", { version });
     // A failure already replaced the text (UpdateUi.failed); keep that message.
     else if (el.updateStatus.textContent === checking) el.updateStatus.textContent = t("update.latest");
@@ -8187,6 +8341,7 @@ function wire(): void {
   });
   wireSettingsForm();
   wireSettingsPage();
+  wireQuitDialog();
   el.openAppLicenses.addEventListener("click", () => void openLicenses("app"));
   el.openEngineLicenses.addEventListener("click", () => void openLicenses("engine"));
   el.checkUpdate.addEventListener("click", () => void manualUpdateCheck());
@@ -8405,7 +8560,7 @@ async function init(): Promise<void> {
   }
   if (import.meta.env.PROD) {
     // Silent on failure: being offline at startup is normal.
-    void checkForUpdate(updateUi(), false);
+    void checkForUpdate(updateUi(), false, PLATFORM);
   }
 }
 

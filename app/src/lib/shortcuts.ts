@@ -6,7 +6,9 @@
  * plugin's accelerator syntax ("CommandOrControl+Alt+K" on Windows and Linux,
  * "Control+Alt+K" on macOS, where ⌃⌥ replaced ⌘⌥ — WP5); this module shows them
  * the way each platform writes them (Ctrl+Alt+K, ⌃⌥K) and folds the problems
- * (taken by another program, or all turned off) into a single line.
+ * (taken by another program, or all turned off) into a single line. Until Rust
+ * has applied the setting (`shortcuts_pending`, the first seconds after launch)
+ * nothing is registered, and that is not reported as a problem.
  */
 
 import { joinList, t, type StringKey } from "./i18n";
@@ -86,6 +88,8 @@ export interface ShortcutNoteView {
 type ShortcutSource = Pick<OverlaySnapshot, "shortcut" | "shortcut_registered" | "shortcuts"> & {
   /** WP5's switch for all global shortcuts; older Rust builds have none (on). */
   readonly shortcuts_enabled?: boolean;
+  /** Rust has not applied the setting yet, so nothing is registered; older builds have none. */
+  readonly shortcuts_pending?: boolean;
 };
 
 /** The note under the subtitle page's heading (T6), or null before the subtitle window answered. */
@@ -105,7 +109,8 @@ export function shortcutNoteView(o: ShortcutSource | null, platform: Platform): 
   });
   let problem: string | null = null;
   if (!enabled) problem = t("transcript.shortcutsOff");
-  else {
+  // The first seconds after launch: not registered yet is not "taken by another program".
+  else if (o.shortcuts_pending !== true) {
     const taken = list.filter((s) => !s.registered);
     if (taken.length) {
       const names = taken.map((s) =>

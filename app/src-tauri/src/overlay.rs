@@ -310,9 +310,14 @@ pub struct OverlaySnapshot {
     /// registered. `shortcut`/`shortcut_registered` stay for older front ends.
     pub shortcuts: Vec<ShortcutInfo>,
     /// Settings `shortcuts.enabled` as last applied by `shortcuts_set_enabled`
-    /// (true at launch). False = the user turned the global shortcuts off: none is
+    /// (true until then, the default, though nothing is registered while
+    /// `shortcuts_pending`). False = the user turned the global shortcuts off: none is
     /// registered, and the UI says "off" rather than "taken by another app".
     pub shortcuts_enabled: bool,
+    /// True from launch until the setting was applied once (the main window's
+    /// first `shortcuts_set_enabled`, or the fallback in `lib.rs` when it cannot
+    /// come). Nothing is registered meanwhile, so the UI must not say "taken".
+    pub shortcuts_pending: bool,
     /// Names the user gave the speaker labels this session; index `i` is
     /// `voice` `i + 1`, and an empty string (or a missing entry) means the
     /// default "Speaker N".
@@ -329,6 +334,8 @@ struct Inner {
     /// Indexed by [`ShortcutAction::index`].
     shortcuts_registered: [bool; ShortcutAction::ALL.len()],
     shortcuts_enabled: bool,
+    /// The setting was applied once ([`OverlaySnapshot::shortcuts_pending`] is its negation).
+    shortcuts_settled: bool,
     locale: Option<String>,
     show_translation: bool,
     speaker_names: Vec<String>,
@@ -397,8 +404,11 @@ impl Default for OverlayState {
             click_through: false,
             visible: false,
             shortcuts_registered: [false; ShortcutAction::ALL.len()],
-            // Registered at launch, before the main window has read the setting.
+            // The default the UI shows until the setting arrives; nothing is
+            // registered before that, so a user who turned them off never has
+            // ⌃⌥／Ctrl+Alt taken from other apps during launch.
             shortcuts_enabled: true,
+            shortcuts_settled: false,
             locale: None,
             // The engine's default (`translation.enabled: true`) until the main
             // window sends the saved value.
@@ -433,6 +443,7 @@ impl OverlayState {
                 })
                 .collect(),
             shortcuts_enabled: s.shortcuts_enabled,
+            shortcuts_pending: !s.shortcuts_settled,
             speaker_names: s.speaker_names.clone(),
             status: s.status,
         })
@@ -476,17 +487,33 @@ impl OverlayState {
         self.with(|s| s.shortcuts_registered[action.index()] = ok);
     }
 
-    /// Records the `shortcuts.enabled` setting; returns whether it changed (the
-    /// caller then registers or unregisters the shortcuts). Turning them off also
-    /// marks every shortcut unregistered.
+    /// Records the `shortcuts.enabled` setting; returns whether the caller has to
+    /// register or unregister the shortcuts: the value changed, or it is the first
+    /// one (nothing is registered at launch). Turning them off also marks every
+    /// shortcut unregistered.
     pub fn set_shortcuts_enabled(&self, enabled: bool) -> bool {
         self.with(|s| {
-            let changed = s.shortcuts_enabled != enabled;
+            let changed = !s.shortcuts_settled || s.shortcuts_enabled != enabled;
+            s.shortcuts_settled = true;
             s.shortcuts_enabled = enabled;
             if !enabled {
                 s.shortcuts_registered = [false; ShortcutAction::ALL.len()];
             }
             changed
+        })
+    }
+
+    /// The fallback when the main window cannot send the setting (for example the
+    /// engine did not start): the default, on. Returns true when it applied (the
+    /// caller registers), false when a setting had already arrived.
+    pub fn settle_default_shortcuts(&self) -> bool {
+        self.with(|s| {
+            if s.shortcuts_settled {
+                return false;
+            }
+            s.shortcuts_settled = true;
+            s.shortcuts_enabled = true;
+            true
         })
     }
 }
@@ -644,8 +671,48 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_wait_for_the_setting_before_registering() {
+        let state = OverlayState::default();
+        let snap = state.snapshot();
+        assert!(snap.shortcuts_pending);
+        // The default the UI shows meanwhile is "on" (not "turned off").
+        assert!(snap.shortcuts_enabled);
+        assert!(snap.shortcuts.iter().all(|s| !s.registered));
+        let json = serde_json::to_value(&snap).unwrap();
+        assert_eq!(json["shortcuts_pending"], serde_json::json!(true));
+        // The first setting always applies, even "on": nothing is registered yet.
+        assert!(state.set_shortcuts_enabled(true));
+        assert!(!state.snapshot().shortcuts_pending);
+        assert!(!state.set_shortcuts_enabled(true), "already on");
+    }
+
+    #[test]
+    fn a_first_setting_of_off_settles_them_without_the_fallback() {
+        let state = OverlayState::default();
+        assert!(state.set_shortcuts_enabled(false));
+        let snap = state.snapshot();
+        assert!(!snap.shortcuts_pending && !snap.shortcuts_enabled);
+        // The fallback later finds the setting applied and registers nothing.
+        assert!(!state.settle_default_shortcuts());
+        assert!(!state.snapshot().shortcuts_enabled);
+    }
+
+    #[test]
+    fn the_fallback_turns_them_on_when_the_page_never_sent_the_setting() {
+        let state = OverlayState::default();
+        assert!(state.settle_default_shortcuts());
+        let snap = state.snapshot();
+        assert!(!snap.shortcuts_pending && snap.shortcuts_enabled);
+        assert!(!state.settle_default_shortcuts(), "only once");
+        // The page reads the setting late: "on" changes nothing, "off" releases them.
+        assert!(!state.set_shortcuts_enabled(true));
+        assert!(state.set_shortcuts_enabled(false));
+    }
+
+    #[test]
     fn shortcuts_can_be_turned_off_and_on() {
         let state = OverlayState::default();
+        assert!(state.set_shortcuts_enabled(true));
         assert!(state.snapshot().shortcuts_enabled);
         state.set_shortcut_registered(ShortcutAction::ClickThrough, true);
         assert!(!state.set_shortcuts_enabled(true), "already on");

@@ -59,6 +59,7 @@ fn main() {
             "app_exit",
             "open_settings_folder",
             "update_check",
+            "update_download",
             "update_install",
         ]),
     ))

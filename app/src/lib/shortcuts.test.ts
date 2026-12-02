@@ -44,7 +44,7 @@ describe("formatKeys", () => {
 });
 
 describe("shortcutNoteView", () => {
-  const snapshot = (shortcuts: ShortcutInfo[], extra: { shortcuts_enabled?: boolean } = {}) => ({
+  const snapshot = (shortcuts: ShortcutInfo[], extra: { shortcuts_enabled?: boolean; shortcuts_pending?: boolean } = {}) => ({
     shortcut: `${WIN}K`,
     shortcut_registered: true,
     shortcuts,
@@ -78,6 +78,21 @@ describe("shortcutNoteView", () => {
 
   it("says they are off instead of taken when the user turned them off (WP5)", () => {
     const view = shortcutNoteView(snapshot(list(WIN, ["click_through"]), { shortcuts_enabled: false }), "windows");
+    expect(view?.problem).toBe("全域快速鍵已關閉。");
+  });
+
+  it("says nothing is wrong while Rust still waits for the setting before registering", () => {
+    // At launch nothing is registered yet; that is not another program holding the keys.
+    const view = shortcutNoteView(snapshot(list(WIN, ["click_through", "toggle_translation"]), { shortcuts_pending: true }), "windows");
+    expect(view?.problem).toBeNull();
+    expect(view?.summary).toBe("鍵盤快速鍵：Ctrl+Alt+K 切換滑鼠穿透，另有 5 個。");
+    // Once applied, a key that could not be registered is reported again.
+    const after = shortcutNoteView(snapshot(list(WIN, ["click_through"]), { shortcuts_pending: false }), "windows");
+    expect(after?.problem).toBe("Ctrl+Alt+K（滑鼠穿透）已被其他程式占用，無法使用。");
+  });
+
+  it("still says they are off when the setting is off, pending or not", () => {
+    const view = shortcutNoteView(snapshot(list(WIN, ["click_through"]), { shortcuts_enabled: false, shortcuts_pending: true }), "windows");
     expect(view?.problem).toBe("全域快速鍵已關閉。");
   });
 
