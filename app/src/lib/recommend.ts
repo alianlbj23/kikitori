@@ -1,6 +1,7 @@
 /**
  * Automatic hardware recommendation: first-run auto-apply, the "better
- * combination" offer, and getting the chosen models downloaded.
+ * combination" offer, and which chosen models still need a download (the
+ * subtitle page's checklist, lib/ready-checklist.ts, offers it).
  *
  * Role: the decisions and wording behind these flows, kept out of `main.ts` so
  * they can be tested. The engine owns every rule about *what* to recommend and
@@ -10,14 +11,13 @@
  * builds the messages (in the interface language) from the engine's answers.
  */
 
-import { downloadErrorText } from "./download-error";
-import { formatBytes, percent } from "./format";
-import { joinList, t } from "./i18n";
+import { deviceLabel } from "./format";
+import { t, type StringKey } from "./i18n";
+import type { NoticeText } from "./notices";
 import { MAX_DISMISSED } from "./settings";
 import type {
   AppliedRecommendation,
   AsrModel,
-  DownloadProgressEvent,
   HardwareInfo,
   HardwareReport,
   Recommendation,
@@ -98,9 +98,91 @@ export function defaultsKeptNotice(
   return t("firstRun.detectFailed", { reason: sentence(reason), fast: asr.fast_model, final: asr.final_model });
 }
 
-/** Text of the "better combination" offer. */
-export function offerText(preview: RecommendationPreview): string {
-  return t("offer.text", { summary: combinationSummary(preview.recommendation) });
+/** Text of the "better combination" offer: what would change when the saved settings are known. */
+export function offerText(preview: RecommendationPreview, settings: Settings | null = null): string {
+  const changes = settings ? recommendationChanges(preview.patch, settings) : [];
+  return t("offer.text", { summary: changes.length ? changesText(changes) : combinationSummary(preview.recommendation) });
+}
+
+// ---------------------------------------------------------------- what applying would change (M5)
+
+/** The settings a recommendation changes that are worth a word; precision and threads are not (M5). */
+export type ChangeField = "fast_model" | "final_model" | "device" | "translation_fast" | "translation_final";
+
+export interface RecommendationChange {
+  field: ChangeField;
+  from: string;
+  to: string;
+}
+
+const CHANGE_LABEL: Readonly<Record<ChangeField, StringKey>> = {
+  fast_model: "models.current.fast",
+  final_model: "models.current.final",
+  device: "models.current.device",
+  translation_fast: "hostModels.translationFast",
+  translation_final: "hostModels.translationFinal",
+};
+
+function patchPart(patch: Record<string, unknown>, key: string): Record<string, unknown> {
+  const part = patch[key];
+  return typeof part === "object" && part !== null && !Array.isArray(part) ? (part as Record<string, unknown>) : {};
+}
+
+function translationName(name: string): string {
+  return name === "" ? t("rec.translationNone") : name;
+}
+
+/**
+ * The models, device and translation models applying `patch` (the engine's
+ * `settings.preview_recommendation`) would change, in the order they are
+ * shown. Empty when only the precision or the thread counts differ: then the
+ * offer is not worth showing. `autoDevice` is the device 自動 uses on this
+ * computer now (the recommendation's): 自動 → that device changes nothing and
+ * is left out (M5) — pinning it would only stop 自動 from following the
+ * hardware later (e.g. once the GPU component is installed).
+ */
+export function recommendationChanges(
+  patch: Record<string, unknown>,
+  settings: Settings,
+  autoDevice: string | null = null,
+): RecommendationChange[] {
+  const asr = patchPart(patch, "asr");
+  const translation = patchPart(patch, "translation");
+  const pairs: [ChangeField, unknown, string, (v: string) => string][] = [
+    ["fast_model", asr.fast_model, settings.asr.fast_model, (v) => v],
+    ["final_model", asr.final_model, settings.asr.final_model, (v) => v],
+    ["device", asr.device, settings.asr.device, deviceLabel],
+    ["translation_fast", translation.fast_model, settings.translation.fast_model, translationName],
+    ["translation_final", translation.final_model, settings.translation.final_model, translationName],
+  ];
+  return pairs.flatMap(([field, next, current, show]) => {
+    if (typeof next !== "string" || next === current) return [];
+    if (field === "device" && current === "auto" && next === autoDevice) return [];
+    return [{ field, from: show(current), to: show(next) }];
+  });
+}
+
+/** 「運算：自動 → CPU；其餘不變」. */
+export function changesText(changes: readonly RecommendationChange[]): string {
+  const lines = changes.map((c) => t("rec.change", { what: t(CHANGE_LABEL[c.field]), from: c.from, to: c.to }));
+  return [...lines, t("rec.changeRest")].join(t("common.strongSeparator"));
+}
+
+/**
+ * The patch that puts back what applying `applied` (the partial settings the
+ * engine wrote) replaced, from the settings saved before; null when nothing
+ * known was applied. Only `asr` and `translation` are written by a recommendation.
+ */
+export function undoPatch(applied: Record<string, unknown> | null, before: Settings): Record<string, unknown> | null {
+  if (!applied) return null;
+  const undo: Record<string, Record<string, unknown>> = {};
+  for (const section of ["asr", "translation"] as const) {
+    const keys = Object.keys(patchPart(applied, section));
+    const previous = before[section] as unknown as Record<string, unknown>;
+    const values = keys.filter((k) => Object.hasOwn(previous, k)).map((k) => [k, previous[k]] as const);
+    if (values.length) undo[section] = Object.fromEntries(values);
+  }
+  return Object.keys(undo).length ? undo : null;
 }
 
 // ---------------------------------------------------------------- first run
@@ -137,12 +219,23 @@ export interface FirstRunDeps {
   userChoseModels(): boolean;
   /** Turns a failure into a sentence for the notice. */
   describe?(e: unknown): string;
+  /**
+   * After detection: true stops before applying, because the caller shows
+   * something first (the first card on a new Mac, whose button applies).
+   */
+  defer?(report: HardwareReport): boolean;
 }
 
+/**
+ * `notice` is rebuilt in the current interface language each time it is shown
+ * (a `lazy` NoticeText), so switching the language redraws it too.
+ */
 export type FirstRunOutcome =
-  | { kind: "applied"; report: HardwareReport; applied: AppliedRecommendation; notice: string }
+  | { kind: "applied"; report: HardwareReport; applied: AppliedRecommendation; notice: NoticeText }
   /** Nothing written: the user chose (or saved) settings first. */
-  | { kind: "kept_defaults"; report: HardwareReport | null; notice: string }
+  | { kind: "kept_defaults"; report: HardwareReport | null; notice: NoticeText }
+  /** Detected, not applied: `defer` asked to wait for the user (lib/perf.ts first card). */
+  | { kind: "deferred"; report: HardwareReport }
   | { kind: "skipped" };
 
 function plainError(e: unknown): string {
@@ -160,9 +253,11 @@ export async function runFirstRun(deps: FirstRunDeps, settings: Settings): Promi
   try {
     report = await deps.detect();
   } catch (e) {
-    return { kind: "kept_defaults", report: null, notice: defaultsKeptNotice("detect", describe(e), settings.asr) };
+    const reason = describe(e);
+    return { kind: "kept_defaults", report: null, notice: { lazy: () => defaultsKeptNotice("detect", reason, settings.asr) } };
   }
   if (deps.userChoseModels()) return { kind: "skipped" };
+  if (deps.defer?.(report)) return { kind: "deferred", report };
   try {
     const applied = await deps.apply();
     if (applied.applied === null) return { kind: "skipped" };
@@ -170,10 +265,11 @@ export async function runFirstRun(deps: FirstRunDeps, settings: Settings): Promi
       kind: "applied",
       report,
       applied,
-      notice: autoAppliedNotice(report.hardware, applied.recommendation),
+      notice: { lazy: () => autoAppliedNotice(report.hardware, applied.recommendation) },
     };
   } catch (e) {
-    return { kind: "kept_defaults", report, notice: defaultsKeptNotice("apply", describe(e), settings.asr) };
+    const reason = describe(e);
+    return { kind: "kept_defaults", report, notice: { lazy: () => defaultsKeptNotice("apply", reason, settings.asr) } };
   }
 }
 
@@ -188,8 +284,12 @@ export function shouldOfferRecommendation(
   preview: RecommendationPreview | null,
   dismissed: readonly string[],
   remote = false,
+  settings: Settings | null = null,
+  autoDevice: string | null = null,
 ): boolean {
-  return !remote && preview !== null && preview.differs && !dismissed.includes(preview.fingerprint);
+  if (remote || preview === null || !preview.differs || dismissed.includes(preview.fingerprint)) return false;
+  // M5: a difference only in precision or threads, or 自動 → the device it already uses, is not worth interrupting for.
+  return settings === null || recommendationChanges(preview.patch, settings, autoDevice).length > 0;
 }
 
 /**
@@ -223,68 +323,3 @@ export function missingModels(asr: AsrChoiceIds, models: readonly AsrModel[]): M
   });
 }
 
-export type MissingModelsState = "offer" | "downloading" | "failed" | "done";
-
-/** What the missing-models notice says, from the latest model list and download events. */
-export function missingModelsView(
-  required: readonly MissingModel[],
-  models: readonly AsrModel[] | null,
-  downloads: ReadonlyMap<string, DownloadProgressEvent>,
-): { state: MissingModelsState; text: string } {
-  const downloading: string[] = [];
-  const failed: string[] = [];
-  const pending: MissingModel[] = [];
-  for (const m of required) {
-    if (models?.find((x) => x.id === m.id)?.downloaded) continue;
-    const d = downloads.get(m.id);
-    if (d?.state === "downloading") downloading.push(`${m.id} ${percent(d.downloaded_bytes, d.total_bytes)}%`);
-    else if (d?.state === "error") {
-      failed.push(t("missing.itemFailed", { model: m.id, error: downloadErrorText(d.error) }));
-    } else pending.push(m);
-  }
-  if (downloading.length) {
-    return { state: "downloading", text: t("missing.downloading", { models: joinList(downloading) }) };
-  }
-  if (failed.length) return { state: "failed", text: t("missing.failed", { items: failed.join(t("common.strongSeparator")) }) };
-  if (pending.length) {
-    const total = pending.reduce((sum, m) => sum + m.size_bytes, 0);
-    return {
-      state: "offer",
-      text: t("missing.offer", { models: joinList(pending.map((m) => m.id)), size: formatBytes(total) }),
-    };
-  }
-  return { state: "done", text: t("missing.done") };
-}
-
-/**
- * A start ("開始") is downloading some of the missing models: its panel shows
- * their progress, so the missing-models notice steps aside instead of showing
- * the same progress a second time.
- */
-export function missingShownByStartPanel(required: readonly MissingModel[], tracks: (id: string) => boolean): boolean {
-  return required.some((m) => tracks(m.id));
-}
-
-/**
- * What the missing-models notice does, given whether the start panel shows the
- * downloads now (`inStartPanel`) and did when last rendered (`wasInStartPanel`):
- * - `panel`: hidden, the panel shows the same progress;
- * - `forget`: a start downloaded them; the session starts by itself, so no
- *   "models are ready, press 開始" notice;
- * - `notice`: shown as usual — including after the start was cancelled, when
- *   the engine may still be downloading and only this notice reports it.
- */
-export function missingNoticeMode(
-  viewState: MissingModelsState,
-  inStartPanel: boolean,
-  wasInStartPanel: boolean,
-): "panel" | "forget" | "notice" {
-  if (inStartPanel) return "panel";
-  if (wasInStartPanel && viewState === "done") return "forget";
-  return "notice";
-}
-
-/** Chosen models still downloading: starting now would fail with `model_not_downloaded`. */
-export function blockingDownloads(asr: AsrChoiceIds, downloads: ReadonlyMap<string, DownloadProgressEvent>): string[] {
-  return [...new Set([asr.fast_model, asr.final_model])].filter((id) => downloads.get(id)?.state === "downloading");
-}

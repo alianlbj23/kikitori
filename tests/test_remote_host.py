@@ -5,11 +5,13 @@
 與假的能力（`HostInfo`），不下載任何東西、不跑 nvidia-smi。
 """
 
+import errno
 import os
 import queue
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -141,6 +143,57 @@ class ListenHostTest(HostCase):
         )
         # 探測到的若是公用位址（沒有私有網段）也不算
         self.assertEqual(h.reachable_addresses(["8.8.8.8"], ["10.0.0.2"]), ["10.0.0.2"])
+
+    def test_routed_addresses_skip_name_resolution(self) -> None:
+        # macOS 的主機名稱是 xxx.local，getaddrinfo 走 mDNS，解析不到要等約 35 秒（CI 的
+        # macOS python job 因此 28 分鐘）；探測已找到可用位址時名稱解析的結果本來就用不到
+        def resolve() -> list[str]:
+            raise AssertionError("must not resolve the host name")
+
+        probes = {"192.0.2.1": "192.168.8.155", "100.100.100.100": "100.101.150.6"}
+        self.assertEqual(
+            h.local_addresses(probe=probes.get, resolve=resolve),
+            ["192.168.8.155", "100.101.150.6"],
+        )
+
+    def test_name_resolution_is_the_fallback_and_has_a_time_limit(self) -> None:
+        def no_route(_target: str) -> str | None:
+            return None
+
+        self.assertEqual(
+            h.local_addresses(
+                probe=no_route, resolve=lambda: ["10.0.0.2", "127.0.0.1"]
+            ),
+            ["10.0.0.2"],
+        )
+        # 公用位址不算「找到」：照樣退回名稱解析
+        self.assertEqual(
+            h.local_addresses(probe=lambda _t: "8.8.8.8", resolve=lambda: ["10.0.0.3"]),
+            ["10.0.0.3"],
+        )
+
+        def broken() -> list[str]:
+            raise OSError("nodename nor servname provided")
+
+        with self.assertLogs(h.logger, "INFO"):
+            self.assertEqual(h.local_addresses(probe=no_route, resolve=broken), [])
+
+        release = threading.Event()
+
+        def hangs() -> list[str]:
+            release.wait(10)
+            return ["10.0.0.4"]
+
+        try:
+            with self.assertLogs(h.logger, "INFO") as logs:
+                start = time.monotonic()
+                found = h.local_addresses(probe=no_route, resolve=hangs, timeout=0.2)
+                elapsed = time.monotonic() - start
+        finally:
+            release.set()
+        self.assertEqual(found, [])
+        self.assertLess(elapsed, 2.0)
+        self.assertIn("timed out", " ".join(logs.output))
 
     def test_local_addresses_never_offer_loopback_or_public(self) -> None:
         for address in h.local_addresses():
@@ -490,6 +543,30 @@ class ChooseModelTest(HostCase):
         self.assertIn("目前", small)
         self.assertIn("超出負荷", next(x for x in self.lines if "medium" in x))
 
+    def test_speed_is_only_called_smooth_after_a_measurement(self) -> None:
+        # hardware.md「速度校正」：fit 只看記憶體；沒有實測不說「順暢」
+        models = self.capacity.info["models"]
+        models[0]["speed"] = {
+            "measured": True,
+            "speed_fit": "ok",
+            "sessions": 3,
+            "estimated_cpu_latency_ms": None,
+        }
+        models[1]["speed"] = {
+            "measured": False,
+            "speed_fit": None,
+            "sessions": 0,
+            "estimated_cpu_latency_ms": 1360,
+        }
+        self.choose("")
+        base = next(x for x in self.lines if " base " in x)
+        self.assertIn("記憶體夠用", base)
+        self.assertIn("實測順暢（3 場）", base)
+        small = next(x for x in self.lines if " small " in x)
+        self.assertIn("速度尚未實測", small)
+        self.assertIn("估計每句約 1.4 秒", small)
+        self.assertNotIn("順暢", small)
+
     def test_pick_a_downloaded_model(self) -> None:
         before_fast = self.asr()[0]
         self.assertTrue(self.choose("1"))
@@ -580,12 +657,19 @@ class Progress:
 
     def __init__(self) -> None:
         self.reports: list[tuple[int, int, str, str | None]] = []
+        self.codes: list[str | None] = []
         self.done = threading.Event()
 
     def __call__(
-        self, downloaded: int, total: int, state: str, error: str | None
+        self,
+        downloaded: int,
+        total: int,
+        state: str,
+        error: str | None,
+        code: str | None = None,
     ) -> None:
         self.reports.append((downloaded, total, state, error))
+        self.codes.append(code)
         if state != "downloading":
             self.done.set()
 
@@ -742,7 +826,9 @@ class HeadlessManagerTest(HostCase):
         self.manager.start_download("A", "large-v3", Progress())
 
     def test_a_failed_download(self) -> None:
-        self.download_asr.fail = OSError(r"disk full: C:\Users\b\.cache\kikitori")
+        self.download_asr.fail = OSError(
+            errno.ENOSPC, r"disk full: C:\Users\b\.cache\kikitori"
+        )
         progress = Progress()
         with self.assertLogs("kikitori.remote.host", "ERROR"):
             self.manager.start_download("A", "medium", progress)
@@ -750,8 +836,9 @@ class HeadlessManagerTest(HostCase):
             self.assertTrue(progress.done.wait(WAIT))
         state, error = progress.reports[-1][2:]
         self.assertEqual(state, "error")
-        # 回給那台的只有通用字句：例外原文可能含這台的檔案路徑
+        # 回給那台的只有通用字句：例外原文可能含這台的檔案路徑；代碼讓那台說得出下一步
         self.assertEqual(error, DOWNLOAD_FAILED_DETAIL)
+        self.assertEqual(progress.codes[-1], "disk_full")
         self.assertTrue(self.said("medium：下載失敗"))
 
     def test_the_error_reaches_the_asker_even_if_the_terminal_fails(self) -> None:

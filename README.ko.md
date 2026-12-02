@@ -10,9 +10,9 @@ kikitori는 컴퓨터에서 재생 중인 소리(또는 마이크)를 듣고 실
 주요 사용 사례는 **일본어 VTuber 방송 시청**(BGM, 게임 효과음, 방송 용어가 섞인 환경)이며, 모델 추천과 매개변수는 이 프로젝트의 실측 결과에 맞춰 조정했습니다.
 20개 언어 간의 다른 조합도 사용할 수 있습니다.
 
-- 플랫폼: Windows 10/11 x64(주요 검증 플랫폼), Linux x64. macOS(Apple Silicon)는 아직 실제 기기에서 테스트하지 않아 당분간 설치 파일을 제공하지 않습니다.
+- 플랫폼: Windows 10/11 x64(주요 검증 플랫폼), Linux x64, macOS 14 이상 Apple Silicon(Preview: 아직 실제 Mac에서 검증하지 않았으며 Intel Mac은 지원하지 않음)
 - 라이선스: MIT(각 모델은 별도 라이선스, '라이선스' 참고)
-- 현재 버전: 0.3.1([변경 내용](docs/release-notes/v0.3.1.md))
+- 현재 버전: 0.5.0([변경 내용](docs/release-notes/v0.5.0.md))
 
 ## 기능
 
@@ -68,7 +68,8 @@ kikitori가 자동으로 감지해 적용합니다. 아래 표는 어떤 구성�
 | NVIDIA 4 GB 미만 | base | small | qwen3.5:4b |
 | NVIDIA GPU 없음, RAM ≥ 16 GB, 5코어 이상 | base(CPU) | small(CPU) | qwen3.5:4b |
 | NVIDIA GPU 없음, RAM이 적거나 4코어 이하 | tiny(CPU) | base(CPU) | qwen3.5:4b |
-| Mac(Apple Silicon) | base(CPU) | small(CPU) | 통합 메모리 용량에 따라(16 GB는 qwen3.5:9b) |
+| Mac(Apple Silicon) 8 GB | tiny(CPU) | base(CPU) | 번역은 다른 컴퓨터에 맡기거나 원문만 표시 권장(qwen3.5:4b도 실행되지만 동영상 재생 중 스왑이 많이 발생) |
+| Mac(Apple Silicon) 16 GB 이상 | base(CPU) | small(CPU) | qwen3.5:9b |
 
 - 정밀도 int8_float16과 float16의 인식 품질은 실측상 같고(차이가 유의하지 않음), VRAM만 약 절반으로 줄어듭니다. 번역 모델과 그래픽 카드를 함께 쓸 때 kikitori는 번역 모델을 한 단계 큰 것으로 쓰는 것을 우선합니다.
 - 음성 인식 모델 다운로드 크기: large-v3-turbo 1.62 GB, large-v3 3.09 GB, small 487 MB, base 148 MB, tiny 78 MB. 번역 모델: qwen3.5:9b 약 6.6 GB, qwen3.5:4b 약 3.3 GB.
@@ -81,6 +82,7 @@ kikitori가 자동으로 감지해 적용합니다. 아래 표는 어떤 구성�
 ## 시작하기
 
 1. [GitHub Releases](https://github.com/alianlbj23/kikitori/releases)에서 설치 파일을 다운로드합니다(플랫폼별 설치 안내는 Release 페이지에 있습니다: 서명되지 않은 앱에 대한 SmartScreen／Gatekeeper 경고, Linux의 fuse3와 글꼴).
+   - macOS: 먼저 kikitori를 '응용 프로그램'으로 드래그한 뒤 거기서 여세요(그렇지 않으면 자동 업데이트가 실패합니다). 처음 열 때 macOS 15 이상에서는 kikitori를 확인할 수 없다고 표시되므로 '완료'를 선택한 다음 '시스템 설정 → 개인정보 보호 및 보안'에서 '그래도 열기'를 클릭하세요. Mac의 음성 인식은 CPU만 사용하며, 처음 사용한 뒤 kikitori가 실측 속도를 보여 줍니다.
 2. 번역을 사용하려면 [Ollama](https://ollama.com/download)를 설치하고 백그라운드에서 실행해 둡니다. kikitori가 Ollama를 감지하지 못하면 'Ollama 설치' 또는 '원문만 표시'를 안내합니다.
 3. kikitori를 엽니다. 처음 실행하면 하드웨어에 맞는 추천 구성이 자동으로 적용됩니다.
 4. 설정 페이지의 '언어'에서 듣는 언어와 자막 언어를 선택합니다. 선택하면 추천 구성과 다운로드 크기만 표시되며, **바로 다운로드하지 않습니다**.
@@ -124,12 +126,12 @@ OBS에서 '텍스트 (GDI+)' 소스를 추가하고 '파일에서 불러들이�
 
 | Windows／Linux | macOS | 동작 |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | 자막 창의 클릭 통과 전환 |
-| Ctrl+Alt+J | ⌘+Option+J | '번역 표시' 전환 |
-| Ctrl+Alt+U | ⌘+Option+U | 자막 창(과 OBS 텍스트 파일) 지우기. 자막 기록에는 영향 없음 |
-| Ctrl+Alt+P | ⌘+Option+P | 자막 창 일시 정지／다시 시작. 자막 기록은 평소대로 계속됨 |
-| Ctrl+Alt+H | ⌘+Option+H | 자막 창에 최근 10문장을 잠시 표시 |
-| Ctrl+Alt+R | ⌘+Option+R | 통역 중 자막 창에 상대의 언어로 '다시 말해 주세요'를 표시 |
+| Ctrl+Alt+K | ⌃+Option+K | 자막 창의 클릭 통과 전환 |
+| Ctrl+Alt+J | ⌃+Option+J | '번역 표시' 전환 |
+| Ctrl+Alt+U | ⌃+Option+U | 자막 창(과 OBS 텍스트 파일) 지우기. 자막 기록에는 영향 없음 |
+| Ctrl+Alt+P | ⌃+Option+P | 자막 창 일시 정지／다시 시작. 자막 기록은 평소대로 계속됨 |
+| Ctrl+Alt+H | ⌃+Option+H | 자막 창에 최근 10문장을 잠시 표시 |
+| Ctrl+Alt+R | ⌃+Option+R | 통역 중 자막 창에 상대의 언어로 '다시 말해 주세요'를 표시 |
 
 다른 프로그램이 사용 중인 단축키는 자막 기록 페이지에 '쓸 수 없습니다'로 표시되며, 다른 단축키에는 영향을 주지 않습니다. Linux Wayland에서는 전역 단축키를 전혀 등록하지 못할 수 있습니다.
 

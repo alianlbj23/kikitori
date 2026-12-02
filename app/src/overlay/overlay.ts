@@ -14,12 +14,15 @@
  * still being heard fades only the part of the original and of the
  * translation that may change (`lib/stable.ts`); its newly appeared characters
  * fade in and the line never gets shorter until its final arrives
- * (`lib/fresh.ts`, docs/specs/v0.3-features.md G2).
+ * (`lib/fresh.ts`, docs/specs/v0.3-features.md G2). A one-line status
+ * (loading, subtitles stopped, falling behind) comes with the snapshot: the
+ * main window decides it (`lib/session-health.ts`), since only it sees the
+ * engine's metrics.
  */
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { api, events } from "../lib/api";
+import { api, describeError, events } from "../lib/api";
 import { byId, h, replace } from "../lib/dom";
 import { htmlLang } from "../lib/format";
 import {
@@ -33,10 +36,11 @@ import {
   type UiLocale,
 } from "../lib/i18n";
 import { freshParts, HeightLatch, type FreshText } from "../lib/fresh";
+import { overlayHint, overlayHintEndsAt } from "../lib/overlay-hint";
 import { pushRecent } from "../lib/recent";
 import { bufferLines, emptyRhythm, readingTimeMs, stepRhythm, type RhythmState } from "../lib/rhythm";
 import { firstReadingsOnly, segmentNodes } from "../lib/ruby";
-import { DEFAULT_OVERLAY_STYLE } from "../lib/settings";
+import { overlayStyleFromSubtitle } from "../lib/settings";
 import {
   applySubtitle,
   emptySubtitles,
@@ -45,6 +49,7 @@ import {
   type SubtitleLine,
   type SubtitleState,
 } from "../lib/subtitles";
+import { overlayStatusKey, type OverlayStatus } from "../lib/session-health";
 import { speakerLabels, voiceColor, voiceLabels } from "../lib/speaker";
 import type { OverlayNotice, OverlaySnapshot, OverlayStyle, ShortcutAction, Speaker } from "../lib/types";
 
@@ -57,6 +62,7 @@ const pausedBadge = byId("paused");
 const historyPanel = byId("history");
 const historyLines = byId("history-lines");
 const noticeBox = byId("notice");
+const statusLine = byId("status-line");
 const appWindow = getCurrentWindow();
 /** Matches the CSS fade-out of `.lines.is-fading`. */
 const FADE_MS = 400;
@@ -67,7 +73,8 @@ const HISTORY_MS = 8000;
 
 /** Every line the engine sent, a few beyond the screen (waiting or faded). */
 let subtitles: SubtitleState = emptySubtitles();
-let style: OverlayStyle = DEFAULT_OVERLAY_STYLE;
+// Until the first snapshot: what an old settings file without the newer fields looks like (62 % original).
+let style: OverlayStyle = overlayStyleFromSubtitle(undefined);
 let clickThrough = false;
 let showTranslation = true;
 /** Names the main window gave the speaker labels this session (speaker-labels.md). */
@@ -89,6 +96,12 @@ let historyTimer: number | undefined;
 let noticeTimer: number | undefined;
 /** G7: which utterance first showed each word with furigana (this session). */
 let rubyOwners = new Map<string, number>();
+/** The status line the main window decided (loading, stopped, falling behind). */
+let lineStatus: OverlayStatus = "none";
+/** T18: when the window last became visible, so click-through does not leave a just-opened window blank. */
+let shownAt: number | null = null;
+let wasVisible = false;
+let hintTimer: number | undefined;
 
 function applyStyle(next: OverlayStyle): void {
   style = next;
@@ -165,10 +178,11 @@ function resetScreen(next: SubtitleState): void {
 /** Re-labels the overlay and its window title in the current locale. */
 function relabel(): void {
   applyStatic(document);
+  renderStatusLine();
   const title = t("overlay.title");
   document.title = title;
   // 字幕視窗沒有標題列，但標題會出現在工作切換、螢幕閱讀器等地方。
-  appWindow.setTitle(title).catch((err: unknown) => console.error("setTitle failed:", err));
+  appWindow.setTitle(title).catch((err: unknown) => console.error("setTitle failed:", describeError(err), err));
 }
 
 let appliedLocale: UiLocale | null = null;
@@ -184,13 +198,31 @@ function applyLocale(locale: string | null): void {
 
 function applySnapshot(s: OverlaySnapshot): void {
   applyLocale(s.locale);
+  if (s.visible && !wasVisible) shownAt = Date.now();
+  wasVisible = s.visible;
   clickThrough = s.click_through;
   showTranslation = s.show_translation;
   const namesChanged = JSON.stringify(s.speaker_names) !== JSON.stringify(speakerNames);
   speakerNames = s.speaker_names;
   frame.classList.toggle("is-interactive", !clickThrough);
   applyStyle(s.style);
+  renderHint();
   if (namesChanged) render();
+  if (s.status !== lineStatus) {
+    lineStatus = s.status;
+    renderStatusLine();
+  }
+}
+
+/**
+ * One line for whoever watches only this window: subtitles are loading, they
+ * stopped (press 開始 in the main window) or cannot keep up. Hidden otherwise.
+ */
+function renderStatusLine(): void {
+  const key = overlayStatusKey(lineStatus);
+  statusLine.hidden = key === null;
+  statusLine.dataset.status = lineStatus;
+  statusLine.textContent = key ? t(key) : "";
 }
 
 /** "You" / "Them" in front of a line whose speaker changed (G3); colour is not the only cue. */
@@ -324,9 +356,26 @@ function render(): void {
   for (const { line, element } of drawn) heights.record(line.utteranceId, line.isFinal, element.offsetHeight);
   heights.keepOnly(frames.keys());
   lastFrame = frames;
-  // The hint helps place an empty window; with subtitles or click-through on
-  // it would only cover the video.
-  hint.hidden = subtitles.lines.length > 0 || clickThrough;
+  renderHint();
+}
+
+/**
+ * The empty window's hint (lib/overlay-hint.ts): how to place it, or — for the
+ * first seconds after it opens with click-through on — that it is here and how
+ * to move it. The key goes in `data-i18n` so a language switch relabels it.
+ */
+function renderHint(): void {
+  const input = { hasLines: subtitles.lines.length > 0, clickThrough, shownAt, now: Date.now() };
+  const which = overlayHint(input);
+  hint.hidden = which === "none";
+  const key = which === "click_through" ? "overlay.hintClickThrough" : "overlay.hint";
+  if (hint.dataset.i18n !== key) {
+    hint.dataset.i18n = key;
+    hint.textContent = t(key);
+  }
+  window.clearTimeout(hintTimer);
+  const endsAt = overlayHintEndsAt(input);
+  if (endsAt !== null) hintTimer = window.setTimeout(renderHint, Math.max(0, endsAt - Date.now()));
 }
 
 function isControl(target: EventTarget | null): boolean {
@@ -338,17 +387,17 @@ function wire(): void {
   // Undecorated window: dragging anywhere (except controls) moves it.
   frame.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || clickThrough || isControl(e.target)) return;
-    appWindow.startDragging().catch((err: unknown) => console.error("startDragging failed:", err));
+    appWindow.startDragging().catch((err: unknown) => console.error("startDragging failed:", describeError(err), err));
   });
   resizeGrip.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || clickThrough) return;
     e.preventDefault();
     appWindow
       .startResizeDragging("SouthEast")
-      .catch((err: unknown) => console.error("startResizeDragging failed:", err));
+      .catch((err: unknown) => console.error("startResizeDragging failed:", describeError(err), err));
   });
   hideButton.addEventListener("click", () => {
-    api.overlaySetVisible(false).catch((err: unknown) => console.error("hide overlay failed:", err));
+    api.overlaySetVisible(false).catch((err: unknown) => console.error("hide overlay failed:", describeError(err), err));
   });
 }
 
@@ -390,8 +439,8 @@ async function init(): Promise<void> {
   try {
     applySnapshot(await api.overlayState());
   } catch (e) {
-    console.error("cannot read overlay state; using defaults", e);
+    console.error("cannot read overlay state; using defaults", describeError(e), e);
   }
 }
 
-init().catch((e: unknown) => console.error("overlay failed to initialise", e));
+init().catch((e: unknown) => console.error("overlay failed to initialise", describeError(e), e));

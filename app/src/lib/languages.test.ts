@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "./i18n";
 import {
   AUTO_LANGUAGE,
+  filterFindsNothing,
   filterLanguageOptions,
   fold,
   languageFormFromSettings,
@@ -112,6 +113,16 @@ describe("menu options", () => {
     expect(values("no such language", "es")).toEqual(["es"]);
     expect(fold("Tiếng Việt")).toBe("tieng viet");
   });
+
+  it("knows when the filter finds nothing, so the page can say so (S13)", () => {
+    setLocale("en");
+    const options = languageOptions(list(), true);
+    expect(filterFindsNothing(options, "no such language")).toBe(true);
+    expect(filterFindsNothing(options, "span")).toBe(false);
+    // The current choice matching is a match too; an empty filter is not a search.
+    expect(filterFindsNothing(options, "japan")).toBe(false);
+    expect(filterFindsNothing(options, "  ")).toBe(false);
+  });
 });
 
 describe("the language form", () => {
@@ -215,9 +226,9 @@ describe("preview display", () => {
       download_bytes: 7_084_000_000,
     });
     const rows = previewRows(missing);
-    expect(rows[1]).toMatchObject({ model: "small", status: "Downloaded on first use, about 484 MB", tone: "download" });
-    expect(rows[2]).toMatchObject({ model: "qwen3.5:9b", status: "Downloaded on first use, about 6.6 GB" });
-    expect(previewSummary(missing)).toBe("The first start downloads about 7.1 GB.");
+    expect(rows[1]).toMatchObject({ model: "small", status: "Downloaded on first use, about 484\u00A0MB", tone: "download" });
+    expect(rows[2]).toMatchObject({ model: "qwen3.5:9b", status: "Downloaded on first use, about 6.6\u00A0GB" });
+    expect(previewSummary(missing)).toBe("The first start downloads about 7.1\u00A0GB.");
     expect(previewSummary(previewWith({ download_bytes: 1_000_000_000, download_size_known: false }))).toContain("unknown size");
   });
 

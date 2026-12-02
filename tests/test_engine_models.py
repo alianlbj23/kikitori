@@ -329,6 +329,71 @@ class MetricsEventTest(EngineCase):
                 )
 
 
+class SpeedRecordingTest(EngineCase):
+    """被動速度校正（hardware.md「效能告知與速度校正」）：每場的 metrics 交給 recorder，結束時存一次。"""
+
+    def test_each_metrics_is_observed_and_saved_once_at_the_end(self) -> None:
+        observed: list[PipelineMetrics] = []
+        saved = threading.Event()
+        calls: list[Any] = []
+
+        class Recorder:
+            def observe(self, metrics: PipelineMetrics) -> None:
+                observed.append(metrics)
+
+            def save(self) -> None:
+                calls.append(len(observed))
+                saved.set()
+
+        made: list[tuple[Any, ...]] = []
+
+        def recorder_for(
+            components: PipelineComponents, settings: Settings, store: Any
+        ) -> Recorder:
+            made.append((settings.asr.final_model, store.path.name))
+            return Recorder()
+
+        with mock.patch.object(server_module, "speed_recorder_for", recorder_for):
+            session_id = self.start()
+            self.sink.wait(lambda m: m.get("event") == "metrics", count=2)
+            self.request("session.stop")
+            self.status(session_id, "idle")
+        self.assertTrue(saved.wait(WAIT))
+        self.assertEqual(made, [(Settings().asr.final_model, "speed.json")])
+        self.assertEqual(len(calls), 1)
+        self.assertGreaterEqual(calls[0], 2)
+
+    def test_fake_transcribers_are_not_recorded(self) -> None:
+        # KIKITORI_ENGINE_FAKE 的假 transcriber 沒有 device／compute_type：不寫進設定資料夾
+        session_id = self.start()
+        self.sink.wait(lambda m: m.get("event") == "metrics", count=2)
+        self.request("session.stop")
+        self.status(session_id, "idle")
+        speed_file = self.services.settings_store.path.with_name("speed.json")
+        self.assertFalse(speed_file.exists())
+
+    def test_a_failing_save_does_not_break_the_session_end(self) -> None:
+        class Broken:
+            def observe(self, metrics: PipelineMetrics) -> None:
+                pass
+
+            def save(self) -> None:
+                raise RuntimeError("bug")
+
+        # 速度校正只是輔助：記 warning（error 會變成介面上的錯誤提醒）
+        with (
+            mock.patch.object(server_module, "speed_recorder_for", lambda *a: Broken()),
+            self.assertLogs("kikitori.engine.server", "WARNING") as logs,
+        ):
+            session_id = self.start()
+            self.sink.wait(lambda m: m.get("event") == "metrics")
+            self.request("session.stop")
+            self.status(session_id, "idle")
+        speed_logs = [r for r in logs.records if "speed" in r.getMessage()]
+        self.assertTrue(speed_logs)
+        self.assertEqual({r.levelname for r in speed_logs}, {"WARNING"})
+
+
 class ReleaseComponentsTest(EngineCase):
     """session 結束後關閉 transcriber（真實實作會把 CTranslate2 模型放回模型池）。"""
 

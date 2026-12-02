@@ -14,7 +14,9 @@ from kikitori.hardware.recommend import (
     DESKTOP_VRAM_RESERVE_MB,
     MIN_TRANSLATION_BUDGET_GB,
     SHARED_WORKER_EXTRA_MB,
+    asr_ram_need_mb,
     asr_vram_need_mb,
+    cpu_threads_per_model,
     recommend,
     validate_combination,
 )
@@ -287,6 +289,53 @@ class RecommendTierTest(unittest.TestCase):
             )
         )
         self.assertEqual(rec.translation_final, "qwen3.5:4b")
+
+    def test_apple_silicon_8gb_uses_light_asr_and_says_why(self) -> None:
+        # 8 GB：ASR＋4B＋系統＋播放影片會大量 swap；辨識改 tiny／base，翻譯照推 4B 但警告
+        # （建議交給另一台電腦或只顯示原文，由效能告知說明，不偷偷關掉翻譯）
+        rec = recommend(
+            make_info(
+                os="macos", machine="arm64", apple=True, ram_gb=8, supported=False
+            )
+        )
+        self.assertEqual(rec.tier, "apple_silicon")
+        self.assertEqual(rec.fast_asr.model, "tiny")
+        self.assertEqual(rec.final_asr.model, "base")
+        self.assertIn(("apple_low_memory", {"ram_gb": 8.0}), pairs(rec.reasons))
+        self.assertIn("apple_low_memory_translation", codes(rec.warnings))
+        # 16 GB 不受影響
+        rec16 = recommend(
+            make_info(
+                os="macos", machine="arm64", apple=True, ram_gb=16, supported=False
+            )
+        )
+        self.assertNotIn("apple_low_memory", codes(rec16.reasons))
+        self.assertNotIn("apple_low_memory_translation", codes(rec16.warnings))
+
+    def test_apple_silicon_8gb_without_local_translation_has_no_translation_warning(
+        self,
+    ) -> None:
+        info = make_info(
+            os="macos",
+            machine="arm64",
+            apple=True,
+            ram_gb=8,
+            supported=False,
+            base_url="http://192.168.1.5:11434/v1",
+            local=False,
+        )
+        rec = recommend(info)
+        self.assertEqual(rec.fast_asr.model, "tiny")
+        self.assertNotIn("apple_low_memory_translation", codes(rec.warnings))
+
+    def test_apple_silicon_threads_use_performance_cores(self) -> None:
+        # M1／M2（4 效能核＋4 節能核）：同步的 GEMM 會被節能核拖慢，只用效能核
+        m2 = CpuInfo("Apple M2", 8, 8, "arm64", performance_cores=4)
+        self.assertEqual(cpu_threads_per_model(m2), 2)
+        m2_pro = CpuInfo("Apple M2 Pro", 12, 12, "arm64", performance_cores=8)
+        self.assertEqual(cpu_threads_per_model(m2_pro), 4)
+        # 讀不到效能核數（Intel、舊系統）：沿用實體核心數
+        self.assertEqual(cpu_threads_per_model(CpuInfo("x", 8, 8, "arm64")), 4)
 
     def test_gpu_without_cublas_uses_cpu_and_flags_runtime(self) -> None:
         rec = recommend(make_info(gpus=(gpu(),), cublas=False))
@@ -789,6 +838,54 @@ class ValidateCombinationTest(unittest.TestCase):
         info = make_info(os="macos", machine="arm64", apple=True, supported=False)
         result = validate_combination(combo(), info)
         self.assertFalse(result.ok)
+
+    def test_mps_on_apple_silicon_is_an_experimental_warning(self) -> None:
+        # R1：Apple Metal 可以手動選，但標成實驗性；推薦（auto／CPU）不變
+        info = make_info(os="macos", machine="arm64", apple=True, supported=False)
+        result = validate_combination(
+            combo(fast="base", final="small", device="mps"), info
+        )
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(
+            pairs(result.warnings),
+            [
+                ("asr_mps_experimental", {"path": "fast_asr"}),
+                ("asr_mps_experimental", {"path": "final_asr"}),
+            ],
+        )
+
+    def test_mps_int8_is_run_as_float16(self) -> None:
+        info = make_info(os="macos", machine="arm64", apple=True, supported=False)
+        result = validate_combination(
+            combo(fast="base", final="small", device="mps", compute_type="int8"),
+            info,
+        )
+        self.assertTrue(result.ok, result.errors)
+        self.assertIn(
+            (
+                "asr_mps_compute_type_fallback",
+                {"path": "fast_asr", "compute_type": "int8"},
+            ),
+            pairs(result.warnings),
+        )
+
+    def test_mps_elsewhere_is_an_error(self) -> None:
+        for info in (make_info(), make_info(gpus=(gpu(),))):
+            with self.subTest(gpus=len(info.gpus)):
+                result = validate_combination(
+                    combo(fast="base", final="small", device="mps"), info
+                )
+                self.assertFalse(result.ok)
+                self.assertIn(
+                    ("asr_mps_not_apple_silicon", {"path": "fast_asr"}),
+                    pairs(result.errors),
+                )
+
+    def test_mps_models_count_against_unified_memory(self) -> None:
+        # Metal 用統一記憶體：算進 RAM（FP16 權重大小），不算 CUDA 的 VRAM
+        choice = AsrChoice("small", "mps", "float16")
+        self.assertEqual(asr_ram_need_mb([choice]), MODELS["small"].approx_gpu_vram_mb)
+        self.assertEqual(asr_vram_need_mb([choice]), 0)
 
     def test_auto_without_cublas_is_warning(self) -> None:
         result = validate_combination(

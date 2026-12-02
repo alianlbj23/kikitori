@@ -26,7 +26,9 @@ from kikitori.capture import (
     DeviceKind,
     DeviceLostError,
     DeviceNotFoundError,
+    MicrophonePermissionError,
     PermissionDeniedError,
+    ScreenRecordingPermissionError,
 )
 from kikitori.capture.threaded import ThreadedSource
 from kikitori.config import Settings
@@ -145,6 +147,18 @@ class MidSessionCaptureErrorTest(unittest.TestCase):
     def test_permission_revoked_while_running(self) -> None:
         status = self.run_session(PermissionDeniedError("screen recording revoked"))
         self.assertEqual(status["code"], "permission_denied")
+
+    def test_each_permission_has_its_own_code(self) -> None:
+        # macOS：介面依 code 選文案與要打開的系統設定頁（docs/specs/capture.md「權限被拒」）
+        for error, code in (
+            (
+                ScreenRecordingPermissionError("declined"),
+                "screen_recording_permission_denied",
+            ),
+            (MicrophonePermissionError("denied"), "microphone_permission_denied"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(self.run_session(error)["code"], code)
 
     def test_non_capture_error_is_pipeline_error(self) -> None:
         status = self.run_session(RuntimeError("boom"))

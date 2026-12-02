@@ -73,8 +73,31 @@ describe("other events", () => {
       code: null,
       missing_translation_models: [],
       reconnecting: null,
+      progress: null,
     });
     expect(() => parseStatus({ state: "napping" })).toThrow(ValidationError);
+  });
+
+  it("keeps the loading steps (T2, pipeline-engine.md 載入進度)", () => {
+    expect(parseStatus({ state: "loading", data: { step: "asr_fast", done: 1, total: 2 } }).progress).toEqual({
+      step: "asr_fast",
+      done: 1,
+      total: 2,
+    });
+    // The first loading has no data; other states never carry progress.
+    expect(parseStatus({ state: "loading" }).progress).toBeNull();
+    expect(parseStatus({ state: "running", data: { step: "asr_fast", done: 1, total: 2 } }).progress).toBeNull();
+    // Anything malformed is "not said", not a broken event.
+    for (const data of [
+      { step: "asr_fast", done: 3, total: 2 },
+      { step: "asr_fast", done: 0, total: 0 },
+      { step: "asr_fast", done: 1.5, total: 2 },
+      { step: "ASR FAST!", done: 1, total: 2 },
+      { step: "asr_fast", done: 1, total: 99 },
+      { done: 1, total: 2 },
+    ]) {
+      expect(parseStatus({ state: "loading", data }).progress, JSON.stringify(data)).toBeNull();
+    }
   });
 
   it("reads data.reconnecting of a remote session's running status (remote-compute.md T13)", () => {
@@ -227,6 +250,15 @@ describe("command results", () => {
     expect(parseOverlaySnapshot(snap).show_translation).toBe(true);
     expect(parseOverlaySnapshot({ ...snap, show_translation: false }).show_translation).toBe(false);
     expect(parseOverlaySnapshot({ ...snap, locale: "<script>" }).locale).toBeNull();
+    // WP5's switch for the global shortcuts: older Rust builds have none (always on).
+    expect(parseOverlaySnapshot(snap).shortcuts_enabled).toBe(true);
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_enabled: false }).shortcuts_enabled).toBe(false);
+    // Not a boolean: ignored (on), never read as "off" or "on" by accident.
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_enabled: "false" }).shortcuts_enabled).toBe(true);
+    // Not registered yet at launch (Rust waits for the setting): older builds registered at once.
+    expect(parseOverlaySnapshot(snap).shortcuts_pending).toBe(false);
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_pending: true }).shortcuts_pending).toBe(true);
+    expect(parseOverlaySnapshot({ ...snap, shortcuts_pending: "true" }).shortcuts_pending).toBe(false);
   });
 
   it("recognises serialized command errors only", () => {
@@ -244,7 +276,13 @@ describe("command results", () => {
       license: "MIT",
       app_licenses: null,
       engine_licenses: null,
+      platform: null,
     });
+    // The platform Tauri was built for (item 5: the about page's Preview label needs no engine).
+    expect(parseAbout({ license: "MIT", platform: "macos" }).platform).toBe("macos");
+    expect(parseAbout({ license: "MIT", platform: "windows" }).platform).toBe("windows");
+    expect(parseAbout({ license: "MIT", platform: "plan9" }).platform).toBeNull();
+    expect(parseAbout({ license: "MIT", platform: 3 }).platform).toBeNull();
     expect(
       parseAbout({
         license: "MIT",
@@ -255,6 +293,7 @@ describe("command results", () => {
       license: "MIT",
       app_licenses: "C:/k/licenses",
       engine_licenses: "C:/k/kikitori-engine/THIRD_PARTY_LICENSES",
+      platform: null,
     });
     // A release built without one of the folders still parses.
     expect(parseAbout({ license: "MIT", app_licenses: "/usr/lib/kikitori/licenses" }).engine_licenses).toBeNull();
@@ -357,6 +396,20 @@ describe("models.list (real engine, fake NVIDIA hardware)", () => {
       vram_int8_mb: 450,
       recommended_for: ["fast"],
       disk_bytes: 4194304,
+      // hardware.md 效能告知: never measured in the fake engine, so only the registry's CPU estimate.
+      speed: {
+        measured: false,
+        device: "cpu",
+        compute_type: "int8",
+        speed_fit: null,
+        rtf: null,
+        final_busy: null,
+        sessions: 0,
+        measured_at: null,
+        estimated_cpu_latency_ms: 475,
+      },
+      fit: "ok",
+      fit_as_fast: "ok",
     });
     const turbo = m.asr.find((a) => a.id === "large-v3-turbo");
     expect(turbo?.no_speech_reliable).toBe(false);
@@ -551,7 +604,8 @@ describe("furigana (docs/specs/furigana.md)", () => {
       license_url: "https://example.invalid/LEGAL",
       in_use: false,
     };
-    const list = engine["models.list"];
+    // An engine without furigana sends no such field.
+    const list = { ...engine["models.list"], furigana: undefined };
     expect(parseModels({ ...list, furigana }).furigana).toEqual(furigana);
     expect(parseModels(list).furigana).toBeNull();
     expect(() => parseModels({ ...list, furigana: { ...furigana, installed: "yes" } })).toThrow(ValidationError);
@@ -720,7 +774,7 @@ describe("speaker labels (docs/specs/speaker-labels.md)", () => {
       license: "Apache-2.0",
       license_url: "https://example.invalid/model",
     };
-    const list = engine["models.list"];
+    const list = { ...engine["models.list"], speaker_model: undefined };
     expect(parseModels({ ...list, speaker_model }).speaker_model).toEqual(speaker_model);
     expect(parseModels(list).speaker_model).toBeNull();
     expect(() => parseModels({ ...list, speaker_model: { ...speaker_model, installed: 1 } })).toThrow(ValidationError);

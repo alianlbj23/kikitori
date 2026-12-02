@@ -129,10 +129,13 @@ class PipelineConfig:
         corrections: 原文校正（v0.3 G4）：`(錯的寫法, 正確寫法)`，在字形轉換之後套用到
             辨識結果（`kikitori.pipeline.corrections`）。
         session_info: 本場資訊（v0.3 G5），放進每個翻譯請求的 `background`。
+        multi_turn_translation: 完整路徑的翻譯請求帶前幾句的（原文, 譯文）當多輪對話（T3）。
+        partial_prefill: 即時翻譯以這句已穩定的譯文前綴當 assistant prefill（T4；只該在
+            本機 Ollama 上開啟，factory 負責）。
 
     Raises:
         ValueError: 參數超出範圍或語言碼不在語言清單內。
-        TypeError: `translation_enabled` 不是 bool。
+        TypeError: `translation_enabled`、`multi_turn_translation`、`partial_prefill` 不是 bool。
     """
 
     mode: Mode
@@ -149,6 +152,8 @@ class PipelineConfig:
     read_timeout: float = 0.1
     corrections: tuple[tuple[str, str], ...] = ()
     session_info: str = ""
+    multi_turn_translation: bool = False
+    partial_prefill: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
@@ -182,8 +187,13 @@ class PipelineConfig:
                 raise ValueError(
                     f"{name}: expected the normalized code {normalized!r}, got {value!r}"
                 )
-        if not isinstance(self.translation_enabled, bool):
-            raise TypeError("translation_enabled must be bool")
+        for name in (
+            "translation_enabled",
+            "multi_turn_translation",
+            "partial_prefill",
+        ):
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"{name} must be bool")
 
 
 @dataclass(frozen=True)

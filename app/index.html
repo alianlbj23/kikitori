@@ -29,15 +29,34 @@
         <path d="M8 6.5h.01M8 17.5h.01M12 6.5h4M12 17.5h4" />
       </svg>
       <span class="mode-text" id="mode-text"></span>
-      <span class="mode-link" id="mode-link" data-link="offline" hidden><span class="mode-link-dot" aria-hidden="true"></span><span id="mode-link-text"></span></span>
+      <span class="mode-link" id="mode-link" data-link="standby" hidden><span class="mode-link-dot" aria-hidden="true"></span><span id="mode-link-text"></span></span>
     </header>
     <div class="app">
+      <!-- Three parts (WP1c, R2/X-03): brand and pages stay at the top, 開始 and the engine at the bottom, and
+           only the settings between them scroll, so 開始 and the page navigation are always in sight. -->
       <aside class="rail">
-        <header class="brand">
-          <span class="brand-mark" lang="ja">聞き取り</span>
-          <span class="brand-name">kikitori</span>
-        </header>
+        <div class="rail-top">
+          <header class="brand">
+            <span class="brand-mark" lang="ja">聞き取り</span>
+            <span class="brand-name">kikitori</span>
+          </header>
+          <nav class="nav" data-i18n-aria-label="nav.label">
+            <button type="button" class="nav-item" data-page="transcript" aria-current="page" data-i18n="nav.transcript"></button>
+            <button type="button" class="nav-item" data-page="models" data-i18n="nav.models"></button>
+            <button type="button" class="nav-item" data-page="settings" data-i18n="nav.settings"></button>
+          </nav>
+        </div>
 
+        <!-- data-above / data-below: there is more to scroll to (lib/rail.ts scrollHints); CSS fades that edge. -->
+        <div class="rail-scroll" id="rail-scroll">
+        <!-- While subtitles run, the locked settings (mode, sound source, role) fold into these lines (lib/rail.ts railSummary). -->
+        <section class="rail-block rail-summary" id="rail-summary" aria-labelledby="rail-summary-heading" hidden>
+          <h2 id="rail-summary-heading" class="rail-heading" data-i18n="rail.summary"></h2>
+          <ul class="rail-summary-lines" id="rail-summary-lines"></ul>
+          <p class="rail-hint" data-i18n="rail.summaryLocked"></p>
+        </section>
+
+        <div class="rail-locked" id="rail-locked">
         <section class="rail-block" aria-labelledby="mode-heading">
           <h2 id="mode-heading" class="rail-heading" data-i18n="rail.mode"></h2>
           <div class="modes" role="radiogroup" aria-labelledby="mode-heading">
@@ -77,64 +96,81 @@
           <div class="host-info host-info-rail" id="compute-host-info" hidden></div>
           <button type="button" class="link-button" id="compute-settings" data-i18n="compute.goSettings" hidden></button>
           <button type="button" class="link-button" id="compute-pair" data-i18n="compute.pairNew" hidden></button>
+          <!-- Opening this computer to others: the OS may ask about its firewall first (R8). -->
+          <p class="rail-hint" id="compute-firewall" hidden></p>
         </section>
-
-        <!-- Computing load while subtitles run (docs/specs/compute-capacity.md, lib/load.ts): a bar, the last
-             two minutes as a line, plain words and small print. On a remote session these are the compute host's. -->
-        <section class="rail-block load" id="load-block" aria-labelledby="load-heading" data-level="unknown" hidden>
-          <h2 id="load-heading" class="rail-heading" data-i18n="rail.load"></h2>
-          <div class="load-bar" id="load-bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="load-fill" id="load-fill"></span></div>
-          <svg class="load-chart" viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-            <!-- 接近上限 (70 %) and 跟不上 (90 %) of the busy share: y = 40 × (1 − share). -->
-            <line class="load-guide" x1="0" y1="12" x2="240" y2="12" />
-            <line class="load-guide load-guide-over" x1="0" y1="4" x2="240" y2="4" />
-            <path class="load-line" id="load-line" d="" />
-          </svg>
-          <p class="load-text" id="load-text"></p>
-          <p class="rail-hint load-detail" id="load-detail" hidden></p>
-        </section>
+        </div>
 
         <!-- Speaker labels (docs/specs/speaker-labels.md): media mode only, chosen before 開始 (read when a session
              starts). Saved at once with settings.set; the first time it downloads the speaker model (lib/speaker-model.ts). -->
         <section class="rail-block" id="speakers-block">
           <label class="rail-heading" for="f-speakers" data-i18n="settings.speakers"></label>
           <select id="f-speakers" class="rail-select"></select>
-          <p class="rail-hint" id="speakers-help"></p>
+          <p class="rail-hint" id="speakers-help" data-i18n="rail.speakersHelpShort"></p>
           <p class="rail-hint furigana-status progress" id="speakers-status" role="status" aria-live="polite" hidden></p>
         </section>
 
         <!-- v0.3 G5: names and topics of this stream, given to the translator as reference only. -->
         <details class="rail-block session-info" id="session-info-block">
-          <summary class="rail-heading" data-i18n="rail.sessionInfo"></summary>
+          <summary class="rail-heading"><span data-i18n="rail.sessionInfo"></span><span class="session-info-preview" id="session-info-preview"></span></summary>
           <textarea id="session-info" class="rail-textarea" rows="4" maxlength="500" spellcheck="false" data-i18n-aria-label="rail.sessionInfo" data-i18n-placeholder="rail.sessionInfoPlaceholder"></textarea>
           <p class="rail-hint" data-i18n="rail.sessionInfoHelp"></p>
           <p class="rail-hint" id="session-info-status" role="status"></p>
         </details>
+        </div>
+
+        <!-- 開始 stays put (R3/N1): what comes and goes — the start note, the load line — is above it, and the
+             engine footer below keeps its height (the metrics row is reserved, main.css), so the button is where
+             it was when the pointer comes back to press 停止. -->
+        <div class="rail-foot">
+        <!-- Why Start waits and, where it can be fixed here, the fix (lib/start-readiness.ts; R4/R5/T12). The only
+             「重新啟動引擎」 in the rail is this line's button. -->
+        <div class="rail-hint start-note" id="start-note" hidden>
+          <span id="start-note-text"></span>
+          <button type="button" class="link-button" id="start-note-action" hidden></button>
+        </div>
+
+        <!-- Computing load while subtitles run (docs/specs/compute-capacity.md, lib/load.ts): one line 「負荷 78%・接近上限」
+             with a thin bar; the two-minute chart and the small print open below it. On a remote session these are
+             the compute host's. -->
+        <details class="load" id="load-block" data-level="unknown" hidden>
+          <summary class="load-summary" id="load-summary" data-i18n-title="load.expand">
+            <span class="visually-hidden" id="load-heading" data-i18n="rail.load"></span>
+            <span class="load-text" id="load-text"></span>
+            <span class="load-bar" id="load-bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="load-fill" id="load-fill"></span></span>
+          </summary>
+          <svg class="load-chart" viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <!-- 接近上限 (70 %) and 跟不上 (90 %) of the busy share: y = 40 × (1 − share). -->
+            <line class="load-guide" x1="0" y1="12" x2="240" y2="12" />
+            <line class="load-guide load-guide-over" x1="0" y1="4" x2="240" y2="4" />
+            <path class="load-line" id="load-line" d="" />
+          </svg>
+          <p class="rail-hint load-legend" data-i18n="load.legend"></p>
+          <p class="rail-hint load-detail" id="load-detail" hidden></p>
+        </details>
+        <!-- 跟不上 for a minute (hardware.md 效能告知 ④): one line to the models page, at most once a session. -->
+        <button type="button" class="link-button load-help" id="load-help" data-i18n="perf.running.link" hidden></button>
 
         <button type="button" id="start" class="start" data-state="idle" aria-describedby="start-note"></button>
-        <!-- Serving another computer: why Start waits (compute-capacity.md 八). -->
-        <p class="rail-hint start-note" id="start-note" hidden></p>
 
-        <nav class="nav" data-i18n-aria-label="nav.label">
-          <button type="button" class="nav-item" data-page="transcript" aria-current="page" data-i18n="nav.transcript"></button>
-          <button type="button" class="nav-item" data-page="models" data-i18n="nav.models"></button>
-          <button type="button" class="nav-item" data-page="settings" data-i18n="nav.settings"></button>
-        </nav>
-
-        <footer class="engine" aria-live="polite">
-          <p class="engine-status"><span class="dot" id="status-dot" data-tone="busy"></span><span id="status-label"></span></p>
+        <!-- Only the state line is live: the meter and latency below change every second (X-10). -->
+        <footer class="engine">
+          <p class="engine-status" aria-live="polite"><span class="dot" id="status-dot" data-tone="busy"></span><span id="status-label"></span></p>
           <p class="engine-detail" id="status-detail" hidden></p>
           <!-- Input level and median latency while a session runs (lib/metrics.ts). -->
           <div class="metrics" id="metrics" hidden>
             <div class="meter" id="level-meter" role="meter" aria-valuemin="-120" aria-valuemax="0" data-i18n-aria-label="metrics.levelLabel"><span class="meter-fill" id="level-fill"></span></div>
             <span class="metrics-latency" id="latency"></span>
           </div>
-          <button type="button" class="link-button" id="restart-engine" data-i18n="engine.restart" hidden></button>
         </footer>
+        </div>
       </aside>
 
-      <main class="content">
-        <div class="notices" id="notices" aria-live="assertive"></div>
+      <!-- The notice bar sits above the scrolling content, so it neither covers the page nor scrolls away
+           (main/notice-bar.ts). The bar is the polite live region; only errors add role=alert (X-10). -->
+      <main class="main-area">
+        <div class="notices" id="notices" aria-live="polite"></div>
+        <div class="content">
 
         <!-- Models missing for the chosen languages are downloaded when Start is pressed (lib/start-downloads.ts). -->
         <section class="start-downloads" id="start-downloads" aria-labelledby="startdl-heading" hidden>
@@ -147,19 +183,21 @@
           </div>
         </section>
 
+        <!-- data-role="serve": this computer works for another one; the page becomes the 運算主機 panel (T10). -->
         <section class="page" id="page-transcript" aria-labelledby="transcript-heading">
-          <header class="page-head">
+          <!-- Sticky: the tools stay at hand while reading back through a long log (T8). -->
+          <header class="page-head transcript-head">
             <div>
-              <h1 id="transcript-heading" data-i18n="transcript.title"></h1>
-              <p class="page-lede" data-i18n="transcript.lede"></p>
+              <h1 id="transcript-heading" data-i18n="transcript.title" tabindex="-1"></h1>
+              <p class="page-lede transcript-only" data-i18n="transcript.lede"></p>
             </div>
-            <div class="page-tools">
+            <div class="page-tools transcript-only">
               <label class="switch"><input type="checkbox" id="overlay-visible" /><span data-i18n="transcript.overlayVisible"></span></label>
               <label class="switch"><input type="checkbox" id="overlay-click-through" /><span data-i18n="transcript.clickThrough"></span></label>
               <label class="switch"><input type="checkbox" id="show-translation" checked /><span data-i18n="transcript.showTranslation"></span></label>
-              <button type="button" class="ghost" id="clear-transcript" data-i18n="transcript.clear"></button>
-              <!-- v0.3 G4: enabled while part of an original is selected; opens the glossary with it. -->
-              <button type="button" class="ghost" id="add-to-glossary" data-i18n="transcript.addToGlossary" data-i18n-title="transcript.addToGlossaryHelp" disabled></button>
+              <!-- v0.3 G4: usable while part of an original is selected; opens the glossary with it. aria-disabled (not
+                   disabled) so a click can say why it waits (T17). -->
+              <button type="button" class="ghost" id="add-to-glossary" data-i18n="transcript.addToGlossary" aria-disabled="true" aria-describedby="glossary-hint"></button>
               <!-- Export (lib/export.ts builds the file, Rust transcript_save writes it). -->
               <details class="export-menu" id="export-menu">
                 <summary data-i18n="export.button"></summary>
@@ -174,9 +212,11 @@
                   <p class="field-help" id="export-help" data-i18n="export.help"></p>
                 </div>
               </details>
+              <!-- Away from 匯出 (T3): it empties the whole session, so it says so and can be undone. -->
+              <button type="button" class="ghost tool-clear" id="clear-transcript" data-i18n="transcript.clearAll" data-i18n-title="transcript.clearAllHelp"></button>
             </div>
+            <p class="tool-hint transcript-only" id="glossary-hint" role="status" data-i18n="transcript.addToGlossaryHelp" hidden></p>
           </header>
-          <p class="shortcut-note" id="shortcut-note"></p>
           <!-- This computer as a compute host (docs/specs/compute-capacity.md 八, lib/serve.ts): who it works for, its
                load (same view as the rail's 運算負荷) and models. The other computer's subtitles are never shown. -->
           <section class="serve-panel" id="serve-panel" aria-labelledby="serve-panel-heading" data-tone="waiting" hidden>
@@ -209,27 +249,98 @@
               <button type="button" class="serve-button serve-stop" id="serve-stop" data-i18n="serve.stop"></button>
             </div>
           </section>
+          <!-- A new Mac (docs/specs/hardware.md 效能告知 ①): one conclusion and one button before the recommendation is
+               applied; not a notice that goes away by itself. The details fold under 「詳細」 (lib/perf.ts). -->
+          <section class="perf-card" id="perf-card" aria-labelledby="perf-card-title" hidden>
+            <p class="perf-card-label"><span data-i18n="perf.card.title"></span> <span class="perf-preview" data-i18n="perf.preview"></span></p>
+            <h2 class="perf-verdict" id="perf-card-title"></h2>
+            <div class="form-actions">
+              <button type="button" class="primary" id="perf-card-apply" data-i18n="perf.card.useRecommended"></button>
+              <button type="button" class="link-button" id="perf-card-pair" data-i18n="perf.card.howToPair"></button>
+            </div>
+            <details class="advanced perf-card-details">
+              <summary data-i18n="perf.card.details"></summary>
+              <ul class="perf-card-facts" id="perf-card-facts"></ul>
+              <div class="form-actions">
+                <button type="button" class="ghost" id="perf-card-copy" data-i18n="about.copyDiagnostics"></button>
+                <span class="form-status" id="perf-card-status" role="status"></span>
+              </div>
+            </details>
+          </section>
+          <!-- The global shortcuts in one line, the full list folded (T6, lib/shortcuts.ts). -->
+          <div class="shortcut-note transcript-only" id="shortcut-note" hidden>
+            <details class="shortcut-details" id="shortcut-details">
+              <summary><span id="shortcut-summary"></span> <span class="shortcut-more" data-i18n="transcript.shortcutAll"></span></summary>
+              <ul class="shortcut-list" id="shortcut-list"></ul>
+            </details>
+            <p class="shortcut-problem" id="shortcut-problem" hidden></p>
+          </div>
+          <!-- 「清除整份紀錄」 can be undone for 10 seconds (T3, lib/transcript-clear.ts); not a notice: it belongs here. -->
+          <div class="transcript-cleared" id="transcript-cleared" role="status" hidden>
+            <span id="transcript-cleared-text"></span>
+            <button type="button" class="link-button" id="transcript-undo" data-i18n="ready.undo"></button>
+          </div>
           <ol class="transcript" id="transcript" aria-live="off"></ol>
+          <!-- Nothing heard for a while after Start (lib/metrics.ts no_audio); gone once there is sound. -->
+          <section class="no-audio" id="no-audio" role="status" aria-labelledby="no-audio-title" hidden>
+            <p class="no-audio-title" id="no-audio-title" data-i18n="noAudio.title"></p>
+            <!-- The words depend on the mode (N4): a video in 影片翻譯, the microphone in 即時口譯. -->
+            <p id="no-audio-body"></p>
+            <button type="button" class="ghost" id="no-audio-source" data-i18n="noAudio.stopAndChange"></button>
+          </section>
           <!-- Speaker labels (docs/specs/speaker-labels.md): moved into the row whose chip was clicked. -->
           <form class="voice-rename" id="voice-rename" hidden>
-            <input id="voice-rename-input" maxlength="40" autocomplete="off" spellcheck="false" data-i18n-aria-label="speaker.renameLabel" />
+            <input id="voice-rename-input" maxlength="40" autocomplete="off" spellcheck="false" data-i18n-aria-label="speaker.renameLabel" aria-describedby="voice-rename-hint" />
+            <span class="voice-rename-hint" id="voice-rename-hint" data-i18n="speaker.renameHint"></span>
           </form>
+          <!-- Before the first subtitle: a checklist of what is ready (lib/ready-checklist.ts); once a session runs,
+               what it is doing (loading, listening). -->
           <div class="empty" id="transcript-empty">
-            <p class="empty-title" data-i18n="transcript.emptyTitle"></p>
-            <p data-i18n="transcript.emptyBody"></p>
+            <p class="empty-title" id="empty-title" tabindex="-1"></p>
+            <p class="empty-body" id="empty-body" hidden></p>
+            <!-- T2: how far loading got (status loading's step/done/total); no value before the first step. -->
+            <progress class="empty-progress" id="empty-progress" max="2" data-i18n-aria-label="ready.loading" hidden></progress>
+            <ol class="ready-list" id="ready-list" hidden></ol>
+            <p class="ready-first-run" id="ready-first-run" hidden></p>
           </div>
+          <!-- Scrolled up while subtitles keep coming (T8, lib/transcript-view.ts). -->
+          <button type="button" class="new-lines" id="transcript-new-lines" hidden></button>
         </section>
 
         <section class="page" id="page-models" aria-labelledby="models-heading" hidden>
           <header class="page-head">
             <div>
-              <h1 id="models-heading" data-i18n="models.title"></h1>
+              <h1 id="models-heading" data-i18n="models.title" tabindex="-1"></h1>
               <p class="page-lede local-only" data-i18n="models.lede"></p>
             </div>
             <div class="page-tools local-only">
               <button type="button" class="ghost" id="models-refresh" data-i18n="models.refresh"></button>
             </div>
           </header>
+
+          <!-- M1: what is in use now, the recommendation in one click, and 「自己選…」 for the custom combination.
+               Suggestions (a better combination, the GPU component) are cards inside it, counted by the 「模型」
+               navigation dot (main/notice-bar.ts). -->
+          <section class="block models-current local-only" id="models-current" aria-labelledby="current-heading">
+            <h2 id="current-heading" data-i18n="models.current.title"></h2>
+            <dl class="current-list" id="current-list"></dl>
+            <p class="current-match" id="current-match"></p>
+            <div class="suggestions" id="models-suggestions" aria-labelledby="suggestions-heading" hidden>
+              <h3 id="suggestions-heading" class="visually-hidden" data-i18n="suggestions.heading"></h3>
+              <div class="suggestion-list"></div>
+            </div>
+            <div class="form-actions current-actions">
+              <button type="button" class="primary" id="apply-recommendation" data-i18n="rec.apply"></button>
+              <button type="button" class="ghost" id="choose-own" aria-controls="combo-block" aria-expanded="false" data-i18n="models.chooseOwn"></button>
+            </div>
+            <p class="field-help" id="rec-note" data-i18n="rec.applyNote"></p>
+            <div class="rec-status" id="rec-status" role="status"></div>
+            <details class="advanced rec-why" id="rec-why">
+              <summary data-i18n="models.why"></summary>
+              <div id="recommendation"></div>
+            </details>
+          </section>
+
           <!-- Remote compute (docs/specs/compute-capacity.md 七, lib/host-models.ts): the compute host has the models, so
                the page manages those instead; this computer's own model blocks (.local-only) are hidden. Filled by main.ts. -->
           <section class="block host-models" id="models-host" aria-labelledby="models-host-heading" hidden>
@@ -238,59 +349,9 @@
             <div class="host-info host-info-page" id="models-host-body"></div>
           </section>
 
-          <section class="block local-only" aria-labelledby="hw-heading">
-            <h2 id="hw-heading" data-i18n="hw.title"></h2>
-            <dl class="facts" id="hardware"></dl>
-            <ul class="notes" id="hardware-errors" hidden></ul>
-          </section>
-
-          <section class="block local-only" aria-labelledby="rec-heading">
-            <h2 id="rec-heading" data-i18n="rec.title"></h2>
-            <div id="recommendation"></div>
-          </section>
-
-          <section class="block local-only" aria-labelledby="gpu-heading">
-            <h2 id="gpu-heading" data-i18n="gpu.title"></h2>
-            <p class="block-lede" data-i18n="gpu.lede"></p>
-            <div id="gpu-runtime"></div>
-          </section>
-
-          <section class="block local-only" aria-labelledby="asr-heading">
-            <h2 id="asr-heading" data-i18n="asr.title"></h2>
-            <p class="block-lede" data-i18n="asr.lede"></p>
-            <table class="models">
-              <thead>
-                <tr>
-                  <th scope="col" data-i18n="asr.colModel"></th>
-                  <th scope="col" data-i18n="asr.colSize"></th>
-                  <th scope="col" data-i18n="asr.colSpeed"></th>
-                  <th scope="col" data-i18n="asr.colMemory"></th>
-                  <th scope="col" data-i18n="asr.colLicense"></th>
-                  <th scope="col" data-i18n="asr.colStatus"></th>
-                </tr>
-              </thead>
-              <tbody id="asr-models"></tbody>
-            </table>
-          </section>
-
-          <section class="block" aria-labelledby="furigana-heading">
-            <h2 id="furigana-heading" data-i18n="furigana.title"></h2>
-            <div id="furigana-dictionary"></div>
-          </section>
-
-          <section class="block" aria-labelledby="speakers-heading">
-            <h2 id="speakers-heading" data-i18n="speakers.title"></h2>
-            <div id="speaker-model"></div>
-          </section>
-
-          <section class="block local-only" aria-labelledby="tr-heading">
-            <h2 id="tr-heading" data-i18n="tr.title"></h2>
-            <p class="block-lede" id="tr-source"></p>
-            <ul class="presets" id="tr-presets"></ul>
-          </section>
-
-          <section class="block local-only" aria-labelledby="combo-heading">
-            <h2 id="combo-heading" data-i18n="combo.title"></h2>
+          <!-- 「自己選…」 opens it (M1); 套用 / 尚未套用 / leaving asks, like 語言 and 術語表 (WP2). -->
+          <section class="block local-only combo-block" id="combo-block" aria-labelledby="combo-heading" hidden>
+            <h2 id="combo-heading"><span data-i18n="combo.title"></span> <span class="unapplied" id="combo-unapplied" data-i18n="combo.unapplied" hidden></span></h2>
             <p class="block-lede" data-i18n="combo.lede"></p>
             <form id="combo-form" novalidate>
               <div class="field-row">
@@ -298,22 +359,27 @@
                   <label for="c-fast-model" data-i18n="combo.fastModel"></label>
                   <select id="c-fast-model" name="fast_model"></select>
                   <p class="field-error" data-error-for="fast_model"></p>
+                  <div class="field-checks" data-check-for="fast_model"></div>
                 </div>
                 <div class="field">
                   <label for="c-final-model" data-i18n="combo.finalModel"></label>
                   <select id="c-final-model" name="final_model"></select>
                   <p class="field-error" data-error-for="final_model"></p>
+                  <div class="field-checks" data-check-for="final_model"></div>
                 </div>
               </div>
               <div class="field">
                 <label for="c-device" data-i18n="combo.device"></label>
-                <select id="c-device" name="device">
+                <select id="c-device" name="device" aria-describedby="c-device-help">
                   <option value="auto" data-i18n="combo.deviceAuto"></option>
                   <option value="cpu" data-i18n="combo.deviceCpu"></option>
                   <option value="cuda" data-i18n="combo.deviceCuda"></option>
+                  <!-- WP6: Apple's GPU, experimental; shown only on Apple Silicon (main.ts renderComboOptions). -->
+                  <option value="mps" data-i18n="combo.deviceMps" hidden></option>
                 </select>
-                <p class="field-help" data-i18n="combo.deviceHelp"></p>
+                <p class="field-help" id="c-device-help" data-i18n="combo.deviceHelp"></p>
                 <p class="field-error" data-error-for="device"></p>
+                <div class="field-checks" data-check-for="device"></div>
               </div>
               <div class="field-row">
                 <div class="field">
@@ -321,12 +387,14 @@
                   <select id="c-tr-fast-pick" data-pick-for="translation_fast"></select>
                   <input id="c-tr-fast" name="translation_fast" data-i18n-aria-label="combo.customModelName" data-i18n-placeholder="combo.customModelName" autocomplete="off" spellcheck="false" hidden />
                   <p class="field-error" data-error-for="translation_fast"></p>
+                  <div class="field-checks" data-check-for="translation_fast"></div>
                 </div>
                 <div class="field">
                   <label for="c-tr-final-pick" data-i18n="combo.translationFinal"></label>
                   <select id="c-tr-final-pick" data-pick-for="translation_final"></select>
                   <input id="c-tr-final" name="translation_final" data-i18n-aria-label="combo.customModelName" data-i18n-placeholder="combo.customModelName" autocomplete="off" spellcheck="false" hidden />
                   <p class="field-error" data-error-for="translation_final"></p>
+                  <div class="field-checks" data-check-for="translation_final"></div>
                 </div>
               </div>
 
@@ -338,11 +406,13 @@
                     <label for="c-fast-ct" data-i18n="combo.fastComputeType"></label>
                     <select id="c-fast-ct" name="fast_compute_type"></select>
                     <p class="field-error" data-error-for="fast_compute_type"></p>
+                  <div class="field-checks" data-check-for="fast_compute_type"></div>
                   </div>
                   <div class="field">
                     <label for="c-final-ct" data-i18n="combo.finalComputeType"></label>
                     <select id="c-final-ct" name="final_compute_type"></select>
                     <p class="field-error" data-error-for="final_compute_type"></p>
+                  <div class="field-checks" data-check-for="final_compute_type"></div>
                   </div>
                 </div>
                 <div class="field-row">
@@ -350,11 +420,13 @@
                     <label for="c-fast-threads" data-i18n="combo.fastThreads"></label>
                     <input id="c-fast-threads" name="fast_cpu_threads" inputmode="numeric" data-i18n-placeholder="common.auto" autocomplete="off" />
                     <p class="field-error" data-error-for="fast_cpu_threads"></p>
+                  <div class="field-checks" data-check-for="fast_cpu_threads"></div>
                   </div>
                   <div class="field">
                     <label for="c-final-threads" data-i18n="combo.finalThreads"></label>
                     <input id="c-final-threads" name="final_cpu_threads" inputmode="numeric" data-i18n-placeholder="common.auto" autocomplete="off" />
                     <p class="field-error" data-error-for="final_cpu_threads"></p>
+                  <div class="field-checks" data-check-for="final_cpu_threads"></div>
                   </div>
                 </div>
                 <div class="field">
@@ -371,20 +443,92 @@
                 <button type="button" class="ghost" id="combo-reset" data-i18n="combo.reset"></button>
                 <span class="form-status" id="combo-status" role="status"></span>
               </div>
+              <!-- After applying: a chosen translation model that is not on Ollama yet, with 「現在下載」 (M9). -->
+              <div class="combo-after" id="combo-after" hidden></div>
             </form>
+          </section>
+
+          <!-- This computer in one plain line (M6); the specs fold into 「硬體資訊」, and what it measured
+               in real sessions follows (docs/specs/hardware.md 效能告知與速度校正 ②). -->
+          <section class="block local-only" aria-labelledby="hw-heading">
+            <h2 id="hw-heading" data-i18n="hw.title"></h2>
+            <p class="hw-summary" id="hw-summary"></p>
+            <details class="advanced" id="hw-details">
+              <summary data-i18n="models.hardware"></summary>
+              <dl class="facts" id="hardware"></dl>
+              <ul class="notes" id="hardware-errors" hidden></ul>
+            </details>
+            <h3 class="sub-heading" id="perf-heading" data-i18n="perf.models.title"></h3>
+            <p class="field-help" data-i18n="perf.models.lede"></p>
+            <ul class="perf-measured" id="perf-measured" aria-labelledby="perf-heading"></ul>
+          </section>
+
+          <!-- M4: shown only where it can be used (an NVIDIA card on Windows or Linux). -->
+          <section class="block local-only" id="gpu-block" aria-labelledby="gpu-heading">
+            <h2 id="gpu-heading" data-i18n="gpu.title"></h2>
+            <div id="gpu-runtime"></div>
+          </section>
+
+          <section class="block local-only" aria-labelledby="asr-heading">
+            <h2 id="asr-heading" data-i18n="asr.title"></h2>
+            <p class="block-lede" data-i18n="asr.lede"></p>
+            <table class="models">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="asr.colModel"></th>
+                  <th scope="col" data-i18n="asr.colSize"></th>
+                  <th scope="col" data-i18n="asr.colFit"></th>
+                  <th scope="col" data-i18n="asr.colStatus"></th>
+                </tr>
+              </thead>
+              <tbody id="asr-models"></tbody>
+            </table>
+          </section>
+
+          <section class="block local-only" aria-labelledby="tr-heading">
+            <h2 id="tr-heading" data-i18n="tr.title"></h2>
+            <p class="block-lede" id="tr-source"></p>
+            <!-- The translation service cannot be reached: what to do, right here (M9). -->
+            <div class="tr-guide" id="tr-guide" hidden></div>
+            <ul class="presets" id="tr-presets"></ul>
+          </section>
+
+          <section class="block" aria-labelledby="furigana-heading">
+            <h2 id="furigana-heading" data-i18n="furigana.title"></h2>
+            <div id="furigana-dictionary"></div>
+          </section>
+
+          <section class="block" aria-labelledby="speakers-heading">
+            <h2 id="speakers-heading" data-i18n="speakers.title"></h2>
+            <div id="speaker-model"></div>
           </section>
         </section>
 
         <section class="page" id="page-settings" aria-labelledby="settings-heading" hidden>
           <header class="page-head">
             <div>
-              <h1 id="settings-heading" data-i18n="settings.title"></h1>
-              <p class="page-lede" id="settings-path"></p>
+              <h1 id="settings-heading" data-i18n="settings.title" tabindex="-1"></h1>
+              <p class="page-lede" data-i18n="settings.autoSaveNote"></p>
             </div>
           </header>
 
-          <!-- Outside the settings form: the interface language is saved and applied as soon as it changes. -->
-          <fieldset class="block">
+          <!-- S8: one row of anchors that stays at the top while the page scrolls; it also holds the page's
+               single status region, which says what was just saved (lib/field-status.ts). -->
+          <nav class="settings-nav" id="settings-nav" data-i18n-aria-label="settings.sections">
+            <ul>
+              <li><a href="#settings-language" data-i18n="settings.anchor.language"></a></li>
+              <li><a href="#settings-translation" data-i18n="settings.anchor.translation"></a></li>
+              <li><a href="#settings-subtitle" data-i18n="settings.anchor.subtitle"></a></li>
+              <li><a href="#settings-glossary" data-i18n="settings.anchor.glossary"></a></li>
+              <li><a href="#settings-output" data-i18n="settings.anchor.output"></a></li>
+              <li><a href="#settings-multi" data-i18n="settings.anchor.multi"></a></li>
+              <li><a href="#settings-about" data-i18n="settings.anchor.about"></a></li>
+            </ul>
+            <p class="settings-announce" id="settings-announce" role="status" aria-live="polite"></p>
+          </nav>
+
+          <!-- Applied as soon as it changes (outside every form). -->
+          <fieldset class="block" id="settings-language" tabindex="-1">
             <legend data-i18n="settings.uiLocaleLegend"></legend>
             <div class="field-row">
               <div class="field">
@@ -395,10 +539,10 @@
             </div>
           </fieldset>
 
-          <!-- Its own form: saving languages can also switch to the recommended models (lib/languages.ts). -->
+          <!-- Its own form with 套用: applying languages can also switch to the recommended models (lib/languages.ts). -->
           <form id="languages-form" novalidate>
-            <fieldset class="block">
-              <legend data-i18n="settings.languageLegend"></legend>
+            <fieldset class="block" id="languages-block">
+              <legend><span data-i18n="settings.languageLegend"></span> <span class="unapplied" id="languages-unapplied" data-i18n="settings.unapplied" hidden></span></legend>
               <p class="block-lede" data-i18n="settings.languageLede"></p>
               <p class="field-help" id="languages-mode-note"></p>
               <div class="field-row">
@@ -406,6 +550,7 @@
                   <label for="f-source" data-i18n="settings.source"></label>
                   <input type="search" class="lang-filter" id="f-source-filter" data-filter-for="source" data-i18n-placeholder="settings.languageFilter" autocomplete="off" spellcheck="false" />
                   <select id="f-source" name="source"></select>
+                  <p class="field-help lang-filter-none" data-filter-none="source" hidden></p>
                   <p class="field-help" data-i18n="settings.sourceHelp"></p>
                   <p class="field-error" data-error-for="source"></p>
                 </div>
@@ -413,6 +558,7 @@
                   <label for="f-target" id="label-target"></label>
                   <input type="search" class="lang-filter" id="f-target-filter" data-filter-for="target" data-i18n-placeholder="settings.languageFilter" autocomplete="off" spellcheck="false" />
                   <select id="f-target" name="target"></select>
+                  <p class="field-help lang-filter-none" data-filter-none="target" hidden></p>
                   <p class="field-help" id="help-target"></p>
                   <p class="field-error" data-error-for="target"></p>
                 </div>
@@ -420,6 +566,7 @@
                   <label for="f-partner" data-i18n="settings.partner"></label>
                   <input type="search" class="lang-filter" id="f-partner-filter" data-filter-for="partner" data-i18n-placeholder="settings.languageFilter" autocomplete="off" spellcheck="false" />
                   <select id="f-partner" name="partner"></select>
+                  <p class="field-help lang-filter-none" data-filter-none="partner" hidden></p>
                   <p class="field-help" data-i18n="settings.partnerHelp"></p>
                   <p class="field-error" data-error-for="partner"></p>
                 </div>
@@ -433,28 +580,64 @@
                 <p class="field-help" data-i18n="settings.applyRecommendedHelp"></p>
               </div>
               <div class="form-actions">
-                <button type="submit" class="primary" id="languages-save" data-i18n="settings.saveLanguages"></button>
-                <span class="form-status" id="languages-status" role="status"></span>
+                <button type="submit" class="primary" id="languages-save" data-i18n="settings.apply"></button>
+                <span class="form-status" id="languages-status"></span>
               </div>
             </fieldset>
           </form>
 
+          <!-- Every field here is saved on its own as soon as it changes (lib/autosave.ts); there is no save button. -->
           <form id="settings-form" novalidate>
-            <fieldset class="block">
+            <fieldset class="block" id="settings-translation" tabindex="-1">
               <legend data-i18n="settings.translationLegend"></legend>
               <p class="block-lede" data-i18n="settings.translationLede"></p>
+              <p class="field-help next-start" data-i18n="settings.nextStart"></p>
               <div class="field">
-                <label for="f-base-url" data-i18n="settings.baseUrl"></label>
+                <div class="field-head">
+                  <label for="f-base-url" data-i18n="settings.baseUrl"></label>
+                  <span class="field-status" data-field-status="base_url"></span>
+                </div>
                 <input id="f-base-url" name="base_url" type="url" autocomplete="off" spellcheck="false" />
                 <p class="field-error" data-error-for="base_url"></p>
               </div>
-              <div class="field">
-                <label for="f-api-key-env" data-i18n="settings.apiKeyEnv"></label>
-                <input id="f-api-key-env" name="api_key_env" autocomplete="off" spellcheck="false" />
-                <p class="field-help" data-i18n="settings.apiKeyEnvHelp"></p>
-                <p class="field-error" data-error-for="api_key_env"></p>
-              </div>
+              <details class="advanced" id="api-key-details">
+                <summary data-i18n="settings.cloudKey"></summary>
+                <div class="field">
+                  <div class="field-head">
+                    <label for="f-api-key-env" data-i18n="settings.apiKeyEnv"></label>
+                    <span class="field-status" data-field-status="api_key_env"></span>
+                  </div>
+                  <input id="f-api-key-env" name="api_key_env" autocomplete="off" spellcheck="false" />
+                  <p class="field-help" data-i18n="settings.apiKeyEnvHelp"></p>
+                  <p class="field-error" data-error-for="api_key_env"></p>
+                </div>
+              </details>
               <p class="field-help" data-i18n="settings.translationModelsHelp"></p>
+              <!-- WP6 experiments, off by default. -->
+              <details class="advanced" id="translation-advanced">
+                <summary data-i18n="settings.advanced"></summary>
+                <div class="field">
+                  <div class="field-head">
+                    <label class="consent" for="f-multi-turn">
+                      <input id="f-multi-turn" name="multi_turn" type="checkbox" />
+                      <span data-i18n="settings.multiTurn"></span>
+                    </label>
+                    <span class="field-status" data-field-status="multi_turn"></span>
+                  </div>
+                  <p class="field-error" data-error-for="multi_turn"></p>
+                </div>
+                <div class="field">
+                  <div class="field-head">
+                    <label class="consent" for="f-partial-prefill">
+                      <input id="f-partial-prefill" name="partial_prefill" type="checkbox" />
+                      <span data-i18n="settings.partialPrefill"></span>
+                    </label>
+                    <span class="field-status" data-field-status="partial_prefill"></span>
+                  </div>
+                  <p class="field-error" data-error-for="partial_prefill"></p>
+                </div>
+                <p class="field-help" data-i18n="settings.experimentalHelp"></p>
+              </details>
               <!-- Shown when the translation server cannot be reached (lib/translation-guide.ts). -->
               <div class="guide" id="translation-guide" role="status" hidden>
                 <p id="translation-guide-text"></p>
@@ -470,18 +653,21 @@
               <legend data-i18n="settings.regionLegend"></legend>
               <p class="block-lede" data-i18n="settings.regionLede"></p>
               <div class="field">
-                <label class="consent" for="f-allow-restricted">
-                  <input id="f-allow-restricted" name="allow_restricted" type="checkbox" />
-                  <span data-i18n="settings.regionConsent"></span>
-                </label>
+                <div class="field-head">
+                  <label class="consent" for="f-allow-restricted">
+                    <input id="f-allow-restricted" name="allow_restricted" type="checkbox" />
+                    <span data-i18n="settings.regionConsent"></span>
+                  </label>
+                  <span class="field-status" data-field-status="allow_restricted"></span>
+                </div>
                 <p class="field-help" data-i18n="settings.regionHelp"></p>
                 <p class="field-error" data-error-for="allow_restricted"></p>
               </div>
             </fieldset>
 
-            <fieldset class="block">
+            <fieldset class="block" id="settings-subtitle" tabindex="-1">
               <legend data-i18n="settings.styleLegend"></legend>
-              <!-- No name: applied at once (session.set_translation / settings.set), not with "儲存設定". -->
+              <!-- No name: applied at once (session.set_translation / settings.set). -->
               <div class="field">
                 <label class="switch" for="f-show-translation">
                   <input id="f-show-translation" type="checkbox" checked />
@@ -497,11 +683,14 @@
                 </label>
                 <p class="field-help" id="furigana-help"></p>
                 <p class="field-help furigana-status progress" id="furigana-status" role="status" aria-live="polite" hidden></p>
-                <!-- v0.3 G7: overlay only; saved with the other style fields. -->
-                <label class="consent" for="f-furigana-first">
-                  <input id="f-furigana-first" name="furigana_first_only" type="checkbox" />
-                  <span data-i18n="settings.furiganaFirstOnly"></span>
-                </label>
+                <!-- v0.3 G7: overlay only. -->
+                <div class="field-head">
+                  <label class="consent" for="f-furigana-first">
+                    <input id="f-furigana-first" name="furigana_first_only" type="checkbox" />
+                    <span data-i18n="settings.furiganaFirstOnly"></span>
+                  </label>
+                  <span class="field-status" data-field-status="furigana_first_only"></span>
+                </div>
               </div>
               <div class="preview" id="style-preview" aria-hidden="true">
                 <div class="preview-line">
@@ -509,21 +698,31 @@
                   <span class="preview-tr" data-i18n="settings.previewTranslation"></span>
                 </div>
               </div>
+              <!-- Sliders: the preview follows while dragging; the value is saved when let go. -->
               <div class="field-row">
                 <div class="field">
-                  <label for="f-font-size"><span data-i18n="settings.fontSize"></span> <output id="o-font-size"></output></label>
+                  <div class="field-head">
+                    <label for="f-font-size"><span data-i18n="settings.fontSize"></span> <output id="o-font-size"></output></label>
+                    <span class="field-status" data-field-status="font_size"></span>
+                  </div>
                   <input id="f-font-size" name="font_size" type="range" min="14" max="96" step="1" />
                   <p class="field-error" data-error-for="font_size"></p>
                 </div>
                 <div class="field">
-                  <label for="f-opacity"><span data-i18n="settings.opacity"></span> <output id="o-opacity"></output></label>
+                  <div class="field-head">
+                    <label for="f-opacity"><span data-i18n="settings.opacity"></span> <output id="o-opacity"></output></label>
+                    <span class="field-status" data-field-status="background_opacity_percent"></span>
+                  </div>
                   <input id="f-opacity" name="background_opacity_percent" type="range" min="0" max="100" step="5" />
                   <p class="field-error" data-error-for="background_opacity_percent"></p>
                 </div>
               </div>
               <div class="field-row">
                 <div class="field">
-                  <label for="f-position" data-i18n="settings.position"></label>
+                  <div class="field-head">
+                    <label for="f-position" data-i18n="settings.position"></label>
+                    <span class="field-status" data-field-status="position"></span>
+                  </div>
                   <select id="f-position" name="position">
                     <option value="bottom" data-i18n="settings.positionBottom"></option>
                     <option value="top" data-i18n="settings.positionTop"></option>
@@ -531,7 +730,10 @@
                   <p class="field-error" data-error-for="position"></p>
                 </div>
                 <div class="field">
-                  <label for="f-lines" data-i18n="settings.lines"></label>
+                  <div class="field-head">
+                    <label for="f-lines" data-i18n="settings.lines"></label>
+                    <span class="field-status" data-field-status="max_lines"></span>
+                  </div>
                   <select id="f-lines" name="max_lines">
                     <option value="1" data-i18n="settings.linesOption" data-i18n-count="1"></option>
                     <option value="2" data-i18n="settings.linesOption" data-i18n-count="2"></option>
@@ -540,16 +742,22 @@
                   <p class="field-error" data-error-for="max_lines"></p>
                 </div>
               </div>
-              <!-- Reading rhythm of the overlay (lib/rhythm.ts). -->
+              <!-- Reading rhythm of the overlay (lib/rhythm.ts). Typed fields are saved on blur or Enter. -->
               <div class="field-row">
                 <div class="field">
-                  <label for="f-min-display" data-i18n="settings.minDisplay"></label>
+                  <div class="field-head">
+                    <label for="f-min-display" data-i18n="settings.minDisplay"></label>
+                    <span class="field-status" data-field-status="min_display_secs"></span>
+                  </div>
                   <input id="f-min-display" name="min_display_secs" type="number" min="0" max="10" step="0.5" inputmode="decimal" />
                   <p class="field-help" data-i18n="settings.minDisplayHelp"></p>
                   <p class="field-error" data-error-for="min_display_secs"></p>
                 </div>
                 <div class="field">
-                  <label for="f-idle-clear" data-i18n="settings.idleClear"></label>
+                  <div class="field-head">
+                    <label for="f-idle-clear" data-i18n="settings.idleClear"></label>
+                    <span class="field-status" data-field-status="idle_clear_secs"></span>
+                  </div>
                   <input id="f-idle-clear" name="idle_clear_secs" type="number" min="0" max="600" step="1" inputmode="numeric" />
                   <p class="field-help" data-i18n="settings.idleClearHelp"></p>
                   <p class="field-error" data-error-for="idle_clear_secs"></p>
@@ -558,12 +766,18 @@
               <!-- v0.3 G7: reading layout (Netflix timed-text guide, XAG 104). -->
               <div class="field-row">
                 <div class="field">
-                  <label for="f-orig-scale"><span data-i18n="settings.originalScale"></span> <output id="o-orig-scale"></output></label>
+                  <div class="field-head">
+                    <label for="f-orig-scale"><span data-i18n="settings.originalScale"></span> <output id="o-orig-scale"></output></label>
+                    <span class="field-status" data-field-status="original_scale_percent"></span>
+                  </div>
                   <input id="f-orig-scale" name="original_scale_percent" type="range" min="50" max="150" step="2" />
                   <p class="field-error" data-error-for="original_scale_percent"></p>
                 </div>
                 <div class="field">
-                  <label for="f-orig-position" data-i18n="settings.originalPosition"></label>
+                  <div class="field-head">
+                    <label for="f-orig-position" data-i18n="settings.originalPosition"></label>
+                    <span class="field-status" data-field-status="original_position"></span>
+                  </div>
                   <select id="f-orig-position" name="original_position">
                     <option value="above" data-i18n="settings.originalAbove"></option>
                     <option value="below" data-i18n="settings.originalBelow"></option>
@@ -574,18 +788,30 @@
               <p class="field-help" data-i18n="settings.originalHelp"></p>
               <div class="field-row">
                 <div class="field">
-                  <label for="f-max-line" data-i18n="settings.maxLineEm"></label>
+                  <div class="field-head">
+                    <label for="f-max-line" data-i18n="settings.maxLineEm"></label>
+                    <span class="field-status" data-field-status="max_line_em"></span>
+                  </div>
                   <input id="f-max-line" name="max_line_em" type="number" min="0" max="60" step="1" inputmode="numeric" />
                   <p class="field-help" data-i18n="settings.maxLineEmHelp"></p>
                   <p class="field-error" data-error-for="max_line_em"></p>
                 </div>
                 <div class="field">
-                  <label class="consent" for="f-pace">
-                    <input id="f-pace" name="pace_by_length" type="checkbox" />
-                    <span data-i18n="settings.paceByLength"></span>
-                  </label>
+                  <div class="field-head">
+                    <label class="consent" for="f-pace">
+                      <input id="f-pace" name="pace_by_length" type="checkbox" />
+                      <span data-i18n="settings.paceByLength"></span>
+                    </label>
+                    <span class="field-status" data-field-status="pace_by_length"></span>
+                  </div>
                   <p class="field-help" data-i18n="settings.paceByLengthHelp"></p>
                 </div>
+              </div>
+              <!-- 恢復預設外觀: every style value back to its default, after an in-place confirmation. -->
+              <div class="field">
+                <!-- Filled by main.ts renderAppearanceReset (the button, or its in-place confirmation). -->
+                <div class="form-actions" id="appearance-reset"></div>
+                <p class="field-help" data-i18n="settings.resetAppearanceHelp"></p>
               </div>
               <!-- v0.3 G6: brings a lost subtitle window back (overlay_reset_position). -->
               <div class="field">
@@ -594,15 +820,30 @@
                 </div>
                 <p class="field-help" data-i18n="settings.resetOverlayHelp"></p>
               </div>
+              <!-- WP5: all global shortcuts on or off (shortcuts.enabled, then shortcuts_set_enabled). -->
+              <div class="field">
+                <div class="field-head">
+                  <label class="switch" for="f-shortcuts">
+                    <input id="f-shortcuts" name="shortcuts_enabled" type="checkbox" checked />
+                    <span data-i18n="settings.shortcuts"></span>
+                  </label>
+                  <span class="field-status" data-field-status="shortcuts_enabled"></span>
+                </div>
+                <p class="field-help" data-i18n="settings.shortcutsHelp"></p>
+                <p class="field-error" data-error-for="shortcuts_enabled"></p>
+              </div>
             </fieldset>
 
-            <fieldset class="block">
+            <fieldset class="block" id="settings-output" tabindex="-1">
               <legend data-i18n="output.legend"></legend>
               <div class="field">
-                <label class="consent" for="f-auto-save">
-                  <input id="f-auto-save" name="auto_save_transcripts" type="checkbox" />
-                  <span data-i18n="output.autoSave"></span>
-                </label>
+                <div class="field-head">
+                  <label class="consent" for="f-auto-save">
+                    <input id="f-auto-save" name="auto_save_transcripts" type="checkbox" />
+                    <span data-i18n="output.autoSave"></span>
+                  </label>
+                  <span class="field-status" data-field-status="auto_save_transcripts"></span>
+                </div>
                 <p class="field-help" data-i18n="output.autoSaveHelp"></p>
                 <p class="field-help" id="transcripts-path"></p>
                 <p class="field-error" data-error-for="auto_save_transcripts"></p>
@@ -611,7 +852,10 @@
                 </div>
               </div>
               <div class="field">
-                <label for="f-obs-output" data-i18n="output.obs"></label>
+                <div class="field-head">
+                  <label for="f-obs-output" data-i18n="output.obs"></label>
+                  <span class="field-status" data-field-status="obs_output"></span>
+                </div>
                 <select id="f-obs-output" name="obs_output">
                   <option value="off" data-i18n="output.obsOff"></option>
                   <option value="original" data-i18n="output.obsOriginal"></option>
@@ -626,17 +870,12 @@
                 </div>
               </div>
             </fieldset>
-
-            <div class="form-actions">
-              <button type="submit" class="primary" id="settings-save" data-i18n="settings.save"></button>
-              <span class="form-status" id="settings-status" role="status"></span>
-            </div>
           </form>
 
-          <!-- Its own form: the glossary is saved on its own (lib/glossary.ts). -->
+          <!-- Its own form with 套用: the glossary is a table edited as a whole (lib/glossary.ts). -->
           <form id="glossary-form" novalidate>
-            <fieldset class="block">
-              <legend data-i18n="glossary.legend"></legend>
+            <fieldset class="block" id="settings-glossary" tabindex="-1">
+              <legend><span data-i18n="glossary.legend"></span> <span class="unapplied" id="glossary-unapplied" data-i18n="settings.unapplied" hidden></span></legend>
               <p class="block-lede" data-i18n="glossary.lede"></p>
               <div class="field">
                 <label class="switch" for="f-glossary-builtin">
@@ -674,84 +913,102 @@
                 <p class="field-help" data-i18n="glossary.correctionsHelp"></p>
                 <p class="field-error" id="corrections-error" role="alert"></p>
               </div>
-              <div class="form-actions">
-                <button type="submit" class="primary" id="glossary-save" data-i18n="glossary.save"></button>
+              <div class="form-actions" id="glossary-actions">
+                <button type="submit" class="primary" id="glossary-save" data-i18n="settings.apply"></button>
                 <button type="button" class="ghost" id="glossary-reset" data-i18n="glossary.reset"></button>
-                <span class="form-status" id="glossary-status" role="status"></span>
+                <span class="form-status" id="glossary-status"></span>
               </div>
             </fieldset>
           </form>
 
-          <!-- Remote compute, this computer sending its audio (lib/remote.ts): its own form, saved on its own. -->
-          <form id="remote-form" class="remote-section" novalidate>
-            <fieldset class="block" id="remote-block">
-              <legend data-i18n="remote.legend"></legend>
-              <p class="block-lede" data-i18n="remote.lede"></p>
-              <div class="field-row">
+          <!-- S8/R11: both remote sections, folded; open by default when this computer is not on its own (main.ts). -->
+          <details class="block multi-block" id="settings-multi">
+            <summary><h2 id="multi-heading" data-i18n="multi.legend"></h2></summary>
+            <p class="block-lede" data-i18n="multi.lede"></p>
+
+            <!-- This computer sends its audio (lib/remote.ts): the address and port go with 配對 or 連線. -->
+            <form id="remote-form" class="remote-section" novalidate>
+              <fieldset class="block" id="remote-block" tabindex="-1">
+                <legend data-i18n="remote.legend"></legend>
+                <p class="block-lede" data-i18n="remote.lede"></p>
                 <div class="field">
                   <label for="f-remote-host" data-i18n="remote.host"></label>
                   <input id="f-remote-host" name="host" maxlength="253" autocomplete="off" spellcheck="false" />
                   <p class="field-help" data-i18n="remote.hostHelp"></p>
                   <p class="field-error" data-error-for="host"></p>
                 </div>
-                <div class="field">
-                  <label for="f-remote-port" data-i18n="remote.port"></label>
-                  <input id="f-remote-port" name="port" inputmode="numeric" maxlength="5" autocomplete="off" />
-                  <p class="field-error" data-error-for="port"></p>
+                <details class="advanced" id="remote-advanced">
+                  <summary data-i18n="settings.advanced"></summary>
+                  <div class="field">
+                    <label for="f-remote-port" data-i18n="remote.port"></label>
+                    <input id="f-remote-port" name="port" inputmode="numeric" maxlength="5" autocomplete="off" />
+                    <p class="field-help" data-i18n="remote.portHelp"></p>
+                    <p class="field-error" data-error-for="port"></p>
+                  </div>
+                </details>
+                <div class="form-actions">
+                  <button type="button" class="primary" id="remote-pair" data-i18n="remote.pair"></button>
+                  <button type="submit" class="ghost" id="remote-save" data-i18n="remote.connect"></button>
+                  <span class="form-status" id="remote-status"></span>
                 </div>
+                <p class="field-help" data-i18n="remote.connectHelp"></p>
+                <!-- What the compute host can run and the model asked of it (compute-capacity.md); filled by main.ts. -->
+                <h3 class="remote-subhead" data-i18n="host.heading"></h3>
+                <div class="host-info" id="remote-host-info"></div>
+                <h3 class="remote-subhead" data-i18n="remote.servers"></h3>
+                <ul class="remote-list" id="remote-servers"></ul>
+              </fieldset>
+            </form>
+
+            <!-- This computer as the compute host: applied at once (remote_server_set), no save button. -->
+            <fieldset class="block remote-section" id="serve-block" tabindex="-1">
+              <legend data-i18n="serve.legend"></legend>
+              <p class="block-lede" data-i18n="serve.lede"></p>
+              <div class="field">
+                <label for="f-serve-host" data-i18n="compute.chooseAddress"></label>
+                <select id="f-serve-host" aria-describedby="serve-host-error"></select>
+                <p class="field-help" data-i18n="serve.listenHostHelp"></p>
+                <p class="field-error" id="serve-host-error"></p>
+              </div>
+              <details class="advanced" id="serve-advanced">
+                <summary data-i18n="settings.advanced"></summary>
+                <div class="field">
+                  <label for="f-serve-port" data-i18n="remote.port"></label>
+                  <input id="f-serve-port" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="serve-port-error" />
+                  <p class="field-help" data-i18n="serve.portHelp"></p>
+                  <p class="field-error" id="serve-port-error"></p>
+                </div>
+              </details>
+              <div class="field">
+                <label class="switch" for="f-serve-enabled">
+                  <input id="f-serve-enabled" type="checkbox" />
+                  <span data-i18n="serve.enable"></span>
+                </label>
+                <p class="field-help" id="serve-state" role="status" aria-live="polite"></p>
               </div>
               <div class="form-actions">
-                <button type="submit" class="primary" id="remote-save" data-i18n="remote.save"></button>
-                <button type="button" class="ghost" id="remote-pair" data-i18n="remote.pair"></button>
-                <span class="form-status" id="remote-status" role="status"></span>
+                <button type="button" class="ghost" id="serve-pair-open" data-i18n="serve.pairOpen" aria-describedby="serve-pair-help"></button>
+                <span class="field-help" id="serve-pair-help"></span>
               </div>
-              <!-- What the compute host can run and the model asked of it (compute-capacity.md); filled by main.ts. -->
-              <h3 class="remote-subhead" data-i18n="host.heading"></h3>
-              <div class="host-info" id="remote-host-info"></div>
-              <h3 class="remote-subhead" data-i18n="remote.servers"></h3>
-              <ul class="remote-list" id="remote-servers"></ul>
+              <h3 class="remote-subhead" data-i18n="serve.current"></h3>
+              <div id="serve-current"></div>
+              <h3 class="remote-subhead" data-i18n="serve.peers"></h3>
+              <ul class="remote-list" id="serve-peers"></ul>
+              <details class="advanced" id="serve-tech">
+                <summary data-i18n="about.tech"></summary>
+                <p class="field-help remote-fingerprint" id="serve-identity"></p>
+                <p class="field-help" data-i18n="serve.fingerprintHelp"></p>
+                <!-- 重設配對 (remote_identity_reset) and its in-place confirmation. -->
+                <div class="serve-identity-actions" id="serve-identity-actions"></div>
+              </details>
             </fieldset>
-          </form>
+          </details>
 
-          <!-- Remote compute, this computer as the compute host: applied at once (remote_server_set), no save button. -->
-          <fieldset class="block remote-section" id="serve-block">
-            <legend data-i18n="serve.legend"></legend>
-            <p class="block-lede" data-i18n="serve.lede"></p>
-            <p class="field-help remote-fingerprint" id="serve-identity"></p>
-            <!-- 重建這台電腦的身分 (remote_identity_reset) and its in-place confirmation. -->
-            <div class="serve-identity-actions" id="serve-identity-actions"></div>
-            <div class="field-row">
-              <div class="field">
-                <label for="f-serve-host" data-i18n="serve.listenHost"></label>
-                <select id="f-serve-host"></select>
-                <p class="field-help" data-i18n="serve.listenHostHelp"></p>
-              </div>
-              <div class="field">
-                <label for="f-serve-port" data-i18n="remote.port"></label>
-                <input id="f-serve-port" inputmode="numeric" maxlength="5" autocomplete="off" />
-                <p class="field-error" id="serve-port-error"></p>
-              </div>
-            </div>
-            <div class="field">
-              <label class="switch" for="f-serve-enabled">
-                <input id="f-serve-enabled" type="checkbox" />
-                <span data-i18n="serve.enable"></span>
-              </label>
-              <p class="field-help" id="serve-state" role="status" aria-live="polite"></p>
-            </div>
-            <div class="form-actions">
-              <button type="button" class="ghost" id="serve-pair-open" data-i18n="serve.pairOpen"></button>
-              <span class="field-help" data-i18n="serve.pairOpenHelp"></span>
-            </div>
-            <h3 class="remote-subhead" data-i18n="serve.current"></h3>
-            <div id="serve-current"></div>
-            <h3 class="remote-subhead" data-i18n="serve.peers"></h3>
-            <ul class="remote-list" id="serve-peers"></ul>
-          </fieldset>
-
-          <section class="block" aria-labelledby="about-heading">
+          <section class="block" id="settings-about" aria-labelledby="about-heading" tabindex="-1">
             <h2 id="about-heading" data-i18n="about.title"></h2>
             <p id="about-version"></p>
+            <!-- macOS builds are a Preview until verified on a real Mac (PLAN 修訂・macOS). -->
+            <p class="about-preview" id="about-preview" data-i18n="perf.preview" hidden></p>
             <p id="about-engine" class="rail-hint"></p>
             <p id="about-license"></p>
             <p class="about-notice" data-i18n="about.notice"></p>
@@ -765,19 +1022,39 @@
             <p class="rail-hint" data-i18n="about.diagnosticsHelp"></p>
             <div class="form-actions">
               <button type="button" class="ghost" id="copy-diagnostics" data-i18n="about.copyDiagnostics"></button>
+              <button type="button" class="ghost" id="open-settings-folder" data-i18n="settings.openFolder"></button>
               <span class="form-status" id="diagnostics-status" role="status"></span>
             </div>
             <!-- Shown only when the clipboard cannot be written: the user copies by hand. -->
             <textarea class="diagnostics-text" id="diagnostics-text" rows="12" readonly spellcheck="false" hidden></textarea>
+            <details class="advanced" id="about-tech">
+              <summary data-i18n="about.tech"></summary>
+              <p class="field-help" id="about-protocol"></p>
+              <p class="field-help url" id="settings-path"></p>
+            </details>
           </section>
         </section>
+        </div>
       </main>
     </div>
 
-    <!-- Pairing (both roles): driven by engine://remote pairing events (lib/remote.ts pairDialogView). -->
+    <!-- Pairing (both roles): driven by engine://remote pairing events (lib/remote.ts pairDialogView).
+         Its buttons are made once and reused, so focus is never dropped by a redraw (X-05). -->
     <dialog class="pair-dialog" id="pair-dialog" aria-labelledby="pair-title" aria-describedby="pair-text">
       <h2 id="pair-title"></h2>
       <p id="pair-text" role="status" aria-live="polite"></p>
+      <ol class="pair-steps" id="pair-steps" hidden></ol>
+      <dl class="pair-address" id="pair-address" hidden>
+        <div>
+          <dt data-i18n="pair.addressLabel"></dt>
+          <dd><span class="pair-big" id="pair-host"></span> <button type="button" class="link-button" id="pair-copy-host" data-i18n="pair.copy"></button></dd>
+        </div>
+        <div>
+          <dt data-i18n="pair.portLabel"></dt>
+          <dd><span class="pair-big" id="pair-port"></span> <button type="button" class="link-button" id="pair-copy-port" data-i18n="pair.copy"></button></dd>
+        </div>
+      </dl>
+      <p class="pair-countdown" id="pair-countdown" hidden></p>
       <p class="pair-digits" id="pair-digits" hidden></p>
       <form id="pair-digits-form" novalidate hidden>
         <label for="pair-digits-input" data-i18n="pair.digitsLabel"></label>
@@ -785,6 +1062,42 @@
         <p class="field-error" id="pair-digits-error" role="alert"></p>
       </form>
       <div class="form-actions" id="pair-actions"></div>
+    </dialog>
+
+    <!-- Before 開始 when the combination was measured too slow here (hardware.md 效能告知 ③): asks, never blocks. -->
+    <dialog class="pair-dialog perf-confirm" id="perf-confirm" aria-labelledby="perf-confirm-title" aria-describedby="perf-confirm-effect">
+      <h2 id="perf-confirm-title" data-i18n="perf.confirm.title"></h2>
+      <ul class="perf-confirm-models" id="perf-confirm-models"></ul>
+      <p id="perf-confirm-effect" data-i18n="perf.confirm.effect"></p>
+      <label class="consent"><input type="checkbox" id="perf-confirm-dont-ask" /><span data-i18n="perf.confirm.dontAsk"></span></label>
+      <div class="form-actions">
+        <button type="button" class="primary" id="perf-confirm-start" data-i18n="perf.confirm.start"></button>
+        <button type="button" class="ghost" id="perf-confirm-recommended" data-i18n="perf.confirm.useRecommended"></button>
+        <button type="button" class="ghost" id="perf-confirm-cancel" data-i18n="perf.confirm.cancel"></button>
+      </div>
+    </dialog>
+
+    <!-- Leaving the settings page (or closing the window) with 語言 or 術語表 not applied. -->
+    <dialog class="pair-dialog leave-dialog" id="leave-dialog" aria-labelledby="leave-title" aria-describedby="leave-text">
+      <h2 id="leave-title" data-i18n="leave.title"></h2>
+      <p id="leave-text"></p>
+      <p class="field-error" id="leave-error" role="alert"></p>
+      <div class="form-actions">
+        <button type="button" class="primary" id="leave-apply"></button>
+        <button type="button" class="ghost" id="leave-discard"></button>
+        <button type="button" class="ghost" id="leave-stay"></button>
+      </div>
+    </dialog>
+
+    <!-- Quitting with settings that could not be saved, or after a failure while quitting (lib/close-guard.ts). -->
+    <dialog class="pair-dialog quit-dialog" id="quit-dialog" aria-labelledby="quit-title" aria-describedby="quit-text">
+      <h2 id="quit-title"></h2>
+      <p id="quit-text"></p>
+      <ul class="quit-items" id="quit-items"></ul>
+      <div class="form-actions">
+        <button type="button" class="primary" id="quit-stay"></button>
+        <button type="button" class="ghost" id="quit-close"></button>
+      </div>
     </dialog>
   </body>
 </html>

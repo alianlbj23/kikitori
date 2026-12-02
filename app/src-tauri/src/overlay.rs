@@ -12,28 +12,50 @@ use serde::{Deserialize, Serialize};
 
 pub const OVERLAY_LABEL: &str = "overlay";
 pub const MAIN_LABEL: &str = "main";
+
+/// `<modifiers for this OS><key>` as a `&'static str` (the constants below are
+/// handed to the UI as-is).
+///
+/// Windows and Linux: Ctrl+Alt. macOS: ⌃⌥ (Control+Option) — ⌘⌥ would take ⌘⌥H
+/// ("Hide Others", in every app) and Chrome's ⌘⌥J／⌘⌥U away from the whole system,
+/// because a global registration wins over the focused app. ⌃⌥ is VoiceOver's VO
+/// key; the shortcuts can be turned off in settings (`shortcuts.enabled`,
+/// docs/specs/ui.md).
+#[cfg(target_os = "macos")]
+macro_rules! shortcut {
+    ($key:literal) => {
+        concat!("Control+Alt+", $key)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! shortcut {
+    ($key:literal) => {
+        concat!("CommandOrControl+Alt+", $key)
+    };
+}
+
 /// Global shortcut that toggles click-through; documented in docs/specs/ui.md.
-pub const CLICK_THROUGH_SHORTCUT: &str = "CommandOrControl+Alt+K";
+pub const CLICK_THROUGH_SHORTCUT: &str = shortcut!("K");
 /// Global shortcut that toggles "顯示翻譯" (handled by the main window, which
 /// owns the engine call).
 ///
 /// 選 J／U 而不是直覺的 T／C：GNOME 的 Ctrl+Alt+T 是開終端機、Ctrl+Alt+L 是鎖定畫面，
 /// 波蘭文等鍵盤的 AltGr（= Ctrl+Alt）+C／E／L／S／X 會打出字母；J、U 沒有這些衝突，
 /// 而且 J 就在既有的 K 旁邊。
-pub const TOGGLE_TRANSLATION_SHORTCUT: &str = "CommandOrControl+Alt+J";
+pub const TOGGLE_TRANSLATION_SHORTCUT: &str = shortcut!("J");
 /// Global shortcut that clears the subtitles on screen (overlay and OBS text).
-pub const CLEAR_SUBTITLES_SHORTCUT: &str = "CommandOrControl+Alt+U";
+pub const CLEAR_SUBTITLES_SHORTCUT: &str = shortcut!("U");
 /// Interpret mode: show "could you say that again?" in the partner's language
 /// (docs/specs/v0.3-features.md G3; handled by the main window, which knows
 /// the partner language and whether an interpret session runs).
 ///
 /// R／P／H avoid the AltGr letters of Polish (A C E L N O S X Z), German
 /// (Q E M) and French AZERTY (E) layouts, like J／U above.
-pub const SAY_AGAIN_SHORTCUT: &str = "CommandOrControl+Alt+R";
+pub const SAY_AGAIN_SHORTCUT: &str = shortcut!("R");
 /// Freezes / unfreezes what the overlay shows (G6; the engine keeps running).
-pub const PAUSE_SUBTITLES_SHORTCUT: &str = "CommandOrControl+Alt+P";
+pub const PAUSE_SUBTITLES_SHORTCUT: &str = shortcut!("P");
 /// Briefly shows the last few final lines on the overlay (G6).
-pub const SHOW_HISTORY_SHORTCUT: &str = "CommandOrControl+Alt+H";
+pub const SHOW_HISTORY_SHORTCUT: &str = shortcut!("H");
 
 pub const FONT_SIZE_RANGE: (u32, u32) = (14, 96);
 /// Longest UI locale tag accepted for the overlay (e.g. `zh-TW`, `pt-BR`).
@@ -251,6 +273,21 @@ pub struct ShortcutInfo {
     pub registered: bool,
 }
 
+/// The subtitle window's one-line status (lib/session-health.ts `OverlayStatus`):
+/// someone watching only that window learns that subtitles are loading, stopped
+/// without the user, or cannot keep up. `None` hides the line. The main window
+/// decides it (it alone sees the engine's metrics) and sends it with
+/// `overlay_set_status`; unknown values are rejected when deserializing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayStatus {
+    #[default]
+    None,
+    Loading,
+    Interrupted,
+    Behind,
+}
+
 /// Snapshot sent to windows (`overlay_get_state` and `overlay://state`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OverlaySnapshot {
@@ -272,10 +309,21 @@ pub struct OverlaySnapshot {
     /// Every global shortcut (click-through included) and whether it could be
     /// registered. `shortcut`/`shortcut_registered` stay for older front ends.
     pub shortcuts: Vec<ShortcutInfo>,
+    /// Settings `shortcuts.enabled` as last applied by `shortcuts_set_enabled`
+    /// (true until then, the default, though nothing is registered while
+    /// `shortcuts_pending`). False = the user turned the global shortcuts off: none is
+    /// registered, and the UI says "off" rather than "taken by another app".
+    pub shortcuts_enabled: bool,
+    /// True from launch until the setting was applied once (the main window's
+    /// first `shortcuts_set_enabled`, or the fallback in `lib.rs` when it cannot
+    /// come). Nothing is registered meanwhile, so the UI must not say "taken".
+    pub shortcuts_pending: bool,
     /// Names the user gave the speaker labels this session; index `i` is
     /// `voice` `i + 1`, and an empty string (or a missing entry) means the
     /// default "Speaker N".
     pub speaker_names: Vec<String>,
+    /// The status line ([`OverlayStatus`]).
+    pub status: OverlayStatus,
 }
 
 #[derive(Debug)]
@@ -285,9 +333,13 @@ struct Inner {
     visible: bool,
     /// Indexed by [`ShortcutAction::index`].
     shortcuts_registered: [bool; ShortcutAction::ALL.len()],
+    shortcuts_enabled: bool,
+    /// The setting was applied once ([`OverlaySnapshot::shortcuts_pending`] is its negation).
+    shortcuts_settled: bool,
     locale: Option<String>,
     show_translation: bool,
     speaker_names: Vec<String>,
+    status: OverlayStatus,
 }
 
 /// Checks speaker names: at most [`MAX_SPEAKER_NAMES`] of at most
@@ -352,11 +404,17 @@ impl Default for OverlayState {
             click_through: false,
             visible: false,
             shortcuts_registered: [false; ShortcutAction::ALL.len()],
+            // The default the UI shows until the setting arrives; nothing is
+            // registered before that, so a user who turned them off never has
+            // ⌃⌥／Ctrl+Alt taken from other apps during launch.
+            shortcuts_enabled: true,
+            shortcuts_settled: false,
             locale: None,
             // The engine's default (`translation.enabled: true`) until the main
             // window sends the saved value.
             show_translation: true,
             speaker_names: Vec::new(),
+            status: OverlayStatus::None,
         }))
     }
 }
@@ -384,8 +442,15 @@ impl OverlayState {
                     registered: s.shortcuts_registered[action.index()],
                 })
                 .collect(),
+            shortcuts_enabled: s.shortcuts_enabled,
+            shortcuts_pending: !s.shortcuts_settled,
             speaker_names: s.speaker_names.clone(),
+            status: s.status,
         })
+    }
+
+    pub fn set_status(&self, status: OverlayStatus) {
+        self.with(|s| s.status = status);
     }
 
     pub fn set_speaker_names(&self, names: Vec<String>) -> Result<(), String> {
@@ -420,6 +485,36 @@ impl OverlayState {
 
     pub fn set_shortcut_registered(&self, action: ShortcutAction, ok: bool) {
         self.with(|s| s.shortcuts_registered[action.index()] = ok);
+    }
+
+    /// Records the `shortcuts.enabled` setting; returns whether the caller has to
+    /// register or unregister the shortcuts: the value changed, or it is the first
+    /// one (nothing is registered at launch). Turning them off also marks every
+    /// shortcut unregistered.
+    pub fn set_shortcuts_enabled(&self, enabled: bool) -> bool {
+        self.with(|s| {
+            let changed = !s.shortcuts_settled || s.shortcuts_enabled != enabled;
+            s.shortcuts_settled = true;
+            s.shortcuts_enabled = enabled;
+            if !enabled {
+                s.shortcuts_registered = [false; ShortcutAction::ALL.len()];
+            }
+            changed
+        })
+    }
+
+    /// The fallback when the main window cannot send the setting (for example the
+    /// engine did not start): the default, on. Returns true when it applied (the
+    /// caller registers), false when a setting had already arrived.
+    pub fn settle_default_shortcuts(&self) -> bool {
+        self.with(|s| {
+            if s.shortcuts_settled {
+                return false;
+            }
+            s.shortcuts_settled = true;
+            s.shortcuts_enabled = true;
+            true
+        })
     }
 }
 
@@ -533,6 +628,106 @@ mod tests {
         }
     }
 
+    const SHORTCUT_MODIFIERS: &str = "CommandOrControl+Alt+";
+    const MAC_SHORTCUT_MODIFIERS: &str = "Control+Alt+";
+
+    #[test]
+    fn shortcuts_use_control_option_on_macos_and_ctrl_alt_elsewhere() {
+        let modifiers = if cfg!(target_os = "macos") {
+            MAC_SHORTCUT_MODIFIERS
+        } else {
+            SHORTCUT_MODIFIERS
+        };
+        let letters = ["K", "J", "U", "R", "P", "H"];
+        for (action, letter) in ShortcutAction::ALL.iter().zip(letters) {
+            assert_eq!(action.keys(), format!("{modifiers}{letter}"));
+        }
+        // Both spellings must parse, whichever OS runs the tests.
+        for m in [SHORTCUT_MODIFIERS, MAC_SHORTCUT_MODIFIERS] {
+            for letter in letters {
+                let keys = format!("{m}{letter}");
+                assert!(
+                    keys.parse::<tauri_plugin_global_shortcut::Shortcut>()
+                        .is_ok(),
+                    "{keys}"
+                );
+            }
+        }
+        // Control+Option is not Command+Option on a Mac.
+        let mac: tauri_plugin_global_shortcut::Shortcut =
+            format!("{MAC_SHORTCUT_MODIFIERS}K").parse().unwrap();
+        assert!(
+            !mac.mods
+                .contains(tauri_plugin_global_shortcut::Modifiers::SUPER)
+        );
+        assert!(
+            mac.mods
+                .contains(tauri_plugin_global_shortcut::Modifiers::CONTROL)
+        );
+        assert!(
+            mac.mods
+                .contains(tauri_plugin_global_shortcut::Modifiers::ALT)
+        );
+    }
+
+    #[test]
+    fn shortcuts_wait_for_the_setting_before_registering() {
+        let state = OverlayState::default();
+        let snap = state.snapshot();
+        assert!(snap.shortcuts_pending);
+        // The default the UI shows meanwhile is "on" (not "turned off").
+        assert!(snap.shortcuts_enabled);
+        assert!(snap.shortcuts.iter().all(|s| !s.registered));
+        let json = serde_json::to_value(&snap).unwrap();
+        assert_eq!(json["shortcuts_pending"], serde_json::json!(true));
+        // The first setting always applies, even "on": nothing is registered yet.
+        assert!(state.set_shortcuts_enabled(true));
+        assert!(!state.snapshot().shortcuts_pending);
+        assert!(!state.set_shortcuts_enabled(true), "already on");
+    }
+
+    #[test]
+    fn a_first_setting_of_off_settles_them_without_the_fallback() {
+        let state = OverlayState::default();
+        assert!(state.set_shortcuts_enabled(false));
+        let snap = state.snapshot();
+        assert!(!snap.shortcuts_pending && !snap.shortcuts_enabled);
+        // The fallback later finds the setting applied and registers nothing.
+        assert!(!state.settle_default_shortcuts());
+        assert!(!state.snapshot().shortcuts_enabled);
+    }
+
+    #[test]
+    fn the_fallback_turns_them_on_when_the_page_never_sent_the_setting() {
+        let state = OverlayState::default();
+        assert!(state.settle_default_shortcuts());
+        let snap = state.snapshot();
+        assert!(!snap.shortcuts_pending && snap.shortcuts_enabled);
+        assert!(!state.settle_default_shortcuts(), "only once");
+        // The page reads the setting late: "on" changes nothing, "off" releases them.
+        assert!(!state.set_shortcuts_enabled(true));
+        assert!(state.set_shortcuts_enabled(false));
+    }
+
+    #[test]
+    fn shortcuts_can_be_turned_off_and_on() {
+        let state = OverlayState::default();
+        assert!(state.set_shortcuts_enabled(true));
+        assert!(state.snapshot().shortcuts_enabled);
+        state.set_shortcut_registered(ShortcutAction::ClickThrough, true);
+        assert!(!state.set_shortcuts_enabled(true), "already on");
+        assert!(state.set_shortcuts_enabled(false));
+        let snap = state.snapshot();
+        assert!(!snap.shortcuts_enabled);
+        assert!(!snap.shortcut_registered);
+        assert!(snap.shortcuts.iter().all(|s| !s.registered));
+        let json = serde_json::to_value(&snap).unwrap();
+        assert_eq!(json["shortcuts_enabled"], serde_json::json!(false));
+        assert!(!state.set_shortcuts_enabled(false), "already off");
+        assert!(state.set_shortcuts_enabled(true));
+        assert!(state.snapshot().shortcuts_enabled);
+    }
+
     #[test]
     fn reading_layout_fields_default_and_are_checked() {
         // A main window from before G7 sends none of the new fields: the old look.
@@ -627,6 +822,31 @@ mod tests {
         assert_eq!(json["show_translation"], serde_json::json!(false));
         state.set_show_translation(true);
         assert!(state.snapshot().show_translation);
+    }
+
+    #[test]
+    fn status_starts_hidden_follows_the_main_window_and_rejects_unknown_values() {
+        let state = OverlayState::default();
+        assert_eq!(state.snapshot().status, OverlayStatus::None);
+        let json = serde_json::to_value(state.snapshot()).unwrap();
+        assert_eq!(json["status"], serde_json::json!("none"));
+        state.set_status(OverlayStatus::Interrupted);
+        assert_eq!(state.snapshot().status, OverlayStatus::Interrupted);
+        // Survives the other settings (they are set by different commands).
+        state.set_show_translation(false);
+        state.set_click_through(true);
+        assert_eq!(state.snapshot().status, OverlayStatus::Interrupted);
+        for (text, status) in [
+            ("\"none\"", OverlayStatus::None),
+            ("\"loading\"", OverlayStatus::Loading),
+            ("\"interrupted\"", OverlayStatus::Interrupted),
+            ("\"behind\"", OverlayStatus::Behind),
+        ] {
+            assert_eq!(serde_json::from_str::<OverlayStatus>(text).unwrap(), status);
+        }
+        for bad in ["\"Loading\"", "\"exploded\"", "1", "null", "\"\""] {
+            assert!(serde_json::from_str::<OverlayStatus>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

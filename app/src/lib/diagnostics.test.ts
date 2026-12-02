@@ -16,7 +16,7 @@ const HARDWARE: HardwareInfo = {
   os: "Windows",
   os_version: "11 (26200)",
   machine: "AMD64",
-  cpu: { model: "AMD Ryzen 7", physical_cores: 8, logical_cores: 16, architecture: "x86_64" },
+  cpu: { model: "AMD Ryzen 7", physical_cores: 8, logical_cores: 16, architecture: "x86_64", performance_cores: null },
   cpu_count: 16,
   memory: { total_bytes: 32 * 1024 ** 3, available_bytes: 16 * 1024 ** 3 },
   gpus: [

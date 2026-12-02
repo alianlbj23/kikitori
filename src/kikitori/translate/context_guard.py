@@ -42,19 +42,33 @@ def looks_like_context_leak(translation: str, request: TranslationRequest) -> bo
     - 長度：譯文字數 > 原文字數 × 3（中日韓原文翻成拼音文字時 × 8），而且 > 40 字。
     - 抄出前文：任一句至少 6 字的前文原句完整出現在譯文裡（NFKC 正規化後比對）。
 
-    本場資訊（v0.3 G5）與前文一樣：每一行都可能被抄出來，也會讓模型把它翻出來。
-    沒有前文也沒有本場資訊的請求一律回傳 False（重翻也不會不同）。
+    本場資訊（v0.3 G5）與前文一樣：每一行都可能被抄出來，也會讓模型把它翻出來。多輪歷史
+    （T3）的原文與「上一輪的譯文」也算前文：小模型會把上一輪的譯文再輸出一次。
+    沒有前文、歷史也沒有本場資訊的請求一律回傳 False（重翻也不會不同）。
     """
-    if not request.context and not request.background:
+    if not request.context and not request.background and not request.history:
         return False
     normalized = _normalize(translation)
-    references = (*request.context, *request.background.splitlines())
+    references = (
+        *request.context,
+        *request.background.splitlines(),
+        *(source for source, _ in request.history),
+    )
     if any(
         len(line) >= MIN_ECHO_CHARS and line in normalized
         for line in (_normalize(c) for c in references)
     ):
         return True
-    if not request.context:
+    # 上一輪的譯文：直播常重複同一句話，譯文整句相同是正常的；只有「上一輪的譯文再加上
+    # 別的內容」（模型把上一輪接著輸出）才算外洩
+    if any(
+        len(line) >= MIN_ECHO_CHARS
+        and line in normalized
+        and len(normalized) >= len(line) + MIN_ECHO_CHARS
+        for line in (_normalize(t) for _, t in request.history)
+    ):
+        return True
+    if not request.context and not request.history:
         # 只有本場資訊：長度規則是為「把前文也翻出來」設計的，這裡只看有沒有抄出來
         return False
     source = request.text.strip()
@@ -93,7 +107,7 @@ class ContextFallbackTranslator:
         """同 `Translator.stream()`：每次產出「到目前為止的完整譯文」。"""
         # 先呼叫內層的 stream()：與被包住的翻譯器一樣，請求驗證在呼叫時就進行。
         parts = self.inner.stream(request)
-        if not request.context and not request.background:
+        if not request.context and not request.background and not request.history:
             return parts
         return self._stream(request, parts)
 
@@ -116,8 +130,8 @@ class ContextFallbackTranslator:
 
 
 def _without_references(request: TranslationRequest) -> TranslationRequest:
-    """重翻用的請求：不帶前文與本場資訊。"""
-    return replace(request, context=(), background="")
+    """重翻用的請求：不帶前文、歷史與本場資訊（已確定的譯文前綴照留）。"""
+    return replace(request, context=(), background="", history=())
 
 
 def _log_retry(request: TranslationRequest, translation: str) -> None:

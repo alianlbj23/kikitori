@@ -23,6 +23,7 @@ from kikitori.capture.errors import (
     CaptureError,
     DeviceLostError,
     DeviceNotFoundError,
+    MicrophonePermissionError,
 )
 from kikitori.capture.resample import MAX_CHANNELS
 from kikitori.capture.threaded import (
@@ -50,6 +51,8 @@ PRESENCE_INTERVAL = 0.25
 PRESENCE_RECHECK = 0.1
 
 _PULSE_STREAM_FAILED = "stream is in status failed"
+_ACCESS_DENIED = "0x80070005"
+"""E_ACCESSDENIED：Windows 的麥克風隱私設定關閉時 WASAPI 回報的 HRESULT（soundcard 原樣放進訊息）。"""
 
 
 def load_soundcard(
@@ -86,6 +89,8 @@ def map_error(exc: BaseException) -> CaptureError:
     mapped: CaptureError
     if isinstance(exc, IndexError):
         mapped = DeviceNotFoundError(f"audio device not found: {message}")
+    elif isinstance(exc, PermissionError) or _ACCESS_DENIED in str(exc).lower():
+        mapped = MicrophonePermissionError(f"microphone access denied: {message}")
     elif _PULSE_STREAM_FAILED in str(exc).lower():
         mapped = DeviceLostError(f"audio device disconnected: {message}")
     else:

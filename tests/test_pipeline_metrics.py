@@ -137,6 +137,14 @@ class RtfMeterTest(unittest.TestCase):
         meter = RtfMeter()
         meter.add(1.0, 0.0)
         self.assertIsNone(meter.median())
+        self.assertEqual(meter.count(), 0)
+
+    def test_count_is_every_sentence_not_only_the_window(self) -> None:
+        # 速度校正要知道整場量了幾句（視窗只留最近 10 句）
+        meter = RtfMeter()
+        for _ in range(25):
+            meter.add(0.1, 1.0)
+        self.assertEqual(meter.count(), 25)
 
     def test_invalid_values(self) -> None:
         meter = RtfMeter()

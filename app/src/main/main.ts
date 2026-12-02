@@ -15,7 +15,10 @@
  * end-of-session auto-save wait (`lib/glossary.ts`, `lib/metrics.ts`,
  * `lib/model-delete.ts`, `lib/session-end.ts`). Remote compute (the rail's
  * "運算位置", both settings sections and the pairing dialog) keeps its rules in
- * `lib/remote.ts`.
+ * `lib/remote.ts`. Notices are data (`lib/notices.ts`, built by
+ * `lib/notice-catalog.ts`) drawn by `main/notice-bar.ts`; whether 開始 can be
+ * pressed, the start race and the subtitle window's status line live in
+ * `lib/start-readiness.ts`, `lib/session-start.ts` and `lib/session-health.ts`.
  */
 
 import { getVersion } from "@tauri-apps/api/app";
@@ -25,6 +28,7 @@ import {
   Latest,
   afterGpuRuntimeInstalled,
   canOpenLicenseUrl,
+  canOpenTranslationLicense,
   canSave,
   type CheckView,
 } from "../lib/combination";
@@ -45,6 +49,7 @@ import {
 import {
   computeTypeLabel,
   describeStatus,
+  loadingText,
   describeStatusError,
   deviceLabel,
   formatBytes,
@@ -54,8 +59,8 @@ import {
   languageShort,
   osName,
   percent,
+  privacySettingsUrl,
   regionNames,
-  speedTierLabel,
   threadsLabel,
   tierLabel,
 } from "../lib/format";
@@ -78,7 +83,7 @@ import {
   type UiLocalePreference,
 } from "../lib/i18n";
 import {
-  AUTO_LANGUAGE,
+  filterFindsNothing,
   filterLanguageOptions,
   languageFormFromSettings,
   languageOptions,
@@ -108,7 +113,7 @@ import {
   type GlossaryField,
   type GlossaryRowErrors,
 } from "../lib/glossary";
-import { formatEngineMessage, type EngineMessage } from "../lib/messages";
+import { formatEngineMessage } from "../lib/messages";
 import {
   applyMetrics,
   dismissMetricsWarning,
@@ -127,7 +132,6 @@ import {
   currentTranslation,
   downloadPercent,
   downloadText,
-  fitText,
   hostDownloadRows,
   hostManageErrorText,
   hostSlotOptions,
@@ -162,7 +166,7 @@ import {
   type StatusLine,
 } from "../lib/furigana";
 import {
-  LISTEN_PORT_RANGE,
+  PAIR_ACTIONS,
   addressLabel,
   applyPairingEvent,
   computeModePatch,
@@ -170,7 +174,11 @@ import {
   computeRole,
   digitsInputError,
   formatHostPort,
+  hostInfoActions,
   hostInfoErrorText,
+  isExpectedHostInfoFailure,
+  trustedNames,
+  hostInfoShortError,
   hostSummary,
   isPairDialogFinished,
   listenHostOptions,
@@ -183,7 +191,8 @@ import {
   pairDialogView,
   pairedDate,
   parseListenPort,
-  parsePort,
+  portRangeError,
+  primaryPairAction,
   reconnectNotice,
   remoteErrorActions,
   remoteFieldForEnginePath,
@@ -202,6 +211,7 @@ import {
   type HostInfo,
   type PairAction,
   type PairDialog,
+  type PairDialogContext,
   type RemoteEvent,
   type RemoteForm,
   type RemoteFormErrors,
@@ -212,39 +222,75 @@ import {
 import { rubyKey, segmentNodes } from "../lib/ruby";
 import {
   FirstRunGate,
+  autoAppliedNotice,
+  changesText,
   dismissedWith,
   missingModels,
-  missingModelsView,
-  missingNoticeMode,
-  missingShownByStartPanel,
   offerText,
+  recommendationChanges,
   runFirstRun,
   shouldOfferRecommendation,
-  type MissingModel,
+  undoPatch,
 } from "../lib/recommend";
+import {
+  OverStreak,
+  comboKey,
+  firstCardVerdict,
+  measuredRows,
+  modelTags,
+  fastPathSpeed,
+  needsStartConfirm,
+  showsFirstCard,
+  slowModels,
+  verdictText,
+} from "../lib/perf";
+import {
+  asrDescription,
+  currentUseRows,
+  gpuDownloadBlocked,
+  hardwareSummary,
+  progressText,
+  showsGpuRuntime,
+} from "../lib/models-page";
+import { placeChecks, type ComboField } from "../lib/combo-check";
 import {
   COMPUTE_TYPES,
   DEFAULT_SETTINGS,
+  SETTINGS_FIELDS,
   combinationFieldForEnginePath,
   combinationFormFromSettings,
   combinationPatch,
+  defaultAppearancePatch,
   devicePatch,
+  fieldEffect,
   formFieldForEnginePath,
   formFromSettings,
-  obsOutputFromForm,
-  settingsPatchFromForm,
+  isStyleField,
+  settingsFieldDiffers,
+  settingsFieldPatch,
   uiLocalePatch,
   validateCombinationForm,
-  validateSettingsForm,
+  validateSettingsField,
   type CombinationErrors,
   type CombinationForm,
-  type FormErrors,
   type SettingsForm,
 } from "../lib/settings";
+import { FieldEdits, FieldSaves, fieldsToRefill } from "../lib/autosave";
+import {
+  closeGuardNeeded,
+  prepareToQuit,
+  remoteUnsubmitted,
+  unsavedAtQuit,
+  type QuitSteps,
+  type UnsavedItem,
+} from "../lib/close-guard";
+import { FieldStatus, fieldStatusDom } from "../lib/field-status";
+import { canTakeFocus, firstFocusable, rememberFocus, wrapTabTarget, type FocusReturn } from "../lib/focus-return";
+import { setRadioDisabled, wireRadioGroup, type RadioGroup } from "../lib/radio-group";
 import { SessionEndSave } from "../lib/session-end";
 import { StartDownloads, startDownloadsView, type StartItemRequest } from "../lib/start-downloads";
 import { correctionsToText, parseCorrectionsText } from "../lib/corrections";
-import { downloadErrorText } from "../lib/download-error";
+import { downloadErrorDetails, downloadErrorText } from "../lib/download-error";
 import { showGpuReminder } from "../lib/gpu-reminder";
 import { sayAgainPhrase, voiceColor, voiceName } from "../lib/speaker";
 import {
@@ -271,12 +317,14 @@ import type {
   AsrModel,
   BridgeStatus,
   DeviceInfo,
+  DownloadKind,
   DownloadProgressEvent,
   EngineState,
   GlossaryEntry,
   HardwareReport,
   LanguageInfo,
   LanguagePreview,
+  LoadProgress,
   LicenseFolder,
   MetricsEvent,
   Mode,
@@ -289,13 +337,67 @@ import type {
   Settings,
   ShortcutAction,
 } from "../lib/types";
-import { autoDismiss } from "../lib/auto-dismiss";
+import { busyButton, isAriaDisabled } from "../lib/busy-button";
+import { watchLineStart } from "../lib/line-start";
+import {
+  NOTICE_KEYS,
+  downloadDoneNotice,
+  downloadFailedKey,
+  downloadFailedNotice,
+  engineFailedNotice,
+  engineInterruptedNotice,
+  engineLogNotice,
+  failureNotice,
+  gpuReminderNotice,
+  offerNotice,
+  savedFileNotice,
+  sessionErrorNotice,
+  updateDownloadingNotice,
+  updateFailedNotice,
+  updateInstalledNotice,
+  updateOfferNotice,
+  updateProgressText,
+} from "../lib/notice-catalog";
+import {
+  NoticeStore,
+  msg,
+  raw,
+  resolveText,
+  type NoticeAction,
+  type NoticeInput,
+  type NoticeText,
+} from "../lib/notices";
+import { deviceMenuView, modeNoteText, railSummary, scrollHints, sessionInfoPreview } from "../lib/rail";
+import { readyChecklist, type ChecklistAction, type ChecklistRow } from "../lib/ready-checklist";
+import { platformOf, shortcutNoteView } from "../lib/shortcuts";
+import { ClearUndo, mergeLogs } from "../lib/transcript-clear";
+import { NewLinesTracker, nearBottom, panelAlign, showsLanguageTags } from "../lib/transcript-view";
+import {
+  interruptedByBridge,
+  interruptedByStatus,
+  overlayStatus,
+  restartedMidSession,
+  type OverlayStatus,
+} from "../lib/session-health";
+import { SessionStatusSeen, runSessionStart } from "../lib/session-start";
 import { SettingsRevision } from "../lib/settings-revision";
-import { updateNotesBlocks, type NotesBlock } from "../lib/update-notes";
+import {
+  startNoteView,
+  startReadiness,
+  type StartNoteAction,
+  type StartReadiness,
+} from "../lib/start-readiness";
+import { updateNotesBlocks } from "../lib/update-notes";
+import { NoticeBar } from "./notice-bar";
 import { asCommandError } from "../lib/validate";
 import { checkForUpdate, type UpdateUi } from "./updater";
 
 const TRANSCRIPT_MAX_LINES = 300;
+/**
+ * This computer's platform: how the shortcut note writes the keys (Ctrl+Alt or ⌃⌥, lib/shortcuts.ts)
+ * and which firewall question the rail prepares the user for (R8).
+ */
+const PLATFORM = platformOf(navigator.userAgent);
 /** Pause after the last keystroke before asking the engine to check the combination. */
 const CHECK_DEBOUNCE_MS = 350;
 const GPU_RUNTIME_ID = "gpu-runtime";
@@ -335,8 +437,8 @@ interface State {
   closedOffers: Set<string>;
   /** The GPU acceleration reminder was closed during this launch (lib/gpu-reminder.ts). */
   gpuReminderClosed: boolean;
-  /** Models the missing-models notice is about (null when it is not shown). */
-  missing: MissingModel[] | null;
+  /** What the first run chose ("已依這台電腦套用…"), shown under the ready-to-start checklist; null otherwise. */
+  firstRunSummary: NoticeText | null;
   /** Interface language preference shown in the settings page menu. */
   uiLocale: UiLocalePreference;
   /** A language chosen while the engine was not ready; saved once it is. */
@@ -414,8 +516,15 @@ interface State {
   pairDialog: PairDialog | null;
   /** The paired entry whose removal is being confirmed (`role:spki`). */
   confirmUnpair: string | null;
-  /** 重建這台電腦的身分: false, asking to confirm, or the reset in flight. */
+  /** 重設配對: false, asking to confirm, or the reset in flight. */
   identityReset: "idle" | "confirm" | "busy";
+  /** 恢復預設外觀 is asking to confirm / being applied. */
+  appearanceConfirm: boolean;
+  appearanceBusy: boolean;
+  /** 術語表「還原」 is asking to confirm (S13). */
+  glossaryResetConfirm: boolean;
+  /** The role the 「多台電腦一起用」 section was last opened for (it opens when the role stops being local). */
+  multiRole: ComputeRole | null;
   /** Round trip to the compute host from the latest `metrics` of a remote session. */
   rttMs: number | null;
   /** The running session's computing load (lib/load.ts; the compute host's on a remote session). */
@@ -434,6 +543,40 @@ interface State {
   serving: ServingState;
   /** The running remote session lost its link and is reconnecting (the mode bar's dot). */
   reconnecting: boolean;
+  /** The last loading step of the starting session (`status loading` data, T2); null otherwise. */
+  loadProgress: LoadProgress | null;
+  /** The last session's subtitles stopped without the user (T4; lib/session-health.ts); cleared by the next start. */
+  interrupted: boolean;
+  /** What a download, cancel or delete did, said in that model's own row of the models page (M2, M15). */
+  rowNotes: Map<string, RowNote>;
+  /** Ollama pulls started from the models page or the combination (`download_progress` kind translation), by model. */
+  translationPulls: Map<string, DownloadProgressEvent>;
+  /** A translation model's own line (pull failed, not Ollama), by model. */
+  translationNotes: Map<string, RowNote>;
+  /** The compute host's last report, kept (locked, 「上次的資訊」) while it cannot be reached (M12). */
+  lastHost: HostInfo | null;
+  /** The first card on a new Mac (lib/perf.ts), waiting for 「使用建議組合」; null when not shown. */
+  perfCard: HardwareReport | null;
+  /** 「套用建議組合」 is in flight. */
+  applyingRecommendation: boolean;
+  /** What the last 套用建議組合 replaced, for 復原 (M5); null when there is nothing to undo. */
+  recUndo: { patch: Record<string, unknown>; text: NoticeText } | null;
+  /** 復原 just put the previous combination back (said under the card until the next 套用). */
+  recUndone: boolean;
+  /** The custom combination is open (「自己選…」, or it has edits). */
+  comboOpen: boolean;
+  /** Downloads whose 取消 was pressed and not yet reported back (`kind:model`). */
+  cancelling: Set<string>;
+  /** The combination was just applied: say which chosen translation model still needs downloading (M9). */
+  comboShowMissing: boolean;
+}
+
+/** One line in a row of the models page: what just happened to that model. */
+interface RowNote {
+  text: NoticeText;
+  tone: "ok" | "bad";
+  /** The engine's own words, under 「詳細資料」. */
+  details: string | null;
 }
 
 /** The second "yes" a 超出負荷 choice needs (lib/host-models.ts). */
@@ -448,6 +591,8 @@ interface HostInfoState {
   host: HostInfo | null;
   /** `error`: why, in plain words. */
   error: string | null;
+  /** `error`: the engine's code (`remote_not_paired` keeps 開始 waiting for pairing, lib/start-readiness.ts). */
+  code: string | null;
 }
 
 /** One table row; `id` keeps the row's elements when others are added or removed. */
@@ -503,7 +648,7 @@ const state: State = {
   preview: null,
   closedOffers: new Set(),
   gpuReminderClosed: false,
-  missing: null,
+  firstRunSummary: null,
   uiLocale: "system",
   uiLocaleUnsaved: false,
   languages: null,
@@ -545,28 +690,70 @@ const state: State = {
   pairDialog: null,
   confirmUnpair: null,
   identityReset: "idle",
+  appearanceConfirm: false,
+  appearanceBusy: false,
+  glossaryResetConfirm: false,
+  multiRole: null,
   rttMs: null,
   load: emptyLoad(),
-  hostInfo: { status: "idle", host: null, error: null },
+  hostInfo: { status: "idle", host: null, error: null, code: null },
+  interrupted: false,
   hostConfirm: null,
   hostModelSaving: false,
   hostModelStatus: null,
   hostDownloads: new Map(),
   serving: emptyServing(),
   reconnecting: false,
+  loadProgress: null,
+  rowNotes: new Map(),
+  translationPulls: new Map(),
+  translationNotes: new Map(),
+  lastHost: null,
+  perfCard: null,
+  applyingRecommendation: false,
+  recUndo: null,
+  recUndone: false,
+  comboOpen: false,
+  cancelling: new Set(),
+  comboShowMissing: false,
 };
+
+/** The load block's 「跟不上？看看怎麼改善」 (hardware.md 效能告知 ④), at most once a session. */
+const overStreak = new OverStreak();
 
 /** Last engine messages for "複製診斷資訊". */
 const recentLog = new RecentLog();
-const GUIDE_NOTICE = "translation-guide";
-/** An engine warning about the translation server; the guide replaces it when it appears. */
-const TRANSLATION_LOG_NOTICE = "engine-translation-log";
-const EXPORT_NOTICE = "export";
+/** Session state the engine reported, so the reply to session.start does not overwrite it (lib/session-start.ts). */
+const statusSeen = new SessionStatusSeen();
 
 const firstRunGate = new FirstRunGate();
 
+/** The rail's two radio groups (lib/radio-group.ts); set by wire(), re-synced by the renders that set aria-checked. */
+const radioGroups: { modes?: RadioGroup; compute?: RadioGroup } = {};
+
 const el = {
   modes: Array.from(document.querySelectorAll<HTMLButtonElement>(".mode")),
+  railScroll: byId("rail-scroll"),
+  railSummary: byId("rail-summary"),
+  railSummaryLines: byId("rail-summary-lines"),
+  railLocked: byId("rail-locked"),
+  computeFirewall: byId("compute-firewall"),
+  sessionInfoPreview: byId("session-info-preview"),
+  transcriptPage: byId("page-transcript"),
+  transcriptHeading: byId("transcript-heading"),
+  glossaryHint: byId("glossary-hint"),
+  shortcutSummary: byId("shortcut-summary"),
+  shortcutList: byId("shortcut-list"),
+  shortcutProblem: byId("shortcut-problem"),
+  transcriptCleared: byId("transcript-cleared"),
+  transcriptClearedText: byId("transcript-cleared-text"),
+  transcriptUndo: byId<HTMLButtonElement>("transcript-undo"),
+  emptyTitle: byId("empty-title"),
+  emptyBody: byId("empty-body"),
+  emptyProgress: byId<HTMLProgressElement>("empty-progress"),
+  readyList: byId("ready-list"),
+  readyFirstRun: byId("ready-first-run"),
+  newLines: byId<HTMLButtonElement>("transcript-new-lines"),
   modeNotes: {
     media: document.querySelector<HTMLElement>('[data-mode-note="media"]'),
     interpret: document.querySelector<HTMLElement>('[data-mode-note="interpret"]'),
@@ -575,6 +762,8 @@ const el = {
   deviceHint: byId("device-hint"),
   start: byId<HTMLButtonElement>("start"),
   startNote: byId("start-note"),
+  startNoteText: byId("start-note-text"),
+  startNoteAction: byId<HTMLButtonElement>("start-note-action"),
   modeBar: byId("mode-bar"),
   modeIcons: Array.from(document.querySelectorAll<SVGElement>(".mode-icon")),
   modeText: byId("mode-text"),
@@ -597,7 +786,6 @@ const el = {
   statusDot: byId("status-dot"),
   statusLabel: byId("status-label"),
   statusDetail: byId("status-detail"),
-  restart: byId<HTMLButtonElement>("restart-engine"),
   notices: byId("notices"),
   pages: {
     transcript: byId("page-transcript"),
@@ -606,6 +794,10 @@ const el = {
   } as Record<Page, HTMLElement>,
   transcript: byId<HTMLOListElement>("transcript"),
   transcriptEmpty: byId("transcript-empty"),
+  noAudio: byId("no-audio"),
+  noAudioBody: byId("no-audio-body"),
+  noAudioSource: byId<HTMLButtonElement>("no-audio-source"),
+  modelsSuggestions: byId("models-suggestions"),
   overlayVisible: byId<HTMLInputElement>("overlay-visible"),
   overlayClick: byId<HTMLInputElement>("overlay-click-through"),
   showTranslation: byId<HTMLInputElement>("show-translation"),
@@ -650,6 +842,7 @@ const el = {
   languagesSave: byId<HTMLButtonElement>("languages-save"),
   languagesStatus: byId("languages-status"),
   shortcutNote: byId("shortcut-note"),
+  content: document.querySelector<HTMLElement>(".content") ?? document.body,
   resetOverlay: byId<HTMLButtonElement>("reset-overlay"),
   oOrigScale: byId("o-orig-scale"),
   sessionInfo: byId<HTMLTextAreaElement>("session-info"),
@@ -658,8 +851,36 @@ const el = {
   clear: byId<HTMLButtonElement>("clear-transcript"),
   hardware: byId("hardware"),
   hardwareErrors: byId("hardware-errors"),
+  hwSummary: byId("hw-summary"),
+  perfMeasured: byId("perf-measured"),
   recommendation: byId("recommendation"),
+  currentList: byId("current-list"),
+  currentMatch: byId("current-match"),
+  applyRecommendation: byId<HTMLButtonElement>("apply-recommendation"),
+  chooseOwn: byId<HTMLButtonElement>("choose-own"),
+  recNote: byId("rec-note"),
+  recStatus: byId("rec-status"),
+  comboBlock: byId("combo-block"),
+  comboUnapplied: byId("combo-unapplied"),
+  comboAfter: byId("combo-after"),
+  gpuBlock: byId("gpu-block"),
   gpuRuntime: byId("gpu-runtime"),
+  trGuide: byId("tr-guide"),
+  perfCard: byId("perf-card"),
+  perfCardTitle: byId("perf-card-title"),
+  perfCardApply: byId<HTMLButtonElement>("perf-card-apply"),
+  perfCardPair: byId<HTMLButtonElement>("perf-card-pair"),
+  perfCardFacts: byId("perf-card-facts"),
+  perfCardCopy: byId<HTMLButtonElement>("perf-card-copy"),
+  perfCardStatus: byId("perf-card-status"),
+  perfConfirm: byId<HTMLDialogElement>("perf-confirm"),
+  perfConfirmModels: byId("perf-confirm-models"),
+  perfConfirmDontAsk: byId<HTMLInputElement>("perf-confirm-dont-ask"),
+  perfConfirmStart: byId<HTMLButtonElement>("perf-confirm-start"),
+  perfConfirmRecommended: byId<HTMLButtonElement>("perf-confirm-recommended"),
+  perfConfirmCancel: byId<HTMLButtonElement>("perf-confirm-cancel"),
+  loadHelp: byId<HTMLButtonElement>("load-help"),
+  aboutPreview: byId("about-preview"),
   asrModels: byId("asr-models"),
   modelsRefresh: byId<HTMLButtonElement>("models-refresh"),
   trSource: byId("tr-source"),
@@ -672,7 +893,27 @@ const el = {
   settingsForm: byId<HTMLFormElement>("settings-form"),
   settingsPath: byId("settings-path"),
   uiLocale: byId<HTMLSelectElement>("f-ui-locale"),
-  settingsStatus: byId("settings-status"),
+  settingsNav: byId("settings-nav"),
+  settingsAnnounce: byId("settings-announce"),
+  settingsMulti: byId<HTMLDetailsElement>("settings-multi"),
+  languagesUnapplied: byId("languages-unapplied"),
+  glossaryUnapplied: byId("glossary-unapplied"),
+  glossaryActions: byId("glossary-actions"),
+  appearanceReset: byId("appearance-reset"),
+  openSettingsFolder: byId<HTMLButtonElement>("open-settings-folder"),
+  aboutProtocol: byId("about-protocol"),
+  leaveDialog: byId<HTMLDialogElement>("leave-dialog"),
+  leaveText: byId("leave-text"),
+  leaveError: byId("leave-error"),
+  leaveApply: byId<HTMLButtonElement>("leave-apply"),
+  leaveDiscard: byId<HTMLButtonElement>("leave-discard"),
+  leaveStay: byId<HTMLButtonElement>("leave-stay"),
+  quitDialog: byId<HTMLDialogElement>("quit-dialog"),
+  quitTitle: byId("quit-title"),
+  quitText: byId("quit-text"),
+  quitItems: byId<HTMLUListElement>("quit-items"),
+  quitStay: byId<HTMLButtonElement>("quit-stay"),
+  quitClose: byId<HTMLButtonElement>("quit-close"),
   preview: byId("style-preview"),
   oFontSize: byId<HTMLOutputElement>("o-font-size"),
   oOpacity: byId<HTMLOutputElement>("o-opacity"),
@@ -748,8 +989,11 @@ const el = {
   serveIdentity: byId("serve-identity"),
   serveIdentityActions: byId("serve-identity-actions"),
   serveHost: byId<HTMLSelectElement>("f-serve-host"),
+  serveHostError: byId("serve-host-error"),
   servePort: byId<HTMLInputElement>("f-serve-port"),
   servePortError: byId("serve-port-error"),
+  servePairHelp: byId("serve-pair-help"),
+  serveTech: byId<HTMLDetailsElement>("serve-tech"),
   serveEnabled: byId<HTMLInputElement>("f-serve-enabled"),
   serveState: byId("serve-state"),
   servePairOpen: byId<HTMLButtonElement>("serve-pair-open"),
@@ -758,6 +1002,13 @@ const el = {
   pairDialog: byId<HTMLDialogElement>("pair-dialog"),
   pairTitle: byId("pair-title"),
   pairText: byId("pair-text"),
+  pairSteps: byId("pair-steps"),
+  pairAddress: byId("pair-address"),
+  pairHost: byId("pair-host"),
+  pairPort: byId("pair-port"),
+  pairCopyHost: byId<HTMLButtonElement>("pair-copy-host"),
+  pairCopyPort: byId<HTMLButtonElement>("pair-copy-port"),
+  pairCountdown: byId("pair-countdown"),
   pairDigits: byId("pair-digits"),
   pairDigitsForm: byId<HTMLFormElement>("pair-digits-form"),
   pairDigitsInput: byId<HTMLInputElement>("pair-digits-input"),
@@ -792,78 +1043,33 @@ function adoptSettings(settings: Settings, revision: number | null): Settings {
 
 // ---------------------------------------------------------------- notices
 
-interface NoticeAction {
-  label: string;
-  run: () => void;
-}
+/**
+ * Every notice of the main window (lib/notices.ts holds them as data, lib/notice-catalog.ts
+ * builds them, main/notice-bar.ts draws the bar, the 「模型」 dot and the models page card).
+ */
+const notices = new NoticeStore();
+const noticeBar = new NoticeBar(
+  notices,
+  {
+    bar: el.notices,
+    navItem: (page) => el.navItems.find((item) => item.dataset.page === page) ?? null,
+    card: (page) => (page === "models" ? el.modelsSuggestions : null),
+    heading: () => el.pages[state.page].querySelector<HTMLElement>("h1"),
+    closeText: () => ({ label: t("notice.close"), aria: t("notice.closeLabel") }),
+    detailsText: () => t("notice.details"),
+  },
+  () => ({ page: state.page, running: sessionActive() }),
+);
 
-interface NoticeOptions {
-  /** A keyed notice replaces the previous one with the same key (see `noticeFor`). */
-  key?: string;
-  /** Runs when the user closes the notice with 關閉. */
-  onClose?: () => void;
-  /** Extra content under the text (the update notes). */
-  detail?: Node;
-  /** A plain confirmation: closes itself after a few seconds (lib/auto-dismiss.ts). */
-  autoDismiss?: boolean;
-}
-
-/** Shows a dismissible message at the top of the content area; returns it. */
-function notify(
-  text: string,
-  tone: "info" | "bad" | "update" = "info",
-  actions: NoticeAction[] = [],
-  options: NoticeOptions = {},
-): HTMLElement {
-  for (const existing of Array.from(el.notices.children)) {
-    if (existing.getAttribute("data-text") === text) existing.remove();
-  }
-  if (options.key) noticeFor(options.key)?.remove();
-  const notice = h("div", { class: "notice", "data-tone": tone, "data-text": text, role: tone === "bad" ? "alert" : "status" });
-  if (options.key) notice.dataset.key = options.key;
-  // The text stays the notice's first <p>: progress updates find it with querySelector("p").
-  const body = options.detail ? h("div", { class: "notice-body" }, h("p", {}, text), options.detail) : h("p", {}, text);
-  const buttons = h("div", { class: "notice-actions" });
-  for (const action of actions) {
-    const b = h("button", { type: "button", class: "ghost" }, action.label);
-    b.addEventListener("click", action.run);
-    buttons.appendChild(b);
-  }
-  const close = h("button", { type: "button", class: "ghost", "aria-label": t("notice.closeLabel") }, t("notice.close"));
-  const timer = options.autoDismiss
-    ? autoDismiss({
-        isBeingRead: () => notice.isConnected && (notice.matches(":hover") || notice.contains(document.activeElement)),
-        dismiss: () => notice.remove(),
-      })
-    : undefined;
-  if (timer) {
-    // A full delay from the moment the reader lets go, not whatever is left of the current check.
-    notice.addEventListener("pointerleave", () => timer.restart());
-    notice.addEventListener("focusout", (e) => {
-      if (!(e.relatedTarget instanceof Node && notice.contains(e.relatedTarget))) timer.restart();
-    });
-  }
-  close.addEventListener("click", () => {
-    timer?.cancel();
-    notice.remove();
-    options.onClose?.();
-  });
-  buttons.appendChild(close);
-  replace(notice, body, buttons);
-  el.notices.prepend(notice);
-  while (el.notices.children.length > 3) el.notices.lastElementChild?.remove();
-  return notice;
-}
-
-/** The keyed notice currently shown, if any. */
-function noticeFor(key: string): HTMLElement | null {
-  return Array.from(el.notices.children).find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.key === key) ?? null;
-}
-
-/** Shows "<context>: <reason>"; `context` is a dictionary key such as `error.start`. */
+/** Shows "<context>: <reason>" as an error; `context` is a dictionary key such as `error.start`. */
 function reportError(context: StringKey, e: unknown, params?: Record<string, string>): void {
-  console.error(context, e);
-  notify(t("common.withReason", { context: t(context, params), reason: describeError(e) }), "bad");
+  console.error(context, describeError(e), e);
+  notices.add(failureNotice(context, () => describeError(e), params));
+}
+
+/** A one-line confirmation that closes by itself. */
+function confirmNotice(text: NoticeText, extra: Partial<NoticeInput> = {}): void {
+  notices.add({ kind: "confirm", text, ...extra });
 }
 
 function engineCode(e: unknown): string | null {
@@ -882,10 +1088,43 @@ function engineReady(): boolean {
 }
 
 /** Auto-save waits for the engine's "idle" (or 2 s) so a final sent after Stop is included. */
-const sessionEnd = new SessionEndSave(() => void autoSaveTranscript(), {
+const sessionEnd = new SessionEndSave(() => saveAtSessionEnd(), {
   set: (run, ms) => window.setTimeout(run, ms),
   clear: (handle) => window.clearTimeout(handle),
 });
+
+/**
+ * The end-of-session auto-save. Right after 「清除整份紀錄」 it waits until the
+ * clear can no longer be undone, so it never locks in the emptied log (T3).
+ */
+function saveAtSessionEnd(): void {
+  if (!clearUndo.deferSave(runAutoSave)) runAutoSave();
+  syncCloseGuard();
+}
+
+/** The session-end auto-save in progress, so closing the window can wait for it (item 4). */
+let autoSaveRun: Promise<void> = Promise.resolve();
+
+function runAutoSave(): void {
+  autoSaveRun = autoSaveTranscript();
+  syncCloseGuard();
+}
+
+/** How long quitting waits for the session-end auto-save before it goes anyway. */
+const CLOSE_SAVE_WAIT_MS = 5000;
+
+/**
+ * Quitting: a session-end save waiting out the 10 s undo window of 「清除整份紀錄」
+ * (or the 2 s for the last final) would be lost with the window. Nobody can press
+ * 復原 once the window is gone, so the clear is kept and the save runs now. The
+ * close guard (syncCloseGuard) is up while such a save waits, so the close
+ * request comes here instead of quitting at once.
+ */
+async function finishAutoSaveBeforeClosing(): Promise<void> {
+  sessionEnd.flush();
+  clearUndo.keepClear();
+  await Promise.race([autoSaveRun, new Promise((r) => window.setTimeout(r, CLOSE_SAVE_WAIT_MS))]);
+}
 
 /**
  * Every change of the session state goes through here, so the end of a
@@ -898,66 +1137,122 @@ function setSessionState(next: EngineState, fromEngine: boolean): void {
   state.sessionState = next;
   if (wasActive && !sessionActive()) sessionEnd.ended(fromEngine);
   else if (fromEngine && !sessionActive()) sessionEnd.engineIdle();
+  // A save waiting for the engine's idle: closing the window lets it run first (item 4).
+  syncCloseGuard();
   if (!sessionActive()) {
     // A remote session that ended cannot be reconnecting any more, and its round trip is history.
-    noticeFor(RECONNECT_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.reconnect);
     state.reconnecting = false;
     state.rttMs = null;
     state.load = emptyLoad();
+    // The 「跟不上？」 line belongs to the session that ended (hardware.md 效能告知 ④).
+    overStreak.reset();
+    el.loadHelp.hidden = true;
   }
+  // The engine saved this session's speed (speed.json): the models page's labels can say 實測 now.
+  if (wasActive && !sessionActive() && state.page === "models") void loadModels();
   state.metrics = metricsSessionState(state.metrics, next, state.sessionId);
   renderMetrics();
+  // Some notices wait while subtitles run (lib/notices.ts barNotices).
+  noticeBar.render();
+}
+
+/** 開始／停止 shows 「啟動中…」 or 「停止中…」 and keeps keyboard focus while busy (X-01, lib/busy-button.ts). */
+const startBusy = busyButton(el.start, { onIdle: () => renderStatus() });
+
+/** What 開始 can do now and why not (lib/start-readiness.ts). */
+function currentStartReadiness(): StartReadiness {
+  const c = computeSettings();
+  return startReadiness({
+    bridgePhase: state.bridge?.phase ?? null,
+    sessionActive: sessionActive(),
+    startFlowActive: startFlow.active,
+    compute: c,
+    // Another computer holds this one's GPU (compute-capacity.md 八): starting here would only fail.
+    servingOther: startBlocked(state.serving, state.remote?.server ?? null),
+    hostInfoCode: state.hostInfo.code,
+  });
+}
+
+/** The line under 開始: why it waits and, where it can be fixed here, the button that fixes it (R4/R5/T12). */
+function renderStartNote(readiness: StartReadiness): void {
+  const view = startNoteView(readiness, computeSettings());
+  el.startNote.hidden = view === null;
+  setIfChanged(el.startNoteText, "textContent", view?.text ?? "");
+  el.startNoteAction.hidden = view?.actionLabel == null;
+  setIfChanged(el.startNoteAction, "textContent", view?.actionLabel ?? "");
+  el.startNoteAction.dataset.action = readiness.action ?? "";
+}
+
+function runStartNoteAction(): void {
+  switch (el.startNoteAction.dataset.action as StartNoteAction | "") {
+    case "restart_engine":
+      void restartEngine();
+      break;
+    case "open_remote_settings":
+      void openRemoteSettings();
+      break;
+    case "pair":
+      void startClientPairing();
+      break;
+    case "":
+      break;
+  }
 }
 
 function renderStatus(): void {
-  const view = describeStatus(state.bridge, state.sessionState);
+  const view = describeStatus(state.bridge, state.sessionState, state.reconnecting);
   el.statusDot.dataset.tone = view.tone;
   el.statusLabel.textContent = view.label;
   const phase = state.bridge?.phase;
   const showDetail = phase === "failed" || phase === "restarting" || phase === "stopped";
   el.statusDetail.hidden = !(showDetail && state.bridge?.detail);
   el.statusDetail.textContent = showDetail ? (state.bridge?.detail ?? "") : "";
-  el.restart.hidden = !(phase === "failed" || phase === "stopped");
+  // 重新啟動引擎 is the start note's button (lib/start-readiness.ts engine_failed): one in the rail, not two.
 
   const ready = engineReady();
   // While models are downloaded for a start, the start happens by itself.
   const waiting = startFlow.active;
-  // Another computer holds this one's GPU (compute-capacity.md 八): starting here would only fail.
-  const lent = !sessionActive() && computeRole(computeSettings()) === "serve" && startBlocked(state.serving, state.remote?.server ?? null);
-  el.start.disabled = !ready || state.busy || waiting || lent;
-  el.startNote.hidden = !lent;
-  setIfChanged(el.startNote, "textContent", lent ? t("serve.startBlocked") : "");
-  el.start.dataset.state = state.busy || waiting ? "busy" : sessionActive() ? "running" : "idle";
-  el.start.textContent = sessionActive() ? t("start.stop") : t("start.start");
+  const readiness = currentStartReadiness();
+  // aria-disabled, never disabled: a disabled button drops keyboard focus to <body> (X-01). While busy,
+  // busyButton owns the text and aria-disabled; it calls renderStatus again when it lets go.
+  if (!startBusy.busy) {
+    setIfChanged(el.start, "textContent", sessionActive() ? t("start.stop") : t("start.start"));
+    if (readiness.canPress) el.start.removeAttribute("aria-disabled");
+    else el.start.setAttribute("aria-disabled", "true");
+  }
+  setIfChanged(el.start.dataset, "state", state.busy || waiting ? "busy" : sessionActive() ? "running" : "idle");
+  renderStartNote(readiness);
   for (const button of el.modes) {
     const mode = button.dataset.mode as Mode;
     button.setAttribute("aria-checked", String(mode === state.mode));
-    button.disabled = sessionActive() || state.busy;
+    // aria-disabled, not disabled: the focused choice keeps focus when a session starts (lib/radio-group.ts).
+    setRadioDisabled(button, sessionActive() || state.busy);
   }
+  radioGroups.modes?.sync();
   el.device.disabled = sessionActive() || state.busy || !ready;
   renderComputeRail();
+  renderSessionHealth();
+  renderTranscriptEmpty();
 
   const info = state.bridge?.info;
   el.aboutEngine.textContent = info
-    ? t(info.fake ? "about.engineFake" : "about.engine", { version: info.version, protocol: info.protocol_version })
+    ? t(info.fake ? "about.engineVersionFake" : "about.engineVersion", { version: info.version })
     : t("about.engineOffline");
+  el.aboutProtocol.textContent = info ? t("about.protocol", { protocol: info.protocol_version }) : "";
+  el.openSettingsFolder.disabled = !engineReady();
 }
 
 // ---------------------------------------------------------------- status bar metrics
 
-const METRICS_NOTICES: Readonly<Record<MetricsWarning, string>> = {
-  backlog: "metrics-backlog",
-  no_audio: "metrics-no-audio",
-  bgm: "metrics-bgm",
-};
-const METRICS_TEXT: Readonly<Record<MetricsWarning, StringKey>> = {
-  backlog: "metrics.backlog",
-  no_audio: "metrics.noAudio",
-  bgm: "metrics.bgm",
+/** Warnings shown as notices; "no sound" is told in the transcript itself (renderNoAudio). */
+const METRICS_NOTICES: Readonly<Record<Exclude<MetricsWarning, "no_audio">, { key: string; text: StringKey }>> = {
+  backlog: { key: "metrics-backlog", text: "metrics.backlog" },
+  bgm: { key: "metrics-bgm", text: "metrics.bgm" },
 };
 /**
- * Warnings whose notice was shown for the current occurrence. A notice pushed
- * out by newer ones (the list keeps three) is not re-added every second.
+ * Warnings whose notice was shown for the current occurrence, so one the user
+ * closed is not added again every second.
  */
 const shownMetricsWarnings = new Set<MetricsWarning>();
 let noAudioTimer: number | undefined;
@@ -968,6 +1263,7 @@ function onMetrics(ev: MetricsEvent): void {
     state.rttMs = ev.rtt_ms ?? null;
     state.load = applyLoad(state.load, ev);
     renderComputeRail();
+    renderLoadHelp();
   }
   renderMetrics();
 }
@@ -998,25 +1294,30 @@ function renderMetrics(): void {
   );
   setIfChanged(el.latency, "title", t("metrics.latencyHelp"));
 
-  for (const warning of ["backlog", "no_audio", "bgm"] as const) {
-    const key = METRICS_NOTICES[warning];
+  for (const warning of ["backlog", "bgm"] as const) {
+    const { key, text } = METRICS_NOTICES[warning];
     const show = view.warnings.includes(warning);
     if (!show) {
-      noticeFor(key)?.remove();
+      notices.removeByKey(key);
       shownMetricsWarnings.delete(warning);
       continue;
     }
     if (shownMetricsWarnings.has(warning)) continue;
     shownMetricsWarnings.add(warning);
-    const actions: NoticeAction[] =
-      warning === "backlog" ? [{ label: t("metrics.openModels"), run: () => showPage("models") }] : [];
-    notify(t(METRICS_TEXT[warning]), "info", actions, {
+    // A confirmation that waits to be read: it asks for a change, and it is shown while subtitles run.
+    notices.add({
+      kind: "confirm",
       key,
+      autoDismiss: false,
+      text: msg(text),
+      actions: warning === "backlog" ? [{ id: "models", label: msg("metrics.openModels"), run: () => void showPage("models") }] : [],
       onClose: () => {
         state.metrics = dismissMetricsWarning(state.metrics, warning);
       },
     });
   }
+  renderNoAudio(view.warnings.includes("no_audio") && !state.reconnecting);
+  renderSessionHealth();
 
   window.clearTimeout(noAudioTimer);
   const due = noAudioDueAt(state.metrics, now);
@@ -1024,45 +1325,118 @@ function renderMetrics(): void {
   renderLoad();
 }
 
+// ---------------------------------------------------------------- subtitles that stopped, no sound
+
+/** The subtitle window's status line as last sent, so it is sent only when it changes. */
+let sentOverlayStatus: OverlayStatus | null = null;
+/** Counts overlay_set_status calls: only the newest answer may update `state.overlay`. */
+let overlayStatusRequests = 0;
+
+/**
+ * The subtitle window's one-line status (loading, stopped, cannot keep up;
+ * lib/session-health.ts), pushed through Rust because only this window sees
+ * the engine's metrics.
+ */
+function renderSessionHealth(): void {
+  const status = overlayStatus({
+    sessionState: state.sessionState,
+    interrupted: state.interrupted,
+    behind: state.sessionState === "running" && state.metrics.backlogHigh,
+  });
+  if (status === sentOverlayStatus) return;
+  sentOverlayStatus = status;
+  void pushOverlayStatus(status);
+}
+
+async function pushOverlayStatus(status: OverlayStatus): Promise<void> {
+  const request = ++overlayStatusRequests;
+  try {
+    const snapshot = await api.overlaySetStatus(status);
+    if (request === overlayStatusRequests) state.overlay = snapshot;
+  } catch (e) {
+    // Only the subtitle window's status line is lost; a notice for it would repeat with every change.
+    console.error("overlay_set_status failed:", describeError(e), e);
+    recentLog.push("error", `overlay_set_status(${status}) failed: ${describeError(e)}`);
+    // Sent again by the next render (metrics arrive every second while subtitles run).
+    if (request === overlayStatusRequests) sentOverlayStatus = null;
+  }
+}
+
+/**
+ * Subtitles stopped without the user pressing 停止 (lib/session-health.ts): the
+ * transcript gets a 「— 字幕中斷 —」 row and the subtitle window says so; when
+ * the engine restarted itself (T4), an error notice offers 開始.
+ */
+function markInterrupted(restarted: boolean): void {
+  state.interrupted = true;
+  if (restarted) notices.add(engineInterruptedNotice(() => void startAgain()));
+  renderTranscript();
+  renderSessionHealth();
+}
+
+/** A new session starts: the previous interruption is history. */
+function forgetInterruption(): void {
+  notices.removeByKey(NOTICE_KEYS.engineInterrupted);
+  if (!state.interrupted) return;
+  state.interrupted = false;
+  renderTranscript();
+  renderSessionHealth();
+}
+
+/** 「開始」 in the T4 notice: starts when it can, otherwise shows 開始 and the line saying why it waits. */
+async function startAgain(): Promise<void> {
+  if (sessionActive() || isAriaDisabled(el.start)) {
+    el.start.focus();
+    return;
+  }
+  await toggleSession();
+}
+
+/** 「沒有聽到聲音」 in the transcript (lib/metrics.ts no_audio); it goes away by itself once there is sound. */
+function renderNoAudio(show: boolean): void {
+  // 即時口譯 listens to a microphone: 「確認影片正在播放」 would be the wrong advice there (N4).
+  setIfChanged(el.noAudioBody, "textContent", t(state.mode === "interpret" ? "noAudio.bodyMic" : "noAudio.body"));
+  if (el.noAudio.hidden === !show) return;
+  el.noAudio.hidden = !show;
+  // 「正在聆聽…」 gives way to 「沒有聽到聲音」 instead of saying the opposite next to it.
+  renderTranscriptEmpty();
+}
+
+/**
+ * 「換聲音來源」: the source is read when a session starts, so a running one
+ * (silent anyway) is stopped first; then the menu has focus.
+ */
+async function changeSoundSource(): Promise<void> {
+  if (sessionActive()) await toggleSession();
+  if (!el.device.disabled) el.device.focus();
+}
+
 function renderModeNotes(): void {
   const s = state.settings ?? DEFAULT_SETTINGS;
-  const original = !s.translation.enabled;
-  const target = languageName(s.target_language);
-  if (el.modeNotes.media) {
-    const auto = s.source_language === AUTO_LANGUAGE;
-    const source = auto ? t("language.auto") : languageName(s.source_language);
-    el.modeNotes.media.textContent = original
-      ? t("mode.media.noteOriginal", { source })
-      : auto
-        ? t("mode.media.noteAuto", { target })
-        : t("mode.media.note", { source, target });
-  }
-  if (el.modeNotes.interpret) {
-    const params = { own: target, partner: languageName(s.partner_language) };
-    el.modeNotes.interpret.textContent = original
-      ? t("mode.interpret.noteOriginal", params)
-      : t("mode.interpret.note", params);
-  }
+  if (el.modeNotes.media) el.modeNotes.media.textContent = modeNoteText("media", s);
+  if (el.modeNotes.interpret) el.modeNotes.interpret.textContent = modeNoteText("interpret", s);
+  // The checklist's language row says the same.
+  renderTranscriptEmpty();
 }
 
 function renderDevices(): void {
   const kind = state.mode === "media" ? "loopback" : "microphone";
   const list = state.devices.filter((d) => d.kind === kind);
   const selected = state.mode === "media" ? state.settings?.media_device_id : state.settings?.interpret_device_id;
-  const fallback = list.find((d) => d.is_default);
-  const options = [
-    h("option", { value: "" }, fallback ? t("device.defaultNamed", { name: fallback.name }) : t("device.systemDefault")),
-    ...list.map((d) => h("option", { value: d.id }, d.name)),
-  ];
+  // X-13: the default entry carries the device's own name; 「使用系統預設的裝置」 moved to the hint.
+  const view = deviceMenuView(state.mode, state.devices, selected);
+  const options = [h("option", { value: "" }, view.defaultLabel), ...list.map((d) => h("option", { value: d.id }, d.name))];
   replace(el.device, ...options);
   const known = list.some((d) => d.id === selected);
   el.device.value = selected && known ? selected : "";
-  el.deviceHint.textContent =
-    selected && !known
-      ? t("device.hint.missing")
-      : state.mode === "media"
-        ? t("device.hint.media")
-        : t("device.hint.interpret");
+  el.deviceHint.textContent = view.hint;
+  // The 171 px menu cuts long names off: the whole name on hover.
+  el.device.title = deviceName();
+}
+
+/** The sound source the menu shows (its option text). */
+function deviceName(): string {
+  return el.device.selectedOptions[0]?.textContent ?? "";
 }
 
 async function setMode(mode: Mode): Promise<void> {
@@ -1096,10 +1470,22 @@ async function setDevice(deviceId: string | null): Promise<void> {
 
 async function toggleSession(): Promise<void> {
   if (state.busy) return;
+  let stopping = sessionActive();
+  if (!stopping) {
+    // Before 啟動中… and before any download: a combination with a model measured too slow here asks
+    // first (hardware.md 效能告知 ③); a model never run here has no measurement and asks nothing.
+    if (!(await confirmSlowStart())) return;
+    // The question waited for an answer: a session may have started meanwhile (a shortcut, a notice's
+    // 開始). The answer was 「開始」, so a running session is left alone, never stopped.
+    stopping = sessionActive();
+    if (stopping) return;
+  }
+  if (state.busy) return;
   state.busy = true;
+  startBusy.start(t(stopping ? "start.stopping" : "start.starting"));
   renderStatus();
   try {
-    if (sessionActive()) {
+    if (stopping) {
       await api.sessionStop();
       setSessionState("idle", false);
     } else {
@@ -1116,10 +1502,12 @@ async function toggleSession(): Promise<void> {
       await startSession();
     }
   } catch (e) {
-    if (sessionActive()) reportError("error.stop", e);
+    if (stopping) reportError("error.stop", e);
     else reportStartError(e);
   } finally {
     state.busy = false;
+    // Re-renders through onIdle once the spinner has had its minimum time.
+    startBusy.stop();
     renderStatus();
   }
 }
@@ -1129,8 +1517,18 @@ async function toggleSession(): Promise<void> {
  * one (remote compute) is not "already running here": say who holds it.
  */
 function reportStartError(e: unknown): void {
-  if (engineCode(e) === "session_active" && state.remote?.server.peer) {
-    notify(t("remote.busyServing"), "bad", [{ label: t("compute.openSettings"), run: () => void openServeSettings() }]);
+  const code = engineCode(e);
+  // A permission the OS refused: the same sentence and 「打開系統設定」 as when the session reports it.
+  if (code === "screen_recording_permission_denied" || code === "microphone_permission_denied") {
+    notifyStatusError(code, null);
+    return;
+  }
+  if (code === "session_active" && state.remote?.server.peer) {
+    notices.add({
+      kind: "error",
+      text: msg("remote.busyServing"),
+      actions: [{ id: "serve-settings", label: msg("compute.openServeSettings"), run: () => void openServeSettings() }],
+    });
     return;
   }
   reportError("error.start", e);
@@ -1150,16 +1548,29 @@ function fillSessionInfo(settings: Settings): void {
   el.sessionInfo.value = settings.translation.session_info;
   // Open the block when there is something in it, so it is not forgotten between streams.
   if (settings.translation.session_info !== "") el.sessionInfoBlock.open = true;
+  renderSessionInfoPreview();
+}
+
+/** The closed 「本場資訊」 heading says what is in it: 「未填」 or its first words (R15). */
+function renderSessionInfoPreview(): void {
+  setIfChanged(el.sessionInfoPreview, "textContent", sessionInfoPreview(el.sessionInfo.value));
 }
 
 function onSessionInfoInput(): void {
+  renderSessionInfoPreview();
   sessionInfoDirty = true;
+  // Closing within the 800 ms would lose the text: quitting saves it first (lib/close-guard.ts).
+  syncCloseGuard();
   el.sessionInfoStatus.textContent = "";
   window.clearTimeout(sessionInfoTimer);
   sessionInfoTimer = window.setTimeout(() => void saveSessionInfo(), SESSION_INFO_SAVE_MS);
 }
 
-/** Saves the box now if it has unsaved text (also before a session starts, so it takes effect). */
+/**
+ * Saves the box now if it has unsaved text (also before a session starts, so it
+ * takes effect, and before quitting). A failure is reported and the text stays
+ * unsaved (`sessionInfoDirty`), so quitting lists it.
+ */
 async function saveSessionInfo(): Promise<void> {
   window.clearTimeout(sessionInfoTimer);
   if (!sessionInfoDirty || !engineReady()) return;
@@ -1169,6 +1580,7 @@ async function saveSessionInfo(): Promise<void> {
     adoptSettings(settings, revision);
     // Typed more while saving: keep the newer text and save again later.
     if (el.sessionInfo.value === value) sessionInfoDirty = false;
+    syncCloseGuard();
     el.sessionInfoStatus.textContent = sessionActive() ? t("rail.sessionInfoSavedNext") : t("rail.sessionInfoSaved");
   } catch (e) {
     reportError("error.saveSessionInfo", e);
@@ -1179,17 +1591,28 @@ async function saveSessionInfo(): Promise<void> {
 async function startSession(): Promise<void> {
   await saveSessionInfo();
   const deviceId = el.device.value === "" ? null : el.device.value;
-  // A previous session still waiting for its last final is saved before its log is reset.
+  // A previous session still waiting for its last final is saved before its log is reset; a clear that
+  // could still be undone is kept (its auto-save, if it waited, runs now with what is left).
   sessionEnd.flush();
-  const sessionId = await api.sessionStart(state.mode, deviceId);
-  state.sessionId = sessionId;
-  state.subtitles = emptySubtitles(sessionId);
-  state.exportLog = emptySubtitles(sessionId);
-  state.sessionStartedAt = new Date();
-  state.sessionMode = state.mode;
-  // Speaker labels are numbered afresh each session, so last session's names would be wrong.
-  if (state.speakerNames.length) void setSpeakerNames([]);
-  setSessionState("loading", false);
+  clearUndo.keepClear();
+  await runSessionStart({
+    request: () => api.sessionStart(state.mode, deviceId),
+    seen: statusSeen,
+    adopt: (sessionId, loading) => {
+      state.sessionId = sessionId;
+      // Subtitles of this session may have arrived before the reply (lib/session-start.ts): keep them.
+      if (state.subtitles.sessionId !== sessionId) state.subtitles = emptySubtitles(sessionId);
+      if (state.exportLog.sessionId !== sessionId) state.exportLog = emptySubtitles(sessionId);
+      state.sessionStartedAt = new Date();
+      state.sessionMode = state.mode;
+      forgetInterruption();
+      // Speaker labels are numbered afresh each session, so last session's names would be wrong.
+      if (state.speakerNames.length) void setSpeakerNames([]);
+      // Only when the engine has not reported this session yet: its `running` may already be here.
+      if (loading) setSessionState("loading", false);
+    },
+  });
+  renderStatus();
   renderTranscript();
   if (state.overlay && !state.overlay.visible) {
     await setOverlayVisible(true);
@@ -1227,7 +1650,7 @@ const startFlow = new StartDownloads({
     renderStartDownloads();
     renderStatus();
     renderTranslationGuide();
-    renderMissingNotice();
+    renderTranscriptEmpty();
   },
 });
 
@@ -1256,6 +1679,7 @@ function renderStartDownloads(): void {
   );
   el.startDownloadsMessage.textContent = view.message;
   el.startDownloadsRetry.hidden = !view.canRetry;
+  setIfChanged(el.startDownloadsRetry, "textContent", view.retryLabel);
   el.startDownloadsRetry.disabled = !engineReady();
   el.startDownloadsCancel.hidden = !view.canCancel;
 }
@@ -1263,6 +1687,8 @@ function renderStartDownloads(): void {
 // ---------------------------------------------------------------- transcript
 
 const lineElements = new Map<number, HTMLLIElement>();
+/** 「— 字幕中斷 —」 after the last line of a session that stopped without the user (T4). */
+const transcriptBreak = h("li", { class: "utt-break" });
 
 function showsTranslation(): boolean {
   return state.settings?.translation.enabled ?? true;
@@ -1286,7 +1712,9 @@ function updateLineElement(li: HTMLLIElement, line: SubtitleLine): void {
       target: languageName(line.targetLanguage),
     }),
   );
-  const [voice, orig, tr] = text.children as unknown as [HTMLButtonElement, HTMLElement, HTMLElement];
+  const [voice, orig, tr, partial] = text.children as unknown as [HTMLButtonElement, HTMLElement, HTMLElement, HTMLElement];
+  // X-15: the yellow edge and the grey tail are not read out; this is.
+  setIfChanged(partial, "textContent", line.isFinal ? "" : t("transcript.partial"));
   // Media mode speaker labels (speaker-labels.md): on every row, like the interpret chip; click to rename.
   const voiceText = line.voice === null ? "" : speakerName(line.voice);
   voice.hidden = line.voice === null;
@@ -1350,13 +1778,22 @@ function newLineElement(): HTMLLIElement {
       h("button", { type: "button", class: "utt-voice", hidden: true }),
       h("p", { class: "utt-orig", dir: "auto" }, h("span", { class: "utt-stable" }), h("span", { class: "utt-unstable" })),
       h("p", { class: "utt-tr", dir: "auto" }, h("span", { class: "utt-stable" }), h("span", { class: "utt-unstable" })),
+      h("span", { class: "visually-hidden" }),
     ),
   );
 }
 
+/** Rows that arrived while the user read further up (T8, lib/transcript-view.ts). */
+const newLines = new NewLinesTracker();
+
+/** The log follows new rows: the user is at the bottom (or was, when they left the page). */
+function followingTranscript(): boolean {
+  if (state.page !== "transcript") return pageScroll.transcript === undefined || pageScroll.transcript === "bottom";
+  return nearBottom(el.content);
+}
+
 function renderTranscript(): void {
-  const scroller = el.transcript.closest(".content");
-  const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80 : false;
+  const following = followingTranscript();
   const keep = new Set<number>();
   let previous: HTMLLIElement | null = null;
   for (const line of state.subtitles.lines) {
@@ -1381,10 +1818,284 @@ function renderTranscript(): void {
       lineElements.delete(id);
     }
   }
-  // In the serve role the 運算主機 panel takes the empty hint's place.
-  el.transcriptEmpty.hidden = state.subtitles.lines.length > 0 || computeRole(computeSettings()) === "serve";
-  if (nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
+  // T4: subtitles stopped without the user; the row stays at the end until the next session.
+  if (state.interrupted && state.subtitles.lines.length > 0) {
+    setIfChanged(transcriptBreak, "textContent", t("transcript.break"));
+    if (el.transcript.lastElementChild !== transcriptBreak) el.transcript.appendChild(transcriptBreak);
+  } else transcriptBreak.remove();
+  // T20: each row's language tag only when the log mixes languages.
+  el.transcript.classList.toggle("one-language", !showsLanguageTags(state.subtitles.lines));
+  // Once there are rows the sticky header drops its explanation, leaving more room for them (T8).
+  setIfChanged(el.transcriptPage.dataset, "hasLines", String(state.subtitles.lines.length > 0));
+  renderTranscriptEmpty();
+  if (following && state.page === "transcript") el.content.scrollTop = el.content.scrollHeight;
+  newLines.update(
+    state.subtitles.lines.map((l) => l.utteranceId),
+    following,
+  );
+  renderNewLines();
+  el.clear.disabled = state.subtitles.lines.length === 0 && state.exportLog.lines.length === 0;
   renderExport();
+}
+
+/** 「↓ 有 N 句新字幕」 while the user reads further up (T8). */
+function renderNewLines(): void {
+  const count = newLines.unseen;
+  el.newLines.hidden = count === 0;
+  if (count > 0) setIfChanged(el.newLines, "textContent", tp("transcript.newLines", count));
+}
+
+function jumpToNewest(): void {
+  // The button hides itself: keep the keyboard on the page (the sticky heading) instead of <body>.
+  if (document.activeElement === el.newLines) el.transcriptHeading.focus({ preventScroll: true });
+  el.content.scrollTop = el.content.scrollHeight;
+  newLines.caughtUp();
+  renderNewLines();
+}
+
+/**
+ * What the transcript area says without subtitles (T2, PLAN 修訂・新增): loading,
+ * listening, or before a session the ready-to-start checklist. In the serve
+ * role the 運算主機 panel takes its place; 「沒有聽到聲音」 replaces the
+ * listening line rather than repeating it.
+ */
+function renderTranscriptEmpty(): void {
+  const serving = computeRole(computeSettings()) === "serve";
+  const show = !serving && state.subtitles.lines.length === 0 && el.noAudio.hidden;
+  el.transcriptEmpty.hidden = !show;
+  if (!show) return;
+  const loading = state.sessionState === "loading";
+  const running = state.sessionState === "running";
+  renderLoadingProgress(loading);
+  if (loading || running) {
+    // N5: the compute host is gone: 「正在聆聽」 would not be true.
+    const title = loading ? loadingText(state.loadProgress) : state.reconnecting ? t("remote.reconnecting") : t("ready.listening");
+    setIfChanged(el.emptyTitle, "textContent", title);
+    setIfChanged(el.emptyBody, "textContent", t(running ? "ready.listeningBody" : "ready.loadingBody"));
+    el.emptyBody.hidden = running && state.reconnecting;
+    el.readyList.hidden = true;
+    el.readyFirstRun.hidden = true;
+    return;
+  }
+  setIfChanged(el.emptyTitle, "textContent", t("ready.title"));
+  el.emptyBody.hidden = true;
+  el.readyList.hidden = false;
+  renderReadyChecklist();
+  renderFirstRunSummary();
+}
+
+/**
+ * The bar under 「正在載入模型（1/2：即時字幕模型）…」 (T2): moving with each finished
+ * step; without a step yet it has no value (the browser shows it as working).
+ */
+function renderLoadingProgress(loading: boolean): void {
+  el.emptyProgress.hidden = !loading;
+  if (!loading) return;
+  const p = state.loadProgress;
+  if (p) {
+    el.emptyProgress.max = p.total;
+    el.emptyProgress.value = p.done;
+  } else {
+    el.emptyProgress.removeAttribute("value");
+  }
+}
+
+/** The checklist rows as last drawn, so a redraw with the same rows keeps the buttons (and focus). */
+let drawnChecklist = "";
+
+function renderReadyChecklist(): void {
+  if (el.readyList.hidden) return;
+  const rows = readyChecklist({
+    mode: state.mode,
+    settings: state.settings,
+    asrModels: state.models?.asr ?? null,
+    translationModels: state.models?.translation.models ?? null,
+    downloads: state.downloads,
+    server: state.models?.translation.server ?? state.hardware?.hardware.translation_server ?? null,
+    serverUnreachable: currentGuide() !== null,
+    hostInfoCode: state.hostInfo.code,
+    readiness: currentStartReadiness(),
+  });
+  const signature = JSON.stringify([getLocale(), engineReady(), rows]);
+  if (signature === drawnChecklist) return;
+  drawnChecklist = signature;
+  // A redraw (a download's progress, the row turning busy) replaces the buttons: the keyboard stays with the
+  // same button when it is still there, otherwise on the checklist's title, never on <body>.
+  const focused = document.activeElement;
+  const had = focused instanceof HTMLElement && el.readyList.contains(focused) ? focused.dataset.action : undefined;
+  const hadRow = had ? focused?.closest<HTMLElement>("li")?.dataset.id : undefined;
+  replace(el.readyList, ...rows.map(checklistRow));
+  if (had === undefined) return;
+  const again = el.readyList.querySelector<HTMLButtonElement>(`li[data-id="${hadRow}"] button[data-action="${had}"]`);
+  if (again && !again.disabled) again.focus();
+  else el.emptyTitle.focus();
+}
+
+const CHECKLIST_MARK: Readonly<Record<ChecklistRow["state"], string>> = {
+  done: "✓",
+  todo: "→",
+  busy: "…",
+  error: "✗",
+  off: "–",
+};
+
+/** The marks are aria-hidden: each row says its state in words for screen readers. */
+const CHECKLIST_STATE: Readonly<Record<ChecklistRow["state"], StringKey>> = {
+  done: "ready.state.done",
+  todo: "ready.state.todo",
+  busy: "ready.state.busy",
+  error: "ready.state.error",
+  off: "ready.state.off",
+};
+
+const CHECKLIST_LABEL: Readonly<Record<ChecklistAction, StringKey>> = {
+  change_languages: "ready.changeLanguages",
+  download_models: "ready.download",
+  use_local: "remote.useLocal",
+  refresh_host: "host.refresh",
+  install_ollama: "guide.install",
+  original_only: "guide.originalOnly",
+  start: "start.start",
+  restart_engine: "engine.restart",
+  open_remote_settings: "compute.goSettings",
+  pair: "start.action.pair",
+};
+
+function checklistRow(row: ChecklistRow): HTMLLIElement {
+  const buttons = row.actions.map((action) => {
+    const label = action === "download_models" && row.state === "error" ? t("common.redownload") : t(CHECKLIST_LABEL[action]);
+    const button = h(
+      "button",
+      { type: "button", class: action === "start" ? "primary" : "ghost", "data-action": action },
+      label,
+    );
+    // 開始 explains itself when it cannot start (startAgain); the others need the engine.
+    if (action !== "start" && action !== "restart_engine") button.disabled = !engineReady();
+    button.addEventListener("click", () => runChecklistAction(action));
+    return button;
+  });
+  return h(
+    "li",
+    { "data-id": row.id, "data-state": row.state },
+    h("span", { class: "ready-mark", "aria-hidden": "true" }, CHECKLIST_MARK[row.state]),
+    h(
+      "div",
+      { class: "ready-body" },
+      h("span", { class: "ready-text" }, h("span", { class: "visually-hidden" }, `${t(CHECKLIST_STATE[row.state])}: `), row.text),
+      row.detail ? h("span", { class: "ready-detail" }, row.detail) : null,
+      buttons.length ? h("div", { class: "ready-actions" }, ...buttons) : null,
+    ),
+  );
+}
+
+function runChecklistAction(action: ChecklistAction): void {
+  switch (action) {
+    case "change_languages":
+      void openLanguageSettings();
+      break;
+    case "download_models":
+      downloadMissingModels();
+      break;
+    case "use_local":
+      void setComputeRole("local");
+      break;
+    case "refresh_host":
+      void refreshHostInfo();
+      break;
+    case "install_ollama":
+      void openOllamaDownload();
+      break;
+    case "original_only":
+      void changeShowTranslation(false);
+      break;
+    case "start":
+      void startAgain();
+      break;
+    case "restart_engine":
+      void restartEngine();
+      break;
+    case "open_remote_settings":
+      void openRemoteSettings();
+      break;
+    case "pair":
+      void startClientPairing();
+      break;
+  }
+}
+
+/** What the first run chose, under the checklist instead of a notice on top of it (PLAN 修訂). */
+function renderFirstRunSummary(): void {
+  const summary = state.firstRunSummary;
+  el.readyFirstRun.hidden = summary === null;
+  if (!summary) return;
+  const text = resolveText(summary);
+  if (el.readyFirstRun.dataset.text === `${getLocale()}|${text}`) return;
+  el.readyFirstRun.dataset.text = `${getLocale()}|${text}`;
+  const review = h("button", { type: "button", class: "link-button" }, t("firstRun.review"));
+  review.addEventListener("click", () => void showPage("models"));
+  replace(el.readyFirstRun, text, review);
+}
+
+/** 「更改語言」: the settings page's language section. */
+async function openLanguageSettings(): Promise<void> {
+  await showPage("settings");
+  revealInPage(el.languagesForm);
+  el.langSelects.source.focus({ preventScroll: true });
+}
+
+/**
+ * Brings a section into view: opens every collapsed <details> around it
+ * first (the settings page folds some sections), then scrolls it to the top.
+ */
+function revealInPage(target: HTMLElement): void {
+  for (let d = target.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+  target.scrollIntoView({ block: "start" });
+}
+
+// ---------------------------------------------------------------- 清除整份紀錄 (T3)
+
+/** Undo of the last 「清除整份紀錄」 (lib/transcript-clear.ts). */
+const clearUndo = new ClearUndo(
+  {
+    set: (run, ms) => window.setTimeout(run, ms),
+    clear: (handle) => window.clearTimeout(handle),
+  },
+  () => renderCleared(),
+);
+
+function clearTranscript(): void {
+  if (state.subtitles.lines.length === 0 && state.exportLog.lines.length === 0) return;
+  clearUndo.start({ subtitles: state.subtitles, exportLog: state.exportLog });
+  state.subtitles = emptySubtitles(state.subtitles.sessionId);
+  // Export follows the log: what was cleared is not exported (or auto-saved) later, unless it is undone.
+  state.exportLog = emptySubtitles(state.exportLog.sessionId);
+  renderTranscript();
+  // The button may now be unavailable: the keyboard goes to 復原.
+  el.transcriptUndo.focus();
+}
+
+/** 「復原」: the cleared lines come back, merged with any that arrived since. */
+function undoClear(): void {
+  const cleared = clearUndo.undo();
+  if (!cleared) return;
+  state.subtitles = mergeLogs(cleared.subtitles, state.subtitles, TRANSCRIPT_MAX_LINES);
+  state.exportLog = mergeLogs(cleared.exportLog, state.exportLog, EXPORT_MAX_LINES);
+  renderTranscript();
+  el.clear.focus();
+  // A session that ended meanwhile saves the restored log now.
+  clearUndo.runDeferredSave();
+}
+
+function renderCleared(): void {
+  // Read before hiding: the browser may move focus away from a hidden button at any point after.
+  const hadFocus = document.activeElement === el.transcriptUndo;
+  el.transcriptCleared.hidden = !clearUndo.pending;
+  if (clearUndo.pending) {
+    setIfChanged(el.transcriptClearedText, "textContent", tp("ready.cleared", clearUndo.clearedLines));
+  } else if (hadFocus) {
+    // The window ran out under the keyboard: keep it on the page.
+    el.transcriptHeading.focus();
+  }
 }
 
 // ---------------------------------------------------------------- transcript export
@@ -1443,10 +2154,9 @@ async function saveTranscript(snap: TranscriptSnapshot, format: ExportFormat, co
   return api.transcriptSave(name, exportTranscript(snap.lines, format, content, nameOf));
 }
 
-function notifySaved(text: string): void {
-  notify(text, "info", [{ label: t("export.openFolder"), run: () => void openOutputFolder("transcripts") }], {
-    key: EXPORT_NOTICE,
-  });
+/** T14: a confirmation that closes by itself and names only the file (the folder is one click away). */
+function notifySaved(what: "export.saved" | "export.savedAuto" | "glossary.exported", path: string): void {
+  notices.add(savedFileNotice(what, path, () => void openOutputFolder("transcripts")));
 }
 
 async function exportAs(format: ExportFormat): Promise<void> {
@@ -1455,7 +2165,7 @@ async function exportAs(format: ExportFormat): Promise<void> {
   try {
     const path = await saveTranscript(transcriptSnapshot(), format, exportContent());
     el.exportMenu.open = false;
-    notifySaved(t("export.saved", { path }));
+    notifySaved("export.saved", path);
   } catch (e) {
     reportError("error.export", e);
   } finally {
@@ -1473,7 +2183,7 @@ async function autoSaveTranscript(): Promise<void> {
   try {
     const srt = await saveTranscript(snap, "srt", "both");
     await saveTranscript(snap, "txt", "both");
-    notifySaved(t("export.savedAuto", { path: srt }));
+    notifySaved("export.savedAuto", srt);
   } catch (e) {
     reportError("error.autoSave", e);
   }
@@ -1525,34 +2235,15 @@ function renderOverlay(): void {
   const o = state.overlay;
   el.overlayVisible.checked = o?.visible ?? false;
   el.overlayClick.checked = o?.click_through ?? false;
-  if (!o) {
-    el.shortcutNote.textContent = "";
-    return;
-  }
-  const label = (raw: string) => raw.replace("CommandOrControl", t("transcript.shortcutCtrl"));
-  const keys = label(o.shortcut);
-  const lines = [o.shortcut_registered ? t("transcript.shortcutOn", { keys }) : t("transcript.shortcutTaken", { keys })];
-  for (const s of o.shortcuts) {
-    if (s.action === "click_through") continue;
-    const text = SHORTCUT_TEXT[s.action];
-    const actionKeys = label(s.keys);
-    lines.push(
-      s.registered
-        ? t(text.on, { keys: actionKeys })
-        : t("transcript.shortcutActionTaken", { keys: actionKeys, action: t(text.action) }),
-    );
-  }
-  replace(el.shortcutNote, ...lines.flatMap((line, i) => (i === 0 ? [line] : [h("br"), line])));
+  // T6: one line, the full list folded, and every problem in one more line; keys as this platform writes them.
+  const view = shortcutNoteView(o, PLATFORM);
+  el.shortcutNote.hidden = view === null;
+  if (!view) return;
+  setIfChanged(el.shortcutSummary, "textContent", view.summary);
+  replace(el.shortcutList, ...view.items.map((item) => h("li", {}, item)));
+  el.shortcutProblem.hidden = view.problem === null;
+  setIfChanged(el.shortcutProblem, "textContent", view.problem ?? "");
 }
-
-/** How each shortcut (except click-through) is described under the transcript. */
-const SHORTCUT_TEXT: Readonly<Record<Exclude<ShortcutAction, "click_through">, { on: StringKey; action: StringKey }>> = {
-  toggle_translation: { on: "transcript.shortcutTranslation", action: "shortcut.toggleTranslation" },
-  clear_subtitles: { on: "transcript.shortcutClear", action: "shortcut.clearSubtitles" },
-  say_again: { on: "transcript.shortcutSayAgain", action: "shortcut.sayAgain" },
-  pause_subtitles: { on: "transcript.shortcutPause", action: "shortcut.pauseSubtitles" },
-  show_history: { on: "transcript.shortcutHistory", action: "shortcut.showHistory" },
-};
 
 /** A global shortcut handled here (Rust forwards it; see lib.rs `run_shortcut`). */
 function onShortcut(action: ShortcutAction): void {
@@ -1705,7 +2396,23 @@ function renderFuriganaBlock(): void {
   const lines = view.lines.map((line) => h("p", { class: "gpu-state" }, statusText(line)));
   const deletable = view.deletable;
   if (!deletable) {
-    replace(el.furiganaBlock, ...lines);
+    // M11: not a dead end — turning furigana on from here downloads the dictionary first.
+    const download = state.furiganaDownload;
+    let action: HTMLElement | null = null;
+    if (download?.state === "downloading") {
+      action = h(
+        "div",
+        { class: "progress" },
+        h("progress", { max: 100, value: percent(download.downloaded_bytes, download.total_bytes), "aria-label": t("furigana.progressLabel") }),
+        h("span", {}, progressText(download.downloaded_bytes, download.total_bytes)),
+      );
+    } else if (!dictionary.installed) {
+      const enable = h("button", { type: "button", class: "ghost" }, t("furigana.enableDownload", { size: formatBytes(dictionary.download_bytes) }));
+      enable.disabled = !engineReady() || state.furiganaBusy;
+      enable.addEventListener("click", () => void changeFurigana(true));
+      action = h("div", { class: "gpu-actions" }, enable);
+    }
+    replace(el.furiganaBlock, ...lines, action);
     return;
   }
   if (state.furiganaConfirmDelete && !deletable.enabled) state.furiganaConfirmDelete = false;
@@ -1805,6 +2512,7 @@ async function changeFurigana(enabled: boolean): Promise<void> {
     total_bytes: state.models?.furigana?.download_bytes ?? 0,
     state: "downloading",
     error: null,
+    code: null,
   };
   renderFurigana();
   try {
@@ -1824,13 +2532,17 @@ function onFuriganaDownload(p: DownloadProgressEvent): void {
   const next = afterFuriganaDownload(p, state.furiganaPendingEnable);
   if (p.state !== "downloading") state.furiganaPendingEnable = false;
   if (next === "failed") {
-    notify(t("furigana.downloadFailed", { error: p.error ?? t("common.unknownReason") }), "bad");
+    notices.add({
+      kind: "error",
+      text: msg("furigana.downloadFailed", { error: p.error ? { lazy: () => downloadErrorText(p.error, p.code) } : msg("common.unknownReason") }),
+      details: p.error ? raw(p.error) : undefined,
+    });
   }
   if (p.state === "done") {
     void refreshModels().then(async () => {
       if (next !== "enable") return;
       await setFurigana(true);
-      if (state.settings?.furigana.enabled) notify(t("furigana.ready"), "info", [], { autoDismiss: true });
+      if (state.settings?.furigana.enabled) confirmNotice(msg("furigana.ready"));
     });
   }
   renderFurigana();
@@ -1843,7 +2555,8 @@ async function deleteFuriganaDictionary(): Promise<void> {
   renderFuriganaBlock();
   try {
     const result = await api.modelsDelete(FURIGANA_DICTIONARY_ID);
-    notify(t("furigana.deleted", { size: formatBytes(result.freed_bytes) }), "info", [], { autoDismiss: true });
+    // M2/M15: the block on the models page says it too.
+    confirmNotice(msg("furigana.deleted", { size: formatBytes(result.freed_bytes) }), { hideOnPages: ["models"] });
   } catch (e) {
     reportError("error.deleteFurigana", e);
   } finally {
@@ -1920,7 +2633,8 @@ function commitVoiceRename(): void {
 function renderSpeakerSelect(): void {
   // Interpret mode already says who spoke ("You" / "Them"); the labels are for media mode only.
   el.speakersBlock.hidden = state.mode !== "media";
-  if (el.speakersSelect.options.length === 0) {
+  if (el.speakersSelect.options.length === 0 || el.speakersSelect.dataset.locale !== getLocale()) {
+    el.speakersSelect.dataset.locale = getLocale();
     replace(
       el.speakersSelect,
       ...SPEAKER_CHOICES.map((choice) =>
@@ -1949,7 +2663,9 @@ function renderSpeakerSelect(): void {
   el.speakersSelect.value = view.value;
   el.speakersSelect.disabled = view.disabled;
   const size = state.models?.speaker_model?.download_bytes ?? null;
-  setIfChanged(el.speakersHelp, "textContent", t("settings.speakersHelp", { size: formatBytes(size) }));
+  // R12: one line in the rail (data-i18n); the whole explanation on hover and for screen readers.
+  setIfChanged(el.speakersHelp, "title", t("settings.speakersHelp", { size: formatBytes(size) }));
+  setIfChanged(el.speakersSelect, "title", t("settings.speakersHelp", { size: formatBytes(size) }));
   if (!view.status) {
     replace(el.speakersStatus);
     el.speakersStatus.hidden = true;
@@ -1975,6 +2691,11 @@ function renderSpeakerBlock(): void {
     replace(el.speakerBlock, h("p", { class: "rail-hint" }, t("common.loading")));
     return;
   }
+  // M11: with another computer doing the work, it labels the speakers with its own model.
+  if (!needsLocalModels(computeSettings())) {
+    replace(el.speakerBlock, h("p", { class: "gpu-state" }, t("speakers.remoteBlock")));
+    return;
+  }
   const view = speakerBlockView(model, {
     downloading: state.speakerDownload?.state === "downloading",
     deleting: state.speakerDeleting,
@@ -1983,7 +2704,25 @@ function renderSpeakerBlock(): void {
   const lines = view.lines.map((line) => h("p", { class: "gpu-state" }, statusText(line)));
   const deletable = view.deletable;
   if (!deletable) {
-    replace(el.speakerBlock, ...lines);
+    // M11: the choice lives in the rail (media mode); this takes the user there.
+    const download = state.speakerDownload;
+    let action: HTMLElement | null = null;
+    if (download?.state === "downloading") {
+      action = h(
+        "div",
+        { class: "progress" },
+        h("progress", { max: 100, value: percent(download.downloaded_bytes, download.total_bytes), "aria-label": t("speakers.progressLabel") }),
+        h("span", {}, progressText(download.downloaded_bytes, download.total_bytes)),
+      );
+    } else if (!model.installed && state.mode === "media" && !sessionActive()) {
+      const choose = h("button", { type: "button", class: "ghost" }, t("speakers.chooseInRail"));
+      choose.addEventListener("click", () => {
+        el.speakersBlock.scrollIntoView({ block: "nearest" });
+        el.speakersSelect.focus();
+      });
+      action = h("div", { class: "gpu-actions" }, choose);
+    }
+    replace(el.speakerBlock, ...lines, action);
     return;
   }
   if (state.speakerConfirmDelete && !deletable.enabled) state.speakerConfirmDelete = false;
@@ -2059,6 +2798,7 @@ async function changeSpeakers(choice: SpeakerChoice): Promise<void> {
     total_bytes: state.models?.speaker_model?.download_bytes ?? 0,
     state: "downloading",
     error: null,
+    code: null,
   };
   renderSpeakers();
   try {
@@ -2079,13 +2819,17 @@ function onSpeakerDownload(p: DownloadProgressEvent): void {
   const next = afterSpeakerDownload(p, pending);
   if (p.state !== "downloading") state.speakersPending = null;
   if (next === "failed") {
-    notify(t("speakers.downloadFailed", { error: p.error ?? t("common.unknownReason") }), "bad");
+    notices.add({
+      kind: "error",
+      text: msg("speakers.downloadFailed", { error: p.error ? { lazy: () => downloadErrorText(p.error, p.code) } : msg("common.unknownReason") }),
+      details: p.error ? raw(p.error) : undefined,
+    });
   }
   if (p.state === "done") {
     void refreshModels().then(async () => {
       if (next !== "save" || pending === null) return;
       await saveSpeakers(pending);
-      if (state.settings?.speakers.enabled) notify(t("speakers.ready"), "info", [], { autoDismiss: true });
+      if (state.settings?.speakers.enabled) confirmNotice(msg("speakers.ready"));
     });
   }
   renderSpeakers();
@@ -2098,7 +2842,7 @@ async function deleteSpeakerModel(): Promise<void> {
   renderSpeakerBlock();
   try {
     const result = await api.modelsDelete(SPEAKER_MODEL_ID);
-    notify(t("speakers.deleted", { size: formatBytes(result.freed_bytes) }), "info", [], { autoDismiss: true });
+    confirmNotice(msg("speakers.deleted", { size: formatBytes(result.freed_bytes) }), { hideOnPages: ["models"] });
     // The engine turned speaker labels off with the model; read the saved settings back.
     const current = await api.settingsGet();
     adoptSettings(current.settings, current.revision);
@@ -2123,15 +2867,24 @@ function withNote(text: string, note: string): string {
   return t("common.parenthetical", { text, note });
 }
 
+/**
+ * 這台電腦 (M6): one plain line saying what the hardware means for recognition;
+ * the specs (driver, compute capability, the cuBLAS source) fold under 硬體資訊,
+ * and what this computer measured in real sessions follows (hardware.md 效能告知 ②).
+ */
 function renderHardware(): void {
   const hw = state.hardware;
+  renderMeasured();
   if (!hw) {
+    el.hwSummary.textContent = t("models.hw.detecting");
     replace(el.hardware, h("dt", {}, t("hw.status")), h("dd", {}, t("hw.detecting")));
     el.hardwareErrors.hidden = true;
     replace(el.recommendation, h("p", { class: "block-lede" }, t("rec.pending")));
+    renderCurrent();
     return;
   }
   const x = hw.hardware;
+  el.hwSummary.textContent = hardwareSummary(x, hw.recommendation);
   const cores =
     x.cpu.physical_cores && x.cpu.logical_cores
       ? t("hw.cores", { physical: x.cpu.physical_cores, logical: x.cpu.logical_cores })
@@ -2153,13 +2906,6 @@ function renderHardware(): void {
         )
       : t("hw.noNvidia");
   const cublasSource = CUBLAS_SOURCE[x.cublas.source ?? ""];
-  const cublas = !x.cublas.supported_platform
-    ? t("hw.cublasNotUsed")
-    : x.cublas.available
-      ? t("hw.cublasAvailable", {
-          source: cublasSource ? t(cublasSource) : (x.cublas.source ?? t("hw.cublasSourceUnknown")),
-        })
-      : t("hw.cublasMissing");
   const ts = x.translation_server;
   const server = !ts
     ? t("hw.serverNotDetected")
@@ -2181,6 +2927,24 @@ function renderHardware(): void {
             total: formatBytes(x.memory.total_bytes),
             available: formatBytes(x.memory.available_bytes),
           });
+  // 「GPU 加速元件：未安裝［下載］」 instead of a cuBLAS row (M6); the library's source stays as technical detail.
+  const runtime = state.models?.gpu_runtime ?? null;
+  const gpuRuntimeRow: (HTMLElement | null)[] = [];
+  if (x.cublas.supported_platform && x.gpus.length > 0 && !x.apple_silicon) {
+    const value = h(
+      "dd",
+      {},
+      x.cublas.available
+        ? withNote(t("hw.gpuRuntimeInstalled"), cublasSource ? t(cublasSource) : (x.cublas.source ?? t("hw.cublasSourceUnknown")))
+        : t("hw.gpuRuntimeMissing"),
+    );
+    if (!x.cublas.available && runtime?.supported) {
+      const get = h("button", { type: "button", class: "link-button" }, t("hw.gpuRuntimeGet"));
+      get.addEventListener("click", () => void openGpuRuntime());
+      value.append(" ", get);
+    }
+    gpuRuntimeRow.push(h("dt", {}, t("hw.gpuRuntime")), value);
+  }
   replace(
     el.hardware,
     h("dt", {}, t("hw.os")),
@@ -2191,14 +2955,24 @@ function renderHardware(): void {
     h("dd", {}, memory),
     h("dt", {}, t("hw.gpu")),
     h("dd", {}, gpus),
-    h("dt", {}, t("hw.cublas")),
-    h("dd", {}, cublas),
+    ...gpuRuntimeRow,
     h("dt", {}, t("hw.server")),
     h("dd", {}, server),
   );
   el.hardwareErrors.hidden = x.errors.length === 0;
   replace(el.hardwareErrors, ...x.errors.map((e) => h("li", { class: "warning" }, t("hw.incomplete", { error: e }))));
   renderRecommendation();
+  renderCurrent();
+}
+
+/** 實測速度: every (model, device, precision) this computer ran, or that nothing is measured yet. */
+function renderMeasured(): void {
+  const rows = measuredRows(state.hardware?.speed ?? []);
+  if (!rows.length) {
+    replace(el.perfMeasured, h("li", { class: "field-help" }, t("perf.models.empty")));
+    return;
+  }
+  replace(el.perfMeasured, ...rows.map((row) => h("li", { "data-tone": row.tone }, row.text)));
 }
 
 function describeChoice(c: AsrChoice): string {
@@ -2207,6 +2981,7 @@ function describeChoice(c: AsrChoice): string {
   return withNote(c.model, parts.join(t("common.clauseSeparator")));
 }
 
+/** 為什麼這樣建議？: the recommended combination in full (precision, threads) and the engine's reasons. */
 function renderRecommendation(): void {
   const rec = state.hardware?.recommendation;
   if (!rec) return;
@@ -2234,42 +3009,118 @@ function renderRecommendation(): void {
     { class: "notes" },
     ...rec.reasons.map((r) => h("li", {}, formatEngineMessage(r))),
     ...rec.warnings.map((w) => h("li", { class: "warning" }, formatEngineMessage(w))),
-    rec.gpu_runtime_missing ? h("li", {}, t("rec.gpuRuntimeMissing")) : null,
   );
-  const apply = h("button", { type: "button", class: "primary", id: "apply-recommendation" }, t("rec.apply"));
-  apply.disabled = !engineReady();
-  apply.addEventListener("click", () => void applyRecommendation(apply));
-  replace(
-    el.recommendation,
-    dl,
-    notes,
-    h(
-      "div",
-      { class: "form-actions" },
-      apply,
-      h("span", { class: "form-status" }, t("rec.applyNote")),
-    ),
-  );
+  replace(el.recommendation, notes, dl);
 }
 
-async function applyRecommendation(button: HTMLButtonElement | null): Promise<void> {
-  if (button) button.disabled = true;
+/**
+ * 目前使用 (M1): the models, translation and device in use, whether that is the
+ * recommendation (and if not, exactly what applying would change, M5), and
+ * the GPU component when it is all that keeps the graphics card idle.
+ */
+function renderCurrent(): void {
+  const s = state.settings;
+  if (!s) {
+    replace(el.currentList, h("dt", {}, t("models.current.loading")));
+    el.currentMatch.textContent = "";
+    return;
+  }
+  const rec = state.hardware?.recommendation ?? null;
+  replace(el.currentList, ...currentUseRows(s, rec).flatMap((row) => [h("dt", {}, row.label), h("dd", {}, row.value)]));
+  const preview = state.preview;
+  const changes = preview && preview.differs ? recommendationChanges(preview.patch, s, autoDevice()) : [];
+  const parts: (HTMLElement | string)[] = [];
+  // The suggestion cards right below say the same with their own buttons: not twice.
+  const offered = notices.byKey(NOTICE_KEYS.offer) !== null;
+  const gpuOffered = notices.byKey(NOTICE_KEYS.gpuReminder) !== null;
+  if (preview && !(changes.length && offered)) {
+    parts.push(changes.length ? t("models.current.differs", { changes: changesText(changes) }) : t("models.current.matches"));
+  }
+  if (
+    !gpuOffered &&
+    rec?.gpu_runtime_missing &&
+    showsGpuRuntime(state.hardware?.hardware ?? null, state.models?.gpu_runtime ?? null)
+  ) {
+    const go = h("button", { type: "button", class: "link-button" }, t("rec.gotoGpu"));
+    go.addEventListener("click", () => void openGpuRuntime());
+    parts.push(" ", t("rec.gpuRuntimeMissing"), " ", go);
+  }
+  replace(el.currentMatch, ...parts);
+  // The offer card has its own 套用: 「套用建議組合」 next to it would be the same button twice (M5).
+  // Not while it is busy or showing its result, so focus and 復原 stay where they are.
+  el.applyRecommendation.hidden = offered && !applyBusy.busy && !state.recUndo;
+  if (!applyBusy.busy) el.applyRecommendation.setAttribute("aria-disabled", String(!engineReady() || !rec));
+  renderRecStatus();
+}
+
+/** After 套用: what changed and 復原 (M5); after 復原, that it went back. */
+function renderRecStatus(): void {
+  const undo = state.recUndo;
+  if (!undo) {
+    replace(el.recStatus, state.recUndone ? t("rec.undone") : "");
+    return;
+  }
+  const button = h("button", { type: "button", class: "link-button" }, t("rec.undo"));
+  button.addEventListener("click", () => void undoRecommendation());
+  replace(el.recStatus, h("span", {}, resolveText(undo.text)), " ", button);
+}
+
+/** 「套用建議組合」 with its 套用中… state (M14), kept across redraws of the card. */
+const applyBusy = busyButton(el.applyRecommendation, { onIdle: () => renderCurrent() });
+
+async function applyRecommendation(): Promise<void> {
+  if (state.applyingRecommendation || !engineReady() || !state.hardware) return;
+  state.applyingRecommendation = true;
+  applyBusy.start(t("models.applying"));
+  const before = state.settings;
   try {
     const result = await api.applyRecommendation();
     showAppliedSettings(result, true);
     const r = result.recommendation;
-    notify(
-      t(sessionActive() ? "rec.appliedWhileRunning" : "rec.applied", {
-        fast: r.fast_asr.model,
-        final: r.final_asr.model,
-        device: deviceLabel(r.fast_asr.device),
-      }),
-    );
+    const device = r.fast_asr.device;
+    const text = msg(sessionActive() ? "rec.appliedWhileRunning" : "rec.applied", {
+      fast: r.fast_asr.model,
+      final: r.final_asr.model,
+      device: { lazy: () => deviceLabel(device) },
+    });
+    const patch = before ? undoPatch(result.applied, before) : null;
+    state.recUndone = false;
+    state.recUndo = patch ? { patch, text } : null;
+    renderRecStatus();
+    // On the models page the card says it (with 復原); elsewhere (the offer from another page) a confirmation does.
+    confirmNotice(text, {
+      hideOnPages: ["models"],
+      actions: patch ? [{ id: "undo", label: msg("rec.undo"), run: () => void undoRecommendation() }] : undefined,
+    });
     await offerMissingModels();
   } catch (e) {
     reportError("error.applyRecommendation", e);
   } finally {
-    if (button) button.disabled = !engineReady();
+    state.applyingRecommendation = false;
+    applyBusy.stop();
+  }
+}
+
+/** 復原: writes back what the last 套用建議組合 replaced. */
+async function undoRecommendation(): Promise<void> {
+  const undo = state.recUndo;
+  if (!undo || !engineReady()) return;
+  state.recUndo = null;
+  renderRecStatus();
+  try {
+    const { settings, revision } = await api.settingsSet(undo.patch);
+    state.recUndone = true;
+    const saved = adoptSettings(settings, revision);
+    forgetPreview();
+    fillCombo(saved, true);
+    renderModels();
+    renderCurrent();
+    void checkRecommendation();
+    void offerMissingModels();
+  } catch (e) {
+    state.recUndo = undo;
+    renderRecStatus();
+    reportError("error.undoRecommendation", e);
   }
 }
 
@@ -2291,19 +3142,168 @@ function showAppliedSettings(result: AppliedRecommendation, force: boolean): voi
   scheduleCheck(0);
 }
 
+/** 「自己選…」: opens the custom combination under the card and puts the keyboard in it (M1). */
+function openCustomCombination(): void {
+  state.comboOpen = true;
+  renderComboOpen();
+  revealInPage(el.comboBlock);
+  namedField(el.comboForm, "fast_model").focus({ preventScroll: true });
+}
+
+function renderComboOpen(): void {
+  const open = state.comboOpen || state.comboDirty;
+  el.comboBlock.hidden = !open;
+  el.chooseOwn.setAttribute("aria-expanded", String(open));
+  el.comboUnapplied.hidden = !state.comboDirty;
+}
+
+// ---------------------------------------------------------------- performance notice (docs/specs/hardware.md 效能告知)
+
+/** The first card on a new Mac: one conclusion, one button, the rest under 詳細 (①). */
+function renderPerfCard(): void {
+  const report = state.perfCard;
+  el.perfCard.hidden = report === null;
+  if (!report) return;
+  const rec = report.recommendation;
+  const reasons = [...rec.reasons, ...rec.warnings].map((m) => (typeof m === "string" ? {} : { code: m.code }));
+  el.perfCardTitle.textContent = verdictText(firstCardVerdict(reasons, rec.final_asr, report.speed));
+  const x = report.hardware;
+  const gb = x.memory.total_bytes === null ? null : Math.max(1, Math.round(x.memory.total_bytes / 1024 ** 3));
+  const chip = x.cpu.model ?? "Apple Silicon";
+  const chipLine =
+    gb === null
+      ? chip
+      : x.cpu.physical_cores && x.cpu.performance_cores
+        ? t("perf.card.chip", { chip, cores: x.cpu.physical_cores, performance: x.cpu.performance_cores, gb })
+        : t("perf.card.chipShort", { chip, gb });
+  const tagsOf = (id: string) => {
+    const model = state.models?.asr.find((m) => m.id === id);
+    if (!model) return null;
+    // speed.json is the final pass's: as the real-time model only, it is 還沒測過.
+    const speed = id === rec.final_asr.model ? model.speed : fastPathSpeed(model.speed);
+    return t("perf.card.modelTags", { model: id, tags: joinList(modelTags(model.fit, speed).map((tag) => tag.text)) });
+  };
+  const ids = [...new Set([rec.fast_asr.model, rec.final_asr.model])];
+  replace(
+    el.perfCardFacts,
+    h("li", {}, chipLine),
+    h("li", {}, t("perf.card.models", { fast: rec.fast_asr.model, final: rec.final_asr.model })),
+    ...ids.map((id) => tagsOf(id)).filter((line): line is string => line !== null).map((line) => h("li", {}, line)),
+    ...rec.warnings.map((w) => h("li", { class: "warning" }, formatEngineMessage(w))),
+    h("li", {}, t("perf.card.cpuOnly")),
+  );
+  if (!perfCardBusy.busy) el.perfCardApply.setAttribute("aria-disabled", String(!engineReady()));
+}
+
+const perfCardBusy = busyButton(el.perfCardApply, { onIdle: () => renderPerfCard() });
+
+/** 「使用建議組合」 on the first card: the first run's apply, only if nothing was saved meanwhile. */
+async function applyFromPerfCard(): Promise<void> {
+  const report = state.perfCard;
+  if (!report || isAriaDisabled(el.perfCardApply)) return;
+  perfCardBusy.start(t("perf.card.applying"));
+  try {
+    const result = await api.applyRecommendation(true);
+    if (result.applied !== null) {
+      showAppliedSettings(result, false);
+      state.firstRunSummary = { lazy: () => autoAppliedNotice(report.hardware, result.recommendation) };
+    }
+    state.perfCard = null;
+    renderPerfCard();
+    renderTranscriptEmpty();
+    await savePerfNoticeSeen();
+    await offerMissingModels();
+    await checkRecommendation();
+  } catch (e) {
+    reportError("error.applyRecommendation", e);
+  } finally {
+    perfCardBusy.stop();
+  }
+}
+
+/** `ui.performance_notice_seen`: the card is shown once (the app version that showed it). */
+async function savePerfNoticeSeen(): Promise<void> {
+  try {
+    const { settings, revision } = await api.settingsSet({ ui: { performance_notice_seen: state.appVersion ?? "seen" } });
+    adoptSettings(settings, revision);
+  } catch (e) {
+    reportError("error.saveDismissal", e);
+  }
+}
+
+type PerfConfirmChoice = "start" | "recommended" | "cancel";
+
+let perfConfirmAnswer: ((choice: PerfConfirmChoice) => void) | null = null;
+let perfConfirmFocus: FocusReturn | null = null;
+
+function answerPerfConfirm(choice: PerfConfirmChoice): void {
+  const answer = perfConfirmAnswer;
+  perfConfirmAnswer = null;
+  if (el.perfConfirm.open) el.perfConfirm.close();
+  perfConfirmFocus?.restore(el.perfConfirm);
+  perfConfirmFocus = null;
+  answer?.(choice);
+}
+
+/**
+ * Before 開始 on this computer (③): when the combination has a model this
+ * computer measured as 太慢, ask once — 仍要開始 or 改用建議組合; 「這個組合不要
+ * 再問」 remembers it. It never blocks. Resolves true to go on starting.
+ */
+async function confirmSlowStart(): Promise<boolean> {
+  // Already asking (the dialog is modal, but a notice's 開始 could still call in): not a second question.
+  if (perfConfirmAnswer !== null) return false;
+  const s = state.settings;
+  if (!s || !state.models || !needsLocalModels(s.compute)) return true;
+  const slow = slowModels(s.asr, state.models.asr);
+  const key = comboKey(s.asr);
+  if (!needsStartConfirm(slow, key, s.ui.performance_confirmed_combo)) return true;
+  replace(
+    el.perfConfirmModels,
+    ...slow.map((m) =>
+      h("li", {}, t("perf.confirm.measured", { path: t(m.path === "fast" ? "perf.path.fast" : "perf.path.final"), model: m.model })),
+    ),
+  );
+  el.perfConfirmDontAsk.checked = false;
+  perfConfirmFocus = rememberFocus(document, () => [el.start]);
+  el.perfConfirm.showModal();
+  // Like the other confirmations, the safe choice has focus (N6): Enter does not start a slow combination.
+  el.perfConfirmRecommended.focus();
+  const choice = await new Promise<PerfConfirmChoice>((resolve) => {
+    perfConfirmAnswer = resolve;
+  });
+  if (choice === "recommended") {
+    await applyRecommendation();
+    return false;
+  }
+  if (choice === "start" && el.perfConfirmDontAsk.checked) {
+    try {
+      const { settings, revision } = await api.settingsSet({ ui: { performance_confirmed_combo: key } });
+      adoptSettings(settings, revision);
+    } catch (e) {
+      // Starting matters more than remembering the answer: say it and go on.
+      reportError("error.saveDismissal", e);
+    }
+  }
+  return choice === "start";
+}
+
+/** ④: the load has been 跟不上 for a minute; one line under the load block, until the session ends. */
+function renderLoadHelp(): void {
+  const running = state.sessionState === "running";
+  if (running) overStreak.observe(loadView(state.load).level, Date.now());
+  el.loadHelp.hidden = !(running && overStreak.shown);
+}
+
 // ---------------------------------------------------------------- automatic recommendation
 
-const FIRST_RUN_NOTICE = "first-run";
-const OFFER_NOTICE = "recommendation-offer";
-const GPU_NOTICE = "gpu-reminder";
-const MISSING_NOTICE = "missing-models";
 const previews = new Latest();
 
 /** Saved settings changed: hide the offer and ignore previews still in flight. */
 function forgetPreview(): void {
   previews.invalidate();
   state.preview = null;
-  noticeFor(OFFER_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.offer);
 }
 
 /**
@@ -2313,7 +3313,7 @@ function forgetPreview(): void {
  */
 async function firstRunFlow(): Promise<void> {
   state.firstRunActive = true;
-  const reviewAction = { label: t("firstRun.review"), run: () => showPage("models") };
+  const reviewAction = { id: "review", label: msg("firstRun.review"), run: () => void showPage("models") };
   try {
     const outcome = await runFirstRun(
       {
@@ -2321,6 +3321,13 @@ async function firstRunFlow(): Promise<void> {
         apply: () => api.applyRecommendation(true),
         userChoseModels: () => state.userChoseModels,
         describe: describeError,
+        // A new Mac sees the first card before anything is applied; its button applies (lib/perf.ts).
+        defer: (report) =>
+          showsFirstCard({
+            isNew: true,
+            appleSilicon: report.hardware.apple_silicon,
+            seen: state.settings?.ui.performance_notice_seen ?? null,
+          }),
       },
       state.settings ?? DEFAULT_SETTINGS,
     );
@@ -2328,15 +3335,25 @@ async function firstRunFlow(): Promise<void> {
       case "applied":
         state.hardware = outcome.report;
         showAppliedSettings(outcome.applied, false);
-        notify(outcome.notice, "info", [reviewAction], { key: FIRST_RUN_NOTICE });
+        // Not a notice any more (PLAN 修訂・新增): the checklist says what is still needed, and this line
+        // under it what was chosen, in the current language (a lazy text, redrawn on a language switch).
+        state.firstRunSummary = outcome.notice;
         await offerMissingModels();
         break;
       case "kept_defaults":
         if (outcome.report) state.hardware = outcome.report;
         renderHardware();
-        notify(outcome.notice, "bad", [reviewAction], { key: FIRST_RUN_NOTICE });
+        notices.add({ kind: "error", key: NOTICE_KEYS.firstRun, text: outcome.notice, actions: [reviewAction] });
         // A timed-out apply may still have been written: show what is saved.
         await reloadSettings();
+        break;
+      case "deferred":
+        state.hardware = outcome.report;
+        state.perfCard = outcome.report;
+        renderHardware();
+        renderPerfCard();
+        // The card's 詳細 lists each recommended model's memory and speed labels from models.list.
+        void refreshModels().then(renderPerfCard);
         break;
       case "skipped":
         break;
@@ -2370,12 +3387,13 @@ async function checkRecommendation(): Promise<void> {
   try {
     preview = await api.previewRecommendation();
   } catch (e) {
-    console.error("settings.preview_recommendation failed:", e);
+    console.error("settings.preview_recommendation failed:", describeError(e), e);
     return;
   }
   if (!previews.isCurrent(token)) return;
   state.preview = preview;
   renderOffer();
+  renderCurrent();
 }
 
 /**
@@ -2396,18 +3414,20 @@ function renderGpuReminder(): void {
     closed: state.gpuReminderClosed,
   });
   if (!show) {
-    noticeFor(GPU_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.gpuReminder);
     return;
   }
-  if (noticeFor(GPU_NOTICE)) return;
-  notify(
-    t("gpuReminder.text"),
-    "update",
-    [
-      { label: t("gpuReminder.open"), run: () => void openGpuRuntime() },
-      { label: t("offer.dismiss"), run: () => void dismissGpuReminder() },
-    ],
-    { key: GPU_NOTICE, onClose: () => (state.gpuReminderClosed = true) },
+  if (notices.byKey(NOTICE_KEYS.gpuReminder)) return;
+  // A suggestion: the 「模型」 dot and the models page card show it, never the notice bar (PLAN 修訂・提醒).
+  notices.add(
+    gpuReminderNotice(
+      () => void openGpuRuntime(),
+      () => void dismissGpuReminder(),
+      () => {
+        state.gpuReminderClosed = true;
+        renderCurrent();
+      },
+    ),
   );
 }
 
@@ -2415,9 +3435,11 @@ function renderGpuReminder(): void {
 async function openGpuRuntime(): Promise<void> {
   const loaded = showPage("models");
   const reveal = () => {
-    // Centred: the notices stay pinned over the top of the page.
-    el.gpuRuntime.scrollIntoView({ block: "center" });
-    el.gpuRuntime.querySelector<HTMLInputElement>("#gpu-eula-consent")?.focus({ preventScroll: true });
+    // Centred: the block and its consent box are seen together, not cut at the top edge.
+    el.gpuBlock.scrollIntoView({ block: "center" });
+    const target =
+      el.gpuRuntime.querySelector<HTMLInputElement>("#gpu-eula-consent") ?? el.gpuRuntime.querySelector<HTMLElement>("button");
+    target?.focus({ preventScroll: true });
   };
   reveal();
   // The page grows while the models list and the recommendation load; show the block again after.
@@ -2428,7 +3450,8 @@ async function openGpuRuntime(): Promise<void> {
 /** "不要再提醒": saved in the settings' opaque `ui` object, so it holds across launches. */
 async function dismissGpuReminder(): Promise<void> {
   state.gpuReminderClosed = true;
-  noticeFor(GPU_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.gpuReminder);
+  renderCurrent();
   try {
     const { settings, revision } = await api.settingsSet({ ui: { gpu_reminder_dismissed: true } });
     adoptSettings(settings, revision);
@@ -2437,33 +3460,48 @@ async function dismissGpuReminder(): Promise<void> {
   }
 }
 
+/** The device 自動 uses on this computer now: the recommendation's (models-page.ts deviceText). */
+function autoDevice(): string | null {
+  return state.preview?.recommendation.final_asr.device ?? state.hardware?.recommendation.final_asr.device ?? null;
+}
+
 function renderOffer(): void {
   renderGpuReminder();
   const preview = state.preview;
   const dismissed = state.settings?.ui.dismissed_recommendations ?? [];
   const remote = !needsLocalModels(computeSettings());
-  if (!preview || !shouldOfferRecommendation(preview, dismissed, remote) || state.closedOffers.has(preview.fingerprint)) {
-    noticeFor(OFFER_NOTICE)?.remove();
+  const settings = state.settings;
+  // The first card on a new Mac already offers the recommendation (lib/perf.ts): not twice.
+  if (
+    state.perfCard !== null ||
+    !preview ||
+    !shouldOfferRecommendation(preview, dismissed, remote, settings, autoDevice()) ||
+    state.closedOffers.has(preview.fingerprint)
+  ) {
+    notices.removeByKey(NOTICE_KEYS.offer);
     return;
   }
   // Already showing this one: leave it where it is.
-  if (noticeFor(OFFER_NOTICE)?.dataset.fingerprint === preview.fingerprint) return;
-  const notice = notify(
-    offerText(preview),
-    "update",
-    [
-      { label: t("offer.apply"), run: () => void applyRecommendation(null) },
-      { label: t("offer.dismiss"), run: () => void dismissOffer(preview.fingerprint) },
-    ],
-    { key: OFFER_NOTICE, onClose: () => state.closedOffers.add(preview.fingerprint) },
+  if (notices.byKey(NOTICE_KEYS.offer)?.tag === preview.fingerprint) return;
+  notices.add(
+    offerNotice(
+      preview.fingerprint,
+      () => offerText(preview, settings),
+      () => void applyRecommendation(),
+      () => void dismissOffer(preview.fingerprint),
+      () => {
+        state.closedOffers.add(preview.fingerprint);
+        renderCurrent();
+      },
+    ),
   );
-  notice.dataset.fingerprint = preview.fingerprint;
 }
 
 /** "不要再提醒": remembered per recommendation in the settings' opaque `ui` object. */
 async function dismissOffer(fingerprint: string): Promise<void> {
-  noticeFor(OFFER_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.offer);
   state.closedOffers.add(fingerprint);
+  renderCurrent();
   const current = state.settings?.ui.dismissed_recommendations ?? [];
   try {
     const { settings, revision } = await api.settingsSet({ ui: { dismissed_recommendations: dismissedWith(current, fingerprint) } });
@@ -2480,11 +3518,8 @@ async function dismissOffer(fingerprint: string): Promise<void> {
  */
 async function offerMissingModels(): Promise<boolean> {
   if (!state.settings || !engineReady()) return false;
-  if (!needsLocalModels(state.settings.compute)) {
-    // Remote compute: the models are on the compute host, so none is missing here.
-    forgetMissingModels();
-    return false;
-  }
+  // Remote compute: the models are on the compute host, so none is missing here.
+  if (!needsLocalModels(state.settings.compute)) return false;
   try {
     state.models = await api.modelsList();
   } catch (e) {
@@ -2492,12 +3527,9 @@ async function offerMissingModels(): Promise<boolean> {
     return false;
   }
   renderModels();
-  const missing = missingModels(state.settings.asr, state.models.asr);
-  state.missing = missing.length ? missing : null;
-  // An earlier prompt may be about models no longer chosen.
-  if (!state.missing) noticeFor(MISSING_NOTICE)?.remove();
-  renderMissingNotice();
-  return missing.length > 0;
+  // The checklist's model row offers the download (lib/ready-checklist.ts), not a notice.
+  renderTranscriptEmpty();
+  return missingModels(state.settings.asr, state.models.asr).length > 0;
 }
 
 /**
@@ -2518,88 +3550,142 @@ async function downloadMissingThenStart(): Promise<boolean> {
   return items.length > 0;
 }
 
-/** The start panel showed the missing models' downloads when the notice was last rendered. */
-let missingInStartPanel = false;
-
-function renderMissingNotice(): void {
-  if (!state.missing) return;
-  const view = missingModelsView(state.missing, state.models?.asr ?? null, state.downloads);
-  const inPanel = missingShownByStartPanel(state.missing, (id) => startFlow.tracks("asr", id));
-  const mode = missingNoticeMode(view.state, inPanel, missingInStartPanel);
-  missingInStartPanel = inPanel;
-  if (mode !== "notice") {
-    // One progress display is enough: the start panel's (lib/recommend.ts missingNoticeMode).
-    noticeFor(MISSING_NOTICE)?.remove();
-    if (mode === "forget") state.missing = null;
-    return;
-  }
-  const shown = noticeFor(MISSING_NOTICE);
-  if (shown?.dataset.state === view.state) {
-    // Progress updates only change the text; keep the buttons (and focus) in place.
-    const p = shown.querySelector("p");
-    if (p) p.textContent = view.text;
-    // notify() matches duplicates by data-text; keep it in step with the text.
-    shown.dataset.text = view.text;
-    return;
-  }
-  const actions: NoticeAction[] = [];
-  if (view.state === "offer") actions.push({ label: t("missing.download"), run: downloadMissingModels });
-  if (view.state === "failed") actions.push({ label: t("common.redownload"), run: downloadMissingModels });
-  const notice = notify(view.text, view.state === "failed" ? "bad" : "update", actions, {
-    key: MISSING_NOTICE,
-    onClose: () => {
-      state.missing = null;
-    },
-  });
-  notice.dataset.state = view.state;
-  if (view.state === "done") state.missing = null;
-}
-
+/** The checklist's 「下載」: the chosen speech models that are not downloaded (and not on their way). */
 function downloadMissingModels(): void {
-  for (const m of state.missing ?? []) {
-    const known = state.models?.asr.find((x) => x.id === m.id);
-    if (known?.downloaded || state.downloads.get(m.id)?.state === "downloading") continue;
+  if (!state.settings || !state.models) return;
+  for (const m of missingModels(state.settings.asr, state.models.asr)) {
+    if (state.downloads.get(m.id)?.state === "downloading") continue;
     void downloadModel(m.id);
   }
-  renderMissingNotice();
+  renderTranscriptEmpty();
 }
 
 // ---------------------------------------------------------------- models page: GPU runtime
 
+/**
+ * Redraws `container` without dropping the keyboard focus: progress events
+ * rebuild the rows every fraction of a second, and a focused 取消 or 下載 must
+ * stay focused (the same control of the same row, by id or class).
+ */
+function keepFocusIn(container: HTMLElement, render: () => void): void {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) {
+    render();
+    return;
+  }
+  const row = active.closest<HTMLElement>("[data-model]")?.dataset.model ?? null;
+  const id = active.id || null;
+  const cls = Array.from(active.classList).find((c) => c !== "ghost" && c !== "primary" && c !== "link-button") ?? null;
+  render();
+  if (active.isConnected) return;
+  const scope = row ? container.querySelector<HTMLElement>(`[data-model="${CSS.escape(row)}"]`) : container;
+  const target =
+    (id ? document.getElementById(id) : null) ??
+    (cls ? scope?.querySelector<HTMLElement>(`.${CSS.escape(cls)}`) : null) ??
+    scope?.querySelector<HTMLElement>("button, input") ??
+    null;
+  target?.focus({ preventScroll: true });
+}
+
+/** The engine's words of a failure, folded under 「詳細資料」 (M3); null when it sent none. */
+function detailsOf(raw: string | null): HTMLElement | null {
+  const text = downloadErrorDetails(raw);
+  if (text === null) return null;
+  return h("details", { class: "error-details" }, h("summary", {}, t("notice.details")), h("p", { class: "url" }, text));
+}
+
+/** A row's or block's failed download: one plain sentence with the next step, the original under 詳細資料. */
+function downloadErrorLine(key: "gpu.failed" | "asr.downloadFailed", p: DownloadProgressEvent): HTMLElement {
+  const reason = downloadErrorText(p.error, p.code);
+  return h(
+    "div",
+    { class: "download-error" },
+    h("p", { class: "field-error" }, key === "gpu.failed" ? t(key, { reason }) : t(key, { error: reason })),
+    detailsOf(p.error),
+  );
+}
+
+/** The 取消 of a download in progress (shared by every download on this page, M8). */
+function cancelButton(model: string, kind: DownloadKind, label: string): HTMLButtonElement {
+  const key = `${kind}:${model}`;
+  const cancelling = state.cancelling.has(key);
+  const button = h(
+    "button",
+    { type: "button", class: "ghost cancel-download", "aria-label": label, "aria-disabled": String(cancelling), "aria-busy": String(cancelling) },
+    t("asr.cancel"),
+  );
+  button.addEventListener("click", () => {
+    if (isAriaDisabled(button)) return;
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
+    void cancelDownload(model, kind);
+  });
+  return button;
+}
+
+/** `models.cancel_download`; the download's last event (code `cancelled`) updates the row and ends 取消中. */
+async function cancelDownload(model: string, kind: DownloadKind): Promise<void> {
+  const key = `${kind}:${model}`;
+  state.cancelling.add(key);
+  try {
+    // false: it had just finished; its last event has arrived or is on its way.
+    if (!(await api.modelsCancelDownload(model, kind))) state.cancelling.delete(key);
+  } catch (e) {
+    state.cancelling.delete(key);
+    reportError("error.cancelDownload", e);
+  }
+}
+
+/**
+ * M4: the GPU acceleration component in plain words — what it does and its
+ * size, the NVIDIA license to agree to, why 下載 waits, a failure that keeps
+ * the agreement ticked, and while downloading what happens next and 取消. The
+ * package, version and license name fold under 技術細節. The block only shows
+ * where it applies (an NVIDIA card on Windows or Linux).
+ */
 function renderGpuRuntime(): void {
-  const rt = state.models?.gpu_runtime;
+  keepFocusIn(el.gpuRuntime, drawGpuRuntime);
+}
+
+function drawGpuRuntime(): void {
+  const rt = state.models?.gpu_runtime ?? null;
+  const hw = state.hardware?.hardware ?? null;
+  el.gpuBlock.hidden = state.models !== null && !showsGpuRuntime(hw, rt);
   if (!rt) {
     replace(el.gpuRuntime, h("p", { class: "gpu-state rail-hint" }, t("common.loading")));
     return;
   }
   if (!rt.supported) {
-    replace(
-      el.gpuRuntime,
-      h("p", { class: "gpu-state" }, t("gpu.unsupported")),
-    );
+    replace(el.gpuRuntime, h("p", { class: "gpu-state" }, t("gpu.unsupported")));
     return;
   }
+  const pkg = [rt.package ?? "nvidia-cublas-cu12", rt.version].filter(Boolean).join(" ");
+  const size = rt.download_bytes ? t("gpu.sizeApprox", { size: formatBytes(rt.download_bytes) }) : t("gpu.sizeUnknown");
+  const tech = (...extra: (HTMLElement | null)[]) =>
+    h(
+      "details",
+      { class: "advanced gpu-tech" },
+      h("summary", {}, t("gpu.tech")),
+      h("p", { class: "field-help" }, t("gpu.consentNotice", { package: pkg, size, license: rt.license ?? "NVIDIA CUDA EULA" })),
+      rt.license_url ? h("p", { class: "field-help url" }, rt.license_url) : null,
+      ...extra,
+    );
   const progress = state.downloads.get(rt.id);
   if (progress?.state === "downloading") {
-    const pct = percent(progress.downloaded_bytes, progress.total_bytes);
     const finishing = progress.total_bytes > 0 && progress.downloaded_bytes >= progress.total_bytes;
     replace(
       el.gpuRuntime,
+      h("p", { class: "gpu-state" }, t("gpu.downloadingNote")),
       h(
         "div",
         { class: "progress" },
-        h("progress", { max: 100, value: pct, "aria-label": t("gpu.progressLabel") }),
-        h(
-          "span",
-          {},
-          finishing
-            ? t("gpu.finishing")
-            : t("gpu.progress", {
-                percent: pct,
-                done: formatBytes(progress.downloaded_bytes),
-                total: formatBytes(progress.total_bytes),
-              }),
-        ),
+        h("progress", {
+          max: 100,
+          value: percent(progress.downloaded_bytes, progress.total_bytes),
+          "aria-label": t("gpu.progressLabel"),
+        }),
+        h("span", {}, finishing ? t("gpu.finishing") : progressText(progress.downloaded_bytes, progress.total_bytes)),
+        finishing ? null : cancelButton(rt.id, "gpu_runtime", t("gpu.cancel")),
       ),
     );
     return;
@@ -2608,42 +3694,52 @@ function renderGpuRuntime(): void {
     const what = [rt.package ?? "cuBLAS", rt.version].filter(Boolean).join(" ");
     replace(
       el.gpuRuntime,
-      h("p", { class: "gpu-state" }, rt.path ? t("gpu.installedAt", { what, path: rt.path }) : t("gpu.installed", { what })),
-      rt.cublas_available ? null : h("p", { class: "gpu-state warning" }, t("gpu.noCublas")),
+      h("p", { class: "gpu-state" }, rt.cublas_available ? t("gpu.installedPlain") : t("gpu.noCublas")),
+      tech(h("p", { class: "field-help url" }, rt.path ? t("gpu.installedAt", { what, path: rt.path }) : t("gpu.installed", { what }))),
     );
     return;
   }
 
-  const hw = state.hardware;
-  const size = rt.download_bytes ? t("gpu.sizeApprox", { size: formatBytes(rt.download_bytes) }) : t("gpu.sizeUnknown");
-  const pkg = [rt.package ?? "nvidia-cublas-cu12", rt.version].filter(Boolean).join(" ");
-  const situation = hw?.recommendation.gpu_runtime_missing
-    ? t("gpu.situationMissing")
-    : hw && hw.hardware.gpus.length === 0
-      ? t("gpu.situationNoGpu")
-      : null;
-  const licenseName = rt.license ?? "NVIDIA CUDA EULA";
   const read = h("button", { type: "button", class: "ghost" }, t("gpu.readLicense"));
   read.addEventListener("click", () => void openEula());
   const consent = h("input", { type: "checkbox", id: "gpu-eula-consent" });
   consent.checked = state.gpuLicenseAccepted;
-  const download = h("button", { type: "button", class: "primary" }, t("gpu.download"));
-  download.disabled = !state.gpuLicenseAccepted || !engineReady();
+  const failed = progress?.state === "error" && progress.code !== "cancelled";
+  const download = h(
+    "button",
+    { type: "button", class: "primary", id: "gpu-download", "aria-describedby": "gpu-download-why" },
+    failed ? t("common.redownload") : t("gpu.download"),
+  );
+  const why = h("p", { class: "field-help", id: "gpu-download-why" });
+  const sync = () => {
+    const blocked = gpuDownloadBlocked(state.gpuLicenseAccepted, engineReady());
+    download.setAttribute("aria-disabled", String(blocked !== null));
+    why.textContent = blocked === "consent" ? t("gpu.needConsent") : blocked === "engine" ? t("gpu.needEngine") : "";
+    why.hidden = blocked === null;
+  };
   consent.addEventListener("change", () => {
     state.gpuLicenseAccepted = consent.checked;
-    download.disabled = !consent.checked || !engineReady();
+    sync();
   });
-  download.addEventListener("click", () => void downloadGpuRuntime());
+  download.addEventListener("click", () => {
+    if (isAriaDisabled(download)) {
+      // Pressed while it waits: say so where the eye is, and take the user to the checkbox.
+      if (gpuDownloadBlocked(state.gpuLicenseAccepted, engineReady()) === "consent") consent.focus();
+      return;
+    }
+    void downloadGpuRuntime();
+  });
+  sync();
+  const note = state.rowNotes.get(rt.id);
   replace(
     el.gpuRuntime,
-    situation ? h("p", { class: "gpu-state" }, situation) : null,
-    h("p", { class: "gpu-state" }, t("gpu.consentNotice", { package: pkg, size, license: licenseName })),
-    rt.license_url ? h("p", { class: "gpu-state eula-url url" }, rt.license_url) : null,
-    progress?.state === "error"
-      ? h("p", { class: "field-error" }, t("gpu.lastFailed", { error: progress.error ?? t("common.unknownReason") }))
-      : null,
+    h("p", { class: "gpu-state" }, t("gpu.intro", { size })),
+    failed && progress ? downloadErrorLine("gpu.failed", progress) : null,
+    note ? h("p", { class: `row-note`, "data-tone": note.tone, role: "status" }, resolveText(note.text)) : null,
     h("label", { class: "consent", for: "gpu-eula-consent" }, consent, h("span", {}, t("gpu.agree"))),
     h("div", { class: "gpu-actions" }, download, canOpenLicenseUrl(rt.license_url) ? read : null),
+    why,
+    tech(),
   );
 }
 
@@ -2659,17 +3755,18 @@ async function downloadGpuRuntime(): Promise<void> {
   // The engine refuses without the flag too; this keeps the button honest.
   if (!state.gpuLicenseAccepted) return;
   const id = state.models?.gpu_runtime.id ?? GPU_RUNTIME_ID;
-  state.downloads.set(id, { model: id, kind: null, downloaded_bytes: 0, total_bytes: 0, state: "downloading", error: null });
-  // Agreement is per download: a later retry asks again.
-  state.gpuLicenseAccepted = false;
+  state.rowNotes.delete(id);
+  state.downloads.set(id, { model: id, kind: "gpu_runtime", downloaded_bytes: 0, total_bytes: 0, state: "downloading", error: null, code: null });
   renderGpuRuntime();
+  // Focus was on 下載, which the progress replaced: keep it in the block (on 取消).
+  el.gpuRuntime.querySelector<HTMLButtonElement>(".cancel-download")?.focus();
   try {
     await api.modelsDownload(id, true);
   } catch (e) {
     const code = engineCode(e);
     if (code === "download_in_progress") {
       // Already running (e.g. started before a page reload); progress events follow.
-      notify(describeError(e));
+      confirmNotice({ lazy: () => describeError(e) });
       return;
     }
     state.downloads.delete(id);
@@ -2679,17 +3776,37 @@ async function downloadGpuRuntime(): Promise<void> {
   }
 }
 
+/**
+ * A failed download's 「重新下載」 in the notice bar (N3). The GPU component needs the NVIDIA license accepted
+ * on the models page; without it the button takes the user there instead.
+ */
+function redownloadFromNotice(what: NoticeText, model: string): void {
+  notices.removeByKey(downloadFailedKey(what));
+  if (model !== GPU_RUNTIME_ID) {
+    void downloadModel(model);
+  } else if (state.gpuLicenseAccepted) {
+    void downloadGpuRuntime();
+  } else {
+    void openGpuRuntime();
+  }
+}
+
 /** The ASR layer will not retry CUDA in this engine process: restart it when safe. */
 function onGpuRuntimeInstalled(): void {
+  // The agreement was for this download; another one asks again.
+  state.gpuLicenseAccepted = false;
   const others = Array.from(state.downloads.values()).filter(
     (d) => d.state === "downloading" && d.model !== GPU_RUNTIME_ID,
   ).length;
   if (afterGpuRuntimeInstalled(sessionActive(), others) === "restart") {
-    notify(t("gpu.installedRestarting"));
+    confirmNotice(msg("gpu.installedRestarting"));
     void restartEngine();
     return;
   }
-  notify(t("gpu.installedBusy"), "update", [{ label: t("engine.restart"), run: () => void restartEngine() }]);
+  confirmNotice(msg("gpu.installedBusy"), {
+    autoDismiss: false,
+    actions: [{ id: "restart", label: msg("engine.restart"), run: () => void restartEngine() }],
+  });
   void loadModels();
 }
 
@@ -2719,23 +3836,43 @@ function downloadedCell(model: AsrModel): HTMLElement {
     const yes = h("button", { type: "button", class: "danger" }, t("asr.deleteYes"));
     yes.addEventListener("click", () => void deleteModel(model));
     const no = h("button", { type: "button", class: "ghost" }, t("asr.deleteNo"));
-    no.addEventListener("click", () => {
+    const cancel = () => {
       state.confirmDelete = null;
       renderModels();
-    });
-    wrap.append(
-      h("div", { class: "delete-confirm", role: "group" }, h("p", {}, deleteConfirmText(model, offer)), h("div", { class: "gpu-actions" }, yes, no)),
+      focusRow(model.id, ".delete-model");
+    };
+    no.addEventListener("click", cancel);
+    const box = h(
+      "div",
+      { class: "delete-confirm", role: "group" },
+      h("p", {}, deleteConfirmText(model, offer)),
+      h("div", { class: "gpu-actions" }, yes, no),
     );
+    // Esc answers 取消, like the other in-place confirmations (N7).
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      cancel();
+    });
+    wrap.append(box);
     return wrap;
   }
   const del = h(
     "button",
-    { type: "button", class: "ghost", title: offer.blocked ? deleteBlockedText(offer.blocked) : null },
+    {
+      type: "button",
+      class: "ghost delete-model",
+      title: offer.blocked ? deleteBlockedText(offer.blocked) : null,
+      "aria-label": t("asr.deleteLabel", { model: model.id }),
+    },
     offer.blocked === "deleting" ? t("asr.deleting") : t("asr.delete"),
   );
-  del.disabled = offer.blocked !== null;
+  // aria-disabled, not disabled: focus stays on it while 正在刪除 (X-01, M15).
+  del.setAttribute("aria-disabled", String(offer.blocked !== null));
   del.addEventListener("click", () => {
+    if (isAriaDisabled(del)) return;
     state.confirmDelete = model.id;
+    state.rowNotes.delete(model.id);
     renderModels();
     // Keyboard users land on the safe choice (only when it opens, not on every redraw).
     el.asrModels.querySelector<HTMLButtonElement>(".delete-confirm .ghost")?.focus();
@@ -2744,18 +3881,31 @@ function downloadedCell(model: AsrModel): HTMLElement {
   return wrap;
 }
 
-/** `models.delete` after the user confirmed; the list is reloaded either way. */
+/** Puts focus back on a row's control after the row was redrawn (M15); the table's heading if the row is gone. */
+function focusRow(id: string, selector: string): void {
+  const row = el.asrModels.querySelector<HTMLElement>(`tr[data-model="${CSS.escape(id)}"]`);
+  const target = row?.querySelector<HTMLElement>(selector) ?? row?.querySelector<HTMLElement>("button");
+  if (target) target.focus();
+  else el.pages.models.querySelector<HTMLElement>("h1")?.focus();
+}
+
+/** `models.delete` after the user confirmed; the list is reloaded either way and the row says how it went. */
 async function deleteModel(model: AsrModel): Promise<void> {
   state.confirmDelete = null;
   state.deleting.add(model.id);
   renderModels();
+  focusRow(model.id, ".delete-model");
   try {
     const result = await api.modelsDelete(model.id);
-    notify(t("asr.deleted", { model: result.model, size: formatBytes(result.freed_bytes) }), "info", [], { autoDismiss: true });
+    const size = formatBytes(result.freed_bytes);
+    // M2/M15: the row says it; elsewhere a confirmation does.
+    state.rowNotes.set(model.id, { text: msg("asr.deletedNow", { size }), tone: "ok", details: null });
+    confirmNotice(msg("asr.deleted", { model: result.model, size }), { hideOnPages: ["models"] });
   } catch (e) {
     // model_not_downloaded / model_in_use / unknown_model have their own sentences;
     // the reload below shows the list as the engine sees it now.
-    reportError("error.deleteModel", e, { model: model.id });
+    state.rowNotes.set(model.id, { text: msg("asr.failedNow", { reason: { lazy: () => describeError(e) } }), tone: "bad", details: null });
+    console.error("models.delete failed:", describeError(e), e);
   } finally {
     state.deleting.delete(model.id);
   }
@@ -2765,33 +3915,53 @@ async function deleteModel(model: AsrModel): Promise<void> {
     reportError("error.readModels", e);
   }
   renderModels();
-  renderMissingNotice();
+  renderTranscriptEmpty();
+  // M15: the row was rebuilt; its 下載 (or 刪除 when it failed) takes the focus back.
+  focusRow(model.id, ".download-model, .delete-model");
 }
 
 function downloadCell(model: AsrModel): HTMLElement {
   const progress = state.downloads.get(model.id);
+  const note = state.rowNotes.get(model.id);
+  const noteLine = note
+    ? h("p", { class: "row-note", "data-tone": note.tone, role: "status" }, resolveText(note.text))
+    : null;
   if (progress && progress.state === "downloading") {
-    const pct = percent(progress.downloaded_bytes, progress.total_bytes);
     return h(
       "div",
       { class: "progress" },
-      h("progress", { max: 100, value: pct, "aria-label": t("asr.progressLabel", { model: model.id }) }),
-      h("span", {}, t("asr.progress", { percent: pct, done: formatBytes(progress.downloaded_bytes) })),
+      h("progress", {
+        max: 100,
+        value: percent(progress.downloaded_bytes, progress.total_bytes),
+        "aria-label": t("asr.progressLabel", { model: model.id }),
+      }),
+      h("span", {}, progressText(progress.downloaded_bytes, progress.total_bytes)),
+      cancelButton(model.id, "asr", t("asr.cancelLabel", { model: model.id })),
     );
   }
-  if (model.downloaded) return downloadedCell(model);
-  const wrap = h("div", {});
-  if (progress?.state === "error") {
-    wrap.append(
-      h("p", { class: "field-error" }, t("asr.downloadFailed", { error: downloadErrorText(progress.error) })),
-    );
+  if (model.downloaded) {
+    const cell = downloadedCell(model);
+    if (noteLine) cell.prepend(noteLine);
+    return cell;
   }
+  const wrap = h("div", { class: "model-state" });
+  const failed = progress?.state === "error" && progress.code !== "cancelled";
+  if (failed && progress) wrap.append(downloadErrorLine("asr.downloadFailed", progress));
+  else if (noteLine) wrap.append(noteLine);
   const button = h(
     "button",
-    { type: "button", class: "ghost" },
-    progress?.state === "error" ? t("common.redownload") : t("asr.download"),
+    {
+      type: "button",
+      class: "ghost download-model",
+      "aria-label": t(failed ? "asr.redownloadLabel" : "asr.downloadLabel", { model: model.id }),
+    },
+    failed ? t("common.redownload") : t("asr.download"),
   );
-  button.addEventListener("click", () => void downloadModel(model.id));
+  button.setAttribute("aria-disabled", String(!engineReady()));
+  button.addEventListener("click", () => {
+    if (isAriaDisabled(button)) return;
+    void downloadModel(model.id).then(() => focusRow(model.id, ".cancel-download, .download-model"));
+  });
   wrap.append(button);
   return wrap;
 }
@@ -2800,16 +3970,26 @@ function roleNames(roles: readonly string[]): string {
   return joinList(roles.map((r) => (r === "fast" ? t("role.fast") : t("role.final"))));
 }
 
-function memoryCell(cpu: number | null, gpu: number | null): string {
-  const parts = [
-    cpu === null ? null : t("asr.memoryCpu", { size: formatMiB(cpu) }),
-    gpu === null ? null : t("asr.memoryGpu", { size: formatMiB(gpu) }),
-  ];
-  const known = parts.filter((p): p is string => p !== null);
-  return known.length ? known.join(t("common.altSeparator")) : t("common.unknown");
+/**
+ * The memory and speed labels of a model on this computer (hardware.md 效能告知), plus why a chosen one is
+ * too slow. The measurement is the final pass's: a model chosen only for the real-time slot is 還沒測過.
+ */
+function fitCell(model: AsrModel, chosen: boolean, onlyFast: boolean): HTMLElement {
+  const speed = onlyFast ? fastPathSpeed(model.speed) : model.speed;
+  const tags = modelTags(model.fit, speed);
+  return h(
+    "div",
+    { class: "perf-tags" },
+    ...tags.map((tag) => h("span", { class: "perf-tag", "data-kind": tag.kind, "data-tone": tag.tone }, tag.text)),
+    chosen && speed?.measured && speed.speed_fit === "over"
+      ? h("p", { class: "field-help perf-over" }, t("perf.overReason", { model: model.id }))
+      : null,
+  );
 }
 
 function renderModels(): void {
+  // The checklist's model row reads the same list and the saved combination.
+  renderTranscriptEmpty();
   const m = state.models;
   const s = state.settings;
   renderModelsRemote();
@@ -2817,20 +3997,26 @@ function renderModels(): void {
   renderGpuReminder();
   renderFurigana();
   renderSpeakers();
+  renderComboOpen();
   if (!m) {
-    replace(el.asrModels, h("tr", {}, h("td", { colspan: 6 }, t("common.loading"))));
+    replace(el.asrModels, h("tr", {}, h("td", { colspan: 4 }, t("common.loading"))));
     renderTranslationPickers();
     return;
   }
-  replace(
+  keepFocusIn(el.asrModels, () => replace(
     el.asrModels,
     ...m.asr.map((model) => {
       const uses: string[] = [];
       if (s?.asr.fast_model === model.id) uses.push(t("role.fast"));
       if (s?.asr.final_model === model.id) uses.push(t("role.final"));
+      const about = [
+        asrDescription(model.id, model.speed_tier),
+        model.no_speech_reliable === false ? t("asr.noSpeech") : null,
+        t("asr.licenseNote", { license: model.license }),
+      ].filter((x): x is string => x !== null);
       return h(
         "tr",
-        {},
+        { "data-model": model.id },
         h(
           "td",
           {},
@@ -2839,35 +4025,99 @@ function renderModels(): void {
           model.recommended_for.length
             ? h("span", { class: "tag tag-quiet" }, t("common.recommendedFor", { roles: roleNames(model.recommended_for) }))
             : null,
-          model.no_speech_reliable === false
-            ? h("span", { class: "tag tag-quiet", title: t("asr.noSpeechHelp") }, t("asr.noSpeech"))
-            : null,
+          h(
+            "p",
+            { class: "model-about", title: model.no_speech_reliable === false ? t("asr.noSpeechHelp") : null },
+            about.join(t("common.clauseSeparator")),
+          ),
         ),
-        h("td", {}, formatBytes(model.size_bytes)),
-        h("td", {}, speedTierLabel(model.speed_tier)),
-        h("td", {}, memoryCell(model.cpu_ram_mb, model.vram_mb)),
-        h("td", {}, model.license),
+        h("td", { class: "num" }, formatBytes(model.size_bytes)),
+        h("td", {}, fitCell(model, uses.length > 0, s?.asr.fast_model === model.id && s.asr.final_model !== model.id)),
         h("td", {}, downloadCell(model)),
       );
     }),
-  );
+  ));
+  renderTranslationModels();
+  renderComboOptions();
+  renderTranslationGuide();
+  renderCurrent();
+}
 
+// ---------------------------------------------------------------- models page: translation models (M9)
+
+/** The approximate download of a translation model: the engine's weights size (hardware.md, approx_vram_gb × 10⁹). */
+function pullSize(model: { approx_vram_gb: number | null }): string | null {
+  return model.approx_vram_gb === null ? null : formatBytes(model.approx_vram_gb * 1e9);
+}
+
+/**
+ * Each translation model with what can be done about it: 「下載到 Ollama（約
+ * 6.6 GB）」 with progress and 取消, 使用中, and its license page as a link (M9).
+ */
+function renderTranslationModels(): void {
+  keepFocusIn(el.trPresets, drawTranslationModels);
+}
+
+function drawTranslationModels(): void {
+  const m = state.models;
+  if (!m) return;
   // `tr`, not `t`: `t` is the translation function.
   const tr = m.translation;
+  const s = state.settings;
   const installed = tr.models.filter((x) => x.installed === true).length;
   el.trSource.textContent = !tr.server.reachable
-    ? tr.server.error
-      ? t("tr.unreachableError", { url: tr.server.base_url, error: tr.server.error })
-      : t("tr.unreachable", { url: tr.server.base_url })
+    ? t("tr.offline")
     : tp(tr.server.is_local ? "tr.installedCountLocal" : "tr.installedCount", installed, { url: tr.server.base_url });
+  const canPull = tr.server.reachable && engineReady();
   replace(
     el.trPresets,
-    ...tr.models.map((p) =>
-      h(
+    ...tr.models.map((p) => {
+      const uses: string[] = [];
+      if (s?.translation.enabled && s.translation.fast_model === p.name) uses.push(t("role.fast"));
+      if (s?.translation.enabled && s.translation.final_model === p.name) uses.push(t("role.final"));
+      const pull = state.translationPulls.get(p.name);
+      const note = state.translationNotes.get(p.name);
+      let action: HTMLElement | null = null;
+      if (pull?.state === "downloading") {
+        action = h(
+          "span",
+          { class: "progress" },
+          h("progress", {
+            max: 100,
+            value: percent(pull.downloaded_bytes, pull.total_bytes),
+            "aria-label": t("tr.pullingLabel", { model: p.name }),
+          }),
+          h("span", {}, pull.total_bytes > 0 ? progressText(pull.downloaded_bytes, pull.total_bytes) : t("tr.pulling", { percent: 0 })),
+          cancelButton(p.name, "translation", t("tr.pullCancelLabel", { model: p.name })),
+        );
+      } else if (p.installed === false && canPull) {
+        const size = pullSize(p);
+        const button = h(
+          "button",
+          { type: "button", class: "ghost pull-model", "aria-label": t("tr.pullLabel", { model: p.name }) },
+          size ? t("tr.pull", { size }) : t("tr.pullNoSize"),
+        );
+        button.addEventListener("click", () => void pullTranslation(p.name));
+        action = button;
+      }
+      let license: HTMLElement | null = null;
+      if (canOpenTranslationLicense(p.license_url)) {
+        const url = p.license_url;
+        license = h(
+          "button",
+          { type: "button", class: "link-button", "aria-label": t("tr.licenseLinkLabel", { model: p.label }) },
+          t("tr.licenseLink"),
+        );
+        license.addEventListener("click", () => void openTranslationLicense(url));
+      } else if (p.license_url) {
+        license = h("span", { class: "preset-meta url" }, p.license_url);
+      }
+      return h(
         "li",
-        {},
+        { "data-model": p.name },
         h("span", { class: "preset-name" }, p.label),
         p.label !== p.name ? h("span", { class: "preset-meta" }, p.name) : null,
+        uses.length ? h("span", { class: "tag" }, t("tr.inUse", { roles: joinList(uses) })) : null,
         p.recommended_for.length
           ? h("span", { class: "tag tag-quiet" }, t("common.recommendedFor", { roles: roleNames(p.recommended_for) }))
           : null,
@@ -2880,6 +4130,7 @@ function renderModels(): void {
           { class: "preset-meta" },
           p.known ? t("tr.license", { license: p.license ?? t("common.unknown") }) : t("tr.unlisted"),
         ),
+        license,
         p.approx_vram_gb === null
           ? null
           : h("span", { class: "preset-meta" }, t("common.approxGb", { gb: p.approx_vram_gb.toFixed(1) })),
@@ -2888,12 +4139,104 @@ function renderModels(): void {
           { class: "preset-meta" },
           p.installed === null ? t("tr.stateUnknown") : p.installed ? t("tr.stateInstalled") : t("tr.stateMissing"),
         ),
-        p.license_url ? h("span", { class: "preset-meta url" }, p.license_url) : null,
-      ),
-    ),
+        action,
+        note
+          ? h(
+              "div",
+              { class: "row-note-block" },
+              h("p", { class: "row-note", "data-tone": note.tone, role: "status" }, resolveText(note.text)),
+              detailsOf(note.details),
+            )
+          : null,
+      );
+    }),
   );
-  renderComboOptions();
-  renderTranslationGuide();
+}
+
+async function openTranslationLicense(url: string): Promise<void> {
+  try {
+    await api.openTranslationLicense(url);
+  } catch (e) {
+    reportError("error.openLicense", e);
+  }
+}
+
+/** `models.pull_translation`: Ollama downloads it; progress comes as `download_progress` (kind translation). */
+async function pullTranslation(model: string): Promise<void> {
+  if (!engineReady() || state.translationPulls.get(model)?.state === "downloading") return;
+  state.translationNotes.delete(model);
+  state.translationPulls.set(model, { model, kind: "translation", downloaded_bytes: 0, total_bytes: 0, state: "downloading", error: null, code: null });
+  renderTranslationModels();
+  renderComboAfter();
+  try {
+    await api.modelsPullTranslation(model);
+  } catch (e) {
+    const code = engineCode(e);
+    if (code === "download_in_progress") return; // progress events follow
+    state.translationPulls.delete(model);
+    state.translationNotes.set(model, {
+      text: code === "pull_unsupported" ? msg("tr.pullUnsupported") : msg("tr.pullFailed", { reason: { lazy: () => describeError(e) } }),
+      tone: "bad",
+      details: null,
+    });
+    renderTranslationModels();
+    renderComboAfter();
+  }
+}
+
+/** A translation pull's `download_progress`: the row follows it; when done, the list is read again. */
+function onTranslationPull(p: DownloadProgressEvent): void {
+  if (p.state === "done") {
+    state.translationPulls.delete(p.model);
+    state.translationNotes.set(p.model, { text: msg("tr.pullDone"), tone: "ok", details: null });
+    void loadModels();
+  } else if (p.state === "error") {
+    state.translationPulls.delete(p.model);
+    state.translationNotes.set(p.model, {
+      text: msg("tr.pullFailed", { reason: { lazy: () => downloadErrorText(p.error, p.code) } }),
+      tone: p.code === "cancelled" ? "ok" : "bad",
+      details: p.code === "cancelled" ? null : p.error,
+    });
+  } else {
+    state.translationPulls.set(p.model, p);
+  }
+  renderTranslationModels();
+  renderComboAfter();
+}
+
+/**
+ * After 套用 in the custom combination (M9): a chosen translation model that is
+ * not on Ollama yet says so with its size and 「現在下載」, instead of surprising
+ * the user with a 6.6 GB download at 開始.
+ */
+function renderComboAfter(): void {
+  const s = state.settings;
+  const models = state.models?.translation;
+  if (!s || !models || !s.translation.enabled || !models.server.reachable || !state.comboShowMissing) {
+    el.comboAfter.hidden = true;
+    return;
+  }
+  const chosen = [...new Set([s.translation.fast_model, s.translation.final_model])].filter((name) => name !== "");
+  const missing = models.models.filter(
+    (p) => chosen.includes(p.name) && p.installed === false && state.translationPulls.get(p.name)?.state !== "downloading",
+  );
+  el.comboAfter.hidden = missing.length === 0;
+  replace(
+    el.comboAfter,
+    ...missing.map((p) => {
+      const size = pullSize(p);
+      const button = h("button", { type: "button", class: "ghost", "aria-label": t("tr.pullLabel", { model: p.name }) }, t("tr.pullNow"));
+      button.disabled = !engineReady();
+      button.addEventListener("click", () => void pullTranslation(p.name));
+      return h(
+        "p",
+        { class: "field-help" },
+        size ? t("tr.missingAfterSave", { model: p.name, size }) : t("tr.missingAfterSaveNoSize", { model: p.name }),
+        " ",
+        button,
+      );
+    }),
+  );
 }
 
 // ---------------------------------------------------------------- translation server guide
@@ -2921,13 +4264,14 @@ function currentGuide(): GuideView | null {
 function renderTranslationGuide(): void {
   const guide = currentGuide();
   el.guide.hidden = guide === null;
+  renderModelsTranslationGuide(guide);
   if (!guide) {
     state.guideShown = false;
-    noticeFor(GUIDE_NOTICE)?.remove();
+    notices.removeByKey(NOTICE_KEYS.guide);
     return;
   }
   // The guide says the same in the interface language; the engine's raw text stays in diagnostics.
-  noticeFor(TRANSLATION_LOG_NOTICE)?.remove();
+  notices.removeByKey(NOTICE_KEYS.engineTranslationLog);
   const text = t(guide.offerInstall ? "guide.local" : "guide.remote", { url: guide.url });
   el.guideText.textContent = text;
   el.guideInstall.hidden = !guide.offerInstall;
@@ -2935,11 +4279,43 @@ function renderTranslationGuide(): void {
   el.guideOriginal.disabled = !engineReady() || state.translationBusy;
   if (state.guideShown) return;
   state.guideShown = true;
-  const actions = [
-    ...(guide.offerInstall ? [{ label: t("guide.install"), run: () => void openOllamaDownload() }] : []),
-    { label: t("guide.originalOnly"), run: () => void changeShowTranslation(false) },
+  const actions: NoticeAction[] = [
+    ...(guide.offerInstall ? [{ id: "install", label: msg("guide.install"), run: () => void openOllamaDownload() }] : []),
+    { id: "original-only", label: msg("guide.originalOnly"), run: () => void changeShowTranslation(false) },
   ];
-  notify(text, "info", actions, { key: GUIDE_NOTICE });
+  // Translation cannot work until this is solved: an error, so it is neither pushed out nor closed by itself.
+  notices.add({
+    kind: "error",
+    key: NOTICE_KEYS.guide,
+    text: msg(guide.offerInstall ? "guide.local" : "guide.remote", { url: guide.url }),
+    actions,
+  });
+}
+
+/** The same guide inside the models page's 翻譯模型 block, where the missing list is (M9). */
+function renderModelsTranslationGuide(guide: GuideView | null): void {
+  el.trGuide.hidden = guide === null;
+  if (!guide) {
+    replace(el.trGuide);
+    return;
+  }
+  const buttons: HTMLButtonElement[] = [];
+  if (guide.offerInstall) {
+    const install = h("button", { type: "button", class: "primary" }, t("guide.install"));
+    install.addEventListener("click", () => void openOllamaDownload());
+    buttons.push(install);
+  }
+  const recheck = h("button", { type: "button", class: "ghost" }, t("guide.recheck"));
+  recheck.disabled = !engineReady();
+  recheck.addEventListener("click", () => void recheckTranslationServer());
+  const original = h("button", { type: "button", class: "ghost" }, t("guide.originalOnly"));
+  original.disabled = !engineReady() || state.translationBusy;
+  original.addEventListener("click", () => void changeShowTranslation(false));
+  replace(
+    el.trGuide,
+    h("p", {}, t(guide.offerInstall ? "guide.local" : "guide.remote", { url: guide.url })),
+    h("div", { class: "form-actions" }, ...buttons, recheck, original),
+  );
 }
 
 async function openOllamaDownload(): Promise<void> {
@@ -2957,7 +4333,7 @@ async function recheckTranslationServer(): Promise<void> {
   try {
     state.models = await api.modelsList();
     renderModels();
-    renderMissingNotice();
+    renderTranscriptEmpty();
   } catch (e) {
     reportError("error.readModels", e);
   } finally {
@@ -2965,9 +4341,12 @@ async function recheckTranslationServer(): Promise<void> {
   }
 }
 
+/** 重新偵測 shows 偵測中… while the hardware and the model list are read again (M14). */
+const refreshBusy = busyButton(el.modelsRefresh);
+
 async function loadModels(): Promise<void> {
   if (!engineReady()) return;
-  el.modelsRefresh.disabled = true;
+  refreshBusy.start(t("models.detecting"));
   // Both are answered by the engine's background worker in order; matching is
   // by id, so neither waits on the other's position in the reply stream.
   const [hardware, models] = await Promise.allSettled([api.hardwareDetect(), api.modelsList()]);
@@ -2975,26 +4354,27 @@ async function loadModels(): Promise<void> {
   else reportError("error.detectHardware", hardware.reason);
   if (models.status === "fulfilled") state.models = models.value;
   else reportError("error.readModels", models.reason);
-  el.modelsRefresh.disabled = false;
+  refreshBusy.stop();
   renderHardware();
   renderModels();
-  renderMissingNotice();
+  renderTranscriptEmpty();
   scheduleCheck(0);
 }
 
 async function downloadModel(id: string): Promise<void> {
-  state.downloads.set(id, { model: id, kind: null, downloaded_bytes: 0, total_bytes: 0, state: "downloading", error: null });
+  state.rowNotes.delete(id);
+  state.downloads.set(id, { model: id, kind: "asr", downloaded_bytes: 0, total_bytes: 0, state: "downloading", error: null, code: null });
   renderModels();
   try {
     await api.modelsDownload(id);
   } catch (e) {
     if (engineCode(e) === "download_in_progress") {
-      notify(describeError(e));
+      confirmNotice({ lazy: () => describeError(e) });
       return;
     }
     state.downloads.delete(id);
     renderModels();
-    renderMissingNotice();
+    renderTranscriptEmpty();
     reportError("error.downloadModel", e, { model: id });
   }
 }
@@ -3054,6 +4434,9 @@ function renderComboOptions(): void {
   for (const key of ["fast_compute_type", "final_compute_type"] as const) {
     setOptions(namedField(el.comboForm, key) as HTMLSelectElement, precisions, current[key]);
   }
+  // WP6: Apple's GPU is offered only on Apple Silicon (and kept visible while it is the saved choice).
+  const mps = el.comboForm.querySelector<HTMLOptionElement>('#c-device option[value="mps"]');
+  if (mps) mps.hidden = !(state.hardware?.hardware.apple_silicon ?? false) && current.device !== "mps";
   renderTranslationPickers();
 }
 
@@ -3116,6 +4499,8 @@ function fillCombo(settings: Settings, force = false): void {
   renderComboOptions();
   showComboErrors({});
   el.comboStatus.textContent = "";
+  renderComboOpen();
+  syncCloseGuard();
 }
 
 function showFieldErrors<K extends string>(form: HTMLFormElement, fields: readonly K[], errors: Partial<Record<K, string>>): void {
@@ -3145,10 +4530,56 @@ function showComboErrors(errors: CombinationErrors): void {
   if (advanced && advancedKeys.some((k) => errors[k])) advanced.open = true;
 }
 
+/**
+ * The check's messages under the fields they are about (M10, lib/combo-check.ts):
+ * warnings only once the user changed something, the device's once, with the
+ * GPU component's download where it would fix the problem.
+ */
+function renderFieldChecks(): void {
+  const v = state.check;
+  const runtime = state.models?.gpu_runtime ?? null;
+  const placed =
+    v.state === "checked"
+      ? placeChecks(v.check, state.comboDirty, runtime !== null && runtime.supported && !runtime.installed)
+      : { byField: {}, general: [] };
+  for (const slot of el.comboForm.querySelectorAll<HTMLElement>("[data-check-for]")) {
+    const field = slot.dataset.checkFor as ComboField;
+    const messages = placed.byField[field] ?? [];
+    replace(
+      slot,
+      ...messages.map((m) => {
+        const line = h("p", { class: m.tone === "error" ? "field-check is-error" : "field-check" }, m.text);
+        if (m.offerGpuRuntime) {
+          const go = h("button", { type: "button", class: "link-button" }, t("combo.gotoGpu"));
+          go.addEventListener("click", () => void openGpuRuntime());
+          line.append(" ", go);
+        }
+        return line;
+      }),
+    );
+  }
+  return renderGeneralChecks(placed.general);
+}
+
+function renderGeneralChecks(general: readonly { text: string; tone: string }[]): void {
+  const v = state.check;
+  if (v.state !== "checked") return;
+  const { ok } = v.check;
+  const anyWarning = general.some((m) => m.tone === "warning");
+  replace(
+    el.comboCheck,
+    h("p", ok ? {} : { class: "is-error" }, ok ? (anyWarning ? t("check.okWithWarnings") : t("check.ok")) : t("check.notOk")),
+    general.length
+      ? h("ul", {}, ...general.map((m) => h("li", m.tone === "error" ? { class: "is-error" } : {}, m.text)))
+      : null,
+  );
+}
+
 function renderCheck(): void {
   const v = state.check;
-  const list = (items: readonly EngineMessage[], cls: string | null) =>
-    h("ul", {}, ...items.map((m) => h("li", cls ? { class: cls } : {}, formatEngineMessage(m))));
+  renderComboOpen();
+  // Edited and not applied yet: the leave question and the window's close guard know it (WP2).
+  syncCloseGuard();
   switch (v.state) {
     case "local_errors":
       replace(el.comboCheck, h("p", { class: "is-error" }, t("check.fixFirst")));
@@ -3156,20 +4587,9 @@ function renderCheck(): void {
     case "checking":
       replace(el.comboCheck, h("p", {}, t("check.checking")));
       break;
-    case "checked": {
-      const { ok, errors, warnings } = v.check;
-      replace(
-        el.comboCheck,
-        h(
-          "p",
-          ok ? {} : { class: "is-error" },
-          ok ? (warnings.length ? t("check.okWithWarnings") : t("check.ok")) : t("check.notOk"),
-        ),
-        errors.length ? list(errors, "is-error") : null,
-        warnings.length ? list(warnings, null) : null,
-      );
-      break;
-    }
+    case "checked":
+      renderFieldChecks();
+      return finishCheck();
     case "rejected":
       replace(el.comboCheck, h("p", { class: "is-error" }, t("check.rejected", { message: v.message })));
       break;
@@ -3177,7 +4597,31 @@ function renderCheck(): void {
       replace(el.comboCheck, h("p", {}, t("check.unavailable", { reason: v.message })));
       break;
   }
-  el.comboSave.disabled = !canSave(v) || !engineReady();
+  renderFieldChecks();
+  finishCheck();
+}
+
+/** A 套用 in flight (the button stays focusable meanwhile). */
+let comboSaving = false;
+
+/**
+ * 套用 is aria-disabled rather than disabled while it cannot apply, so pressing it
+ * (or Enter in the form) can say why instead of doing nothing (submitCombo).
+ */
+function finishCheck(): void {
+  if (comboSaving) return;
+  // 「還在檢查…」 answered a press during the check; the check's own result replaces it.
+  if (state.check.state !== "checking" && el.comboStatus.textContent === t("combo.waitCheck")) {
+    el.comboStatus.textContent = "";
+  }
+  setAttributeIfChanged(el.comboSave, "aria-disabled", String(!canSave(state.check) || !engineReady()));
+}
+
+/** Why 套用 waits, said when it is pressed anyway; null when it can apply. */
+function comboBlockedReason(): StringKey | null {
+  if (!engineReady()) return "check.engineNotReady";
+  if (canSave(state.check)) return null;
+  return state.check.state === "checking" ? "combo.waitCheck" : "combo.cannotApply";
 }
 
 const checks = new Latest();
@@ -3214,7 +4658,7 @@ async function runCheck(form: CombinationForm): Promise<void> {
       if (checks.isCurrent(token) && field) showComboErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
       next = { state: "rejected", message: ce.message };
     } else {
-      console.error("models.validate failed", e);
+      console.error("models.validate failed", describeError(e), e);
       next = { state: "unavailable", message: describeError(e) };
     }
   }
@@ -3225,11 +4669,20 @@ async function runCheck(form: CombinationForm): Promise<void> {
 }
 
 async function submitCombo(): Promise<void> {
+  if (comboSaving) {
+    el.comboStatus.textContent = t("common.saving");
+    return;
+  }
   const form = readCombo();
   const errors = validateCombinationForm(form);
   showComboErrors(errors);
-  if (Object.keys(errors).length > 0 || !canSave(state.check)) return;
-  el.comboSave.disabled = true;
+  const blocked = Object.keys(errors).length > 0 ? "check.fixFirst" : comboBlockedReason();
+  if (blocked !== null) {
+    el.comboStatus.textContent = t(blocked);
+    return;
+  }
+  comboSaving = true;
+  el.comboSave.setAttribute("aria-disabled", "true");
   el.comboStatus.textContent = t("common.saving");
   try {
     const { settings: saved, revision } = await api.settingsSet(combinationPatch(form));
@@ -3239,10 +4692,14 @@ async function submitCombo(): Promise<void> {
     state.userChoseModels = true;
     forgetPreview();
     fillCombo(settings, true);
+    state.comboShowMissing = true;
+    // 復原 would now overwrite what the user just chose.
+    state.recUndo = null;
+    state.recUndone = false;
     renderModels();
-    el.comboStatus.textContent = sessionActive() ? t("combo.savedNextStart") : t("combo.saved");
+    el.comboStatus.textContent = t("combo.applied");
     // The new combination may need other models (and an old prompt may be stale).
-    void offerMissingModels();
+    void offerMissingModels().then(renderComboAfter);
   } catch (e) {
     const ce = asCommandError(e);
     const field =
@@ -3254,67 +4711,105 @@ async function submitCombo(): Promise<void> {
       el.comboStatus.textContent = describeError(e);
     }
   } finally {
+    comboSaving = false;
     renderCheck();
   }
 }
 
-// ---------------------------------------------------------------- settings page
+// ---------------------------------------------------------------- settings page (WP2: saved field by field)
 
-const FORM_FIELDS: (keyof SettingsForm)[] = [
-  "base_url",
-  "api_key_env",
-  "allow_restricted",
-  "font_size",
-  "background_opacity_percent",
-  "position",
-  "max_lines",
-  "min_display_secs",
-  "idle_clear_secs",
-  "pace_by_length",
-  "max_line_em",
-  "original_scale_percent",
-  "original_position",
-  "furigana_first_only",
-  "obs_output",
-  "auto_save_transcripts",
-];
+/** What each field is called when the page's status region names it (「已儲存「譯文字級」」). */
+const FIELD_LABELS: Readonly<Record<keyof SettingsForm, StringKey>> = {
+  base_url: "settings.baseUrl",
+  api_key_env: "settings.apiKeyEnv",
+  multi_turn: "settings.multiTurn",
+  partial_prefill: "settings.partialPrefill",
+  allow_restricted: "settings.regionLegend",
+  font_size: "settings.fontSize",
+  background_opacity_percent: "settings.opacity",
+  position: "settings.position",
+  max_lines: "settings.lines",
+  min_display_secs: "settings.minDisplay",
+  idle_clear_secs: "settings.idleClear",
+  original_scale_percent: "settings.originalScale",
+  original_position: "settings.originalPosition",
+  max_line_em: "settings.maxLineEm",
+  pace_by_length: "settings.paceByLength",
+  furigana_first_only: "settings.furiganaFirstOnly",
+  auto_save_transcripts: "output.autoSave",
+  obs_output: "output.obs",
+  shortcuts_enabled: "settings.shortcuts",
+};
+
+/** One `settings.set` per field at a time; the newest value of a field wins (lib/autosave.ts). */
+const settingsSaves = new FieldSaves((patch: Record<string, unknown>) => api.settingsSet(patch));
+/** Fields whose value on screen is the user's, not the saved one (a refill leaves them alone). */
+const settingsEdits = new FieldEdits();
+/** 「已儲存」／「沒有存到［重試］」 next to each field and the page's one status region (lib/field-status.ts). */
+const fieldStatus = new FieldStatus(
+  fieldStatusDom((field) => el.pages.settings.querySelector<HTMLElement>(`[data-field-status="${field}"]`), el.settingsAnnounce),
+);
+
+function isSettingsField(name: string | undefined): name is keyof SettingsForm {
+  return name !== undefined && (SETTINGS_FIELDS as readonly string[]).includes(name);
+}
+
+function settingsInput(name: keyof SettingsForm): FieldElement {
+  return namedField(el.settingsForm, name);
+}
 
 function readForm(): SettingsForm {
-  const field = (name: keyof SettingsForm) => namedField(el.settingsForm, name);
+  const value = (name: keyof SettingsForm) => settingsInput(name).value;
+  const checked = (name: keyof SettingsForm) => (settingsInput(name) as HTMLInputElement).checked;
   return {
-    base_url: field("base_url").value,
-    api_key_env: field("api_key_env").value,
-    allow_restricted: (field("allow_restricted") as HTMLInputElement).checked,
-    font_size: field("font_size").value,
-    background_opacity_percent: field("background_opacity_percent").value,
-    position: field("position").value,
-    max_lines: field("max_lines").value,
-    min_display_secs: field("min_display_secs").value,
-    idle_clear_secs: field("idle_clear_secs").value,
-    pace_by_length: (field("pace_by_length") as HTMLInputElement).checked,
-    max_line_em: field("max_line_em").value,
-    original_scale_percent: field("original_scale_percent").value,
-    original_position: field("original_position").value,
-    furigana_first_only: (field("furigana_first_only") as HTMLInputElement).checked,
-    obs_output: field("obs_output").value,
-    auto_save_transcripts: (field("auto_save_transcripts") as HTMLInputElement).checked,
+    base_url: value("base_url"),
+    api_key_env: value("api_key_env"),
+    allow_restricted: checked("allow_restricted"),
+    font_size: value("font_size"),
+    background_opacity_percent: value("background_opacity_percent"),
+    position: value("position"),
+    max_lines: value("max_lines"),
+    min_display_secs: value("min_display_secs"),
+    idle_clear_secs: value("idle_clear_secs"),
+    pace_by_length: checked("pace_by_length"),
+    max_line_em: value("max_line_em"),
+    original_scale_percent: value("original_scale_percent"),
+    original_position: value("original_position"),
+    furigana_first_only: checked("furigana_first_only"),
+    obs_output: value("obs_output"),
+    auto_save_transcripts: checked("auto_save_transcripts"),
+    multi_turn: checked("multi_turn"),
+    partial_prefill: checked("partial_prefill"),
+    shortcuts_enabled: checked("shortcuts_enabled"),
   };
 }
 
-function fillForm(settings: Settings): void {
+/**
+ * Puts saved settings into the page, except where the value on screen is the
+ * user's: a field being typed in or focused, one showing a mistake, one whose
+ * save failed (its 重試 needs it) or one being saved (lib/autosave.ts). `force`
+ * (恢復預設外觀) overwrites the fields it names.
+ */
+function fillForm(settings: Settings, force: readonly (keyof SettingsForm)[] = []): void {
   const form = formFromSettings(settings);
-  for (const name of FORM_FIELDS) {
-    const input = namedField(el.settingsForm, name);
+  const active = document.activeElement;
+  const focused = SETTINGS_FIELDS.find((f) => settingsInput(f) === active) ?? null;
+  const refill = new Set([
+    ...fieldsToRefill(SETTINGS_FIELDS, settingsEdits, (f) => settingsSaves.busy(f), focused),
+    ...force,
+  ]);
+  for (const name of refill) {
+    const input = settingsInput(name);
     const value = form[name];
     if (typeof value === "boolean") (input as HTMLInputElement).checked = value;
     else input.value = value;
+    showSettingsError(name, null);
   }
-  showFormErrors({});
   renderPreview();
 }
 
-function showFormErrors(errors: FormErrors): void {
-  showFieldErrors(el.settingsForm, FORM_FIELDS, errors);
+function showSettingsError(field: keyof SettingsForm, message: string | null): void {
+  showFieldErrors(el.settingsForm, [field], message ? { [field]: message } : {});
 }
 
 function renderPreview(): void {
@@ -3333,38 +4828,88 @@ function renderPreview(): void {
   el.preview.dataset.original = form.original_position;
 }
 
+/** The settings file's place, under 關於 → 技術資訊 (S9). */
 function renderSettingsPath(): void {
   el.settingsPath.textContent = state.settingsPath ? t("settings.path", { path: state.settingsPath }) : "";
 }
 
-async function submitSettings(): Promise<void> {
+/**
+ * A field was committed (blur or Enter for text, let go for a slider, any change
+ * for a box or menu): check it alone and save it alone. Another field's mistake
+ * never holds this one back. `force` saves even an unchanged value (重試).
+ */
+function commitSettingsField(field: keyof SettingsForm, force = false): void {
+  settingsEdits.committed(field);
   const form = readForm();
-  const errors = validateSettingsForm(form);
-  showFormErrors(errors);
-  if (Object.keys(errors).length > 0) {
-    el.settingsStatus.textContent = t("form.fixFields");
+  const error = validateSettingsField(form, field);
+  showSettingsError(field, error);
+  settingsEdits.setInvalid(field, error !== null);
+  syncCloseGuard();
+  if (error !== null) {
+    // The saved value is still the old one; nothing to retry until the mistake is fixed.
+    fieldStatus.clear(field);
+    settingsEdits.setFailed(field, false);
     return;
   }
-  el.settingsStatus.textContent = t("common.saving");
-  const restrictedChanged = state.settings?.translation.allow_restricted !== form.allow_restricted;
-  try {
-    const { settings, revision } = await api.settingsSet(settingsPatchFromForm(form));
-    adoptSettings(settings, revision);
-    await pushOverlayStyle();
-    if (state.obs?.content !== obsOutputFromForm(form)) await pushObsOutput();
-    renderModeNotes();
-    renderModels();
-    el.settingsStatus.textContent = restrictedChanged ? t("settings.savedRegion") : t("settings.saved");
-  } catch (e) {
-    const ce = asCommandError(e);
-    const field = ce?.kind === "engine" && ce.code === "invalid_settings" ? formFieldForEnginePath(ce.message) : null;
-    if (field && ce?.kind === "engine") {
-      showFormErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
-      el.settingsStatus.textContent = t("form.fixFields");
-    } else {
-      el.settingsStatus.textContent = describeError(e);
-    }
+  // Back to the saved value while another value is still on its way: send it too, so it is the last one.
+  if (!force && !settingsSaves.busy(field) && state.settings && !settingsFieldDiffers(form, state.settings, field)) {
+    // Changed back to the saved value: a failure shown for it no longer applies.
+    if (fieldStatus.state(field) === "failed") fieldStatus.clear(field);
+    settingsEdits.setFailed(field, false);
+    return;
   }
+  void saveSettingsField(field, settingsFieldPatch(form, field));
+}
+
+async function saveSettingsField(field: keyof SettingsForm, patch: Record<string, unknown>): Promise<void> {
+  const label = msg(FIELD_LABELS[field]);
+  if (!engineReady()) {
+    settingsEdits.setFailed(field, true);
+    fieldStatus.failed(field, label, msg("check.engineNotReady"), () => commitSettingsField(field, true));
+    syncCloseGuard();
+    return;
+  }
+  fieldStatus.saving(field);
+  syncCloseGuard();
+  const outcome = await settingsSaves.save(field, patch);
+  if (outcome.kind === "superseded") return;
+  if (outcome.kind === "failed") {
+    const e = outcome.error;
+    console.error(`settings.set ${field} failed:`, describeError(e), e);
+    const ce = asCommandError(e);
+    // The engine's own check (a value this window let through): shown at the field, like a local one.
+    if (ce?.kind === "engine" && ce.code === "invalid_settings" && formFieldForEnginePath(ce.message) === field) {
+      showSettingsError(field, t("form.engineRejected", { message: ce.message }));
+    }
+    // Not saved, and not reverted either: the value stays on screen with 重試 (PLAN「修訂・設定儲存」).
+    settingsEdits.setFailed(field, true);
+    fieldStatus.failed(field, label, { lazy: () => describeError(e) }, () => commitSettingsField(field, true));
+    syncCloseGuard();
+    return;
+  }
+  settingsEdits.setFailed(field, false);
+  syncCloseGuard();
+  const { settings, revision } = outcome.result;
+  adoptSettings(settings, revision);
+  await afterFieldSaved(field);
+  const later = fieldEffect(field) === "next_start" && sessionActive();
+  fieldStatus.saved(field, label, later ? msg("fieldStatus.savedNextStart") : undefined);
+  // The licence region changes what 自訂組合 warns about: say so where it is read.
+  if (field === "allow_restricted") el.settingsAnnounce.textContent = t("settings.savedRegion");
+}
+
+/** What 「儲存設定」 used to do after saving, now for the field that was saved. */
+async function afterFieldSaved(field: keyof SettingsForm): Promise<void> {
+  if (isStyleField(field)) await pushOverlayStyle();
+  if (field === "obs_output") await pushObsOutput();
+  if (field === "shortcuts_enabled") await applyShortcutsEnabled();
+  renderModeNotes();
+  renderModels();
+}
+
+/** Commits what was typed and not committed yet (leaving the page, closing the window). */
+function flushSettingsEdits(): void {
+  for (const field of settingsEdits.uncommitted()) if (isSettingsField(field)) commitSettingsField(field);
 }
 
 /** Sends the saved subtitle style to the overlay window. */
@@ -3376,6 +4921,120 @@ async function pushOverlayStyle(): Promise<void> {
   } catch (e) {
     reportError("error.applyStyle", e);
   }
+}
+
+/** Applies the saved 「使用全域快速鍵」 (Rust registers or releases the keys; the subtitle page says 已關閉). */
+async function applyShortcutsEnabled(): Promise<void> {
+  if (!state.settings) return;
+  try {
+    state.overlay = await api.shortcutsSetEnabled(state.settings.shortcuts.enabled);
+    renderOverlay();
+  } catch (e) {
+    reportError("error.shortcuts", e);
+  }
+}
+
+/** 恢復預設外觀: the in-place question, then every style value back to its default. */
+function renderAppearanceReset(): void {
+  if (!state.appearanceConfirm) {
+    // Redrawn on every engine state change: the button is kept (and keeps focus) when it is already there.
+    const shown = el.appearanceReset.querySelector<HTMLButtonElement>("#appearance-reset-open");
+    if (shown) {
+      shown.disabled = !engineReady() || state.appearanceBusy;
+      setIfChanged(shown, "textContent", t("settings.resetAppearance"));
+      return;
+    }
+    const open = h("button", { type: "button", class: "ghost", id: "appearance-reset-open" }, t("settings.resetAppearance"));
+    open.disabled = !engineReady() || state.appearanceBusy;
+    open.addEventListener("click", () => {
+      state.appearanceConfirm = true;
+      renderAppearanceReset();
+      el.appearanceReset.querySelector<HTMLButtonElement>(".delete-confirm .ghost")?.focus();
+    });
+    replace(el.appearanceReset, open);
+    return;
+  }
+  if (el.appearanceReset.querySelector(".delete-confirm")) return;
+  const yes = h("button", { type: "button", class: "danger" }, t("settings.resetAppearanceYes"));
+  yes.addEventListener("click", () => void restoreDefaultAppearance());
+  const no = h("button", { type: "button", class: "ghost" }, t("settings.resetAppearanceNo"));
+  no.addEventListener("click", () => closeAppearanceConfirm());
+  const box = h(
+    "div",
+    { class: "delete-confirm", role: "group" },
+    h("p", {}, t("settings.resetAppearanceConfirm")),
+    h("div", { class: "gpu-actions" }, yes, no),
+  );
+  // Esc answers 取消, like the dialog it stands in for.
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeAppearanceConfirm();
+  });
+  replace(el.appearanceReset, box);
+}
+
+function closeAppearanceConfirm(): void {
+  state.appearanceConfirm = false;
+  renderAppearanceReset();
+  byId<HTMLButtonElement>("appearance-reset-open").focus();
+}
+
+async function restoreDefaultAppearance(): Promise<void> {
+  state.appearanceConfirm = false;
+  state.appearanceBusy = true;
+  renderAppearanceReset();
+  try {
+    await settingsSaves.settled();
+    const { settings, revision } = await api.settingsSet(defaultAppearancePatch());
+    const shown = adoptSettings(settings, revision);
+    const style = SETTINGS_FIELDS.filter(isStyleField);
+    for (const field of style) {
+      settingsEdits.committed(field);
+      settingsEdits.setInvalid(field, false);
+      settingsEdits.setFailed(field, false);
+      fieldStatus.clear(field);
+    }
+    fillForm(shown, style);
+    await pushOverlayStyle();
+    el.settingsAnnounce.textContent = t("settings.resetAppearanceDone");
+  } catch (e) {
+    reportError("error.applyStyle", e);
+  } finally {
+    state.appearanceBusy = false;
+    renderAppearanceReset();
+    byId<HTMLButtonElement>("appearance-reset-open").focus();
+    syncCloseGuard();
+  }
+}
+
+/** The settings form's events: preview while typing or dragging, save on commit. */
+function wireSettingsForm(): void {
+  el.settingsForm.addEventListener("input", (e) => {
+    const name = (e.target as HTMLInputElement).name;
+    if (!isSettingsField(name)) return;
+    const input = settingsInput(name);
+    // Boxes and menus commit on `change` right after; only typing and dragging stay uncommitted.
+    if (input instanceof HTMLInputElement && (input.type === "checkbox" || input.type === "radio")) return;
+    if (input instanceof HTMLSelectElement) return;
+    settingsEdits.edited(name);
+    syncCloseGuard();
+    renderPreview();
+  });
+  el.settingsForm.addEventListener("change", (e) => {
+    const name = (e.target as HTMLInputElement).name;
+    if (isSettingsField(name)) commitSettingsField(name);
+    renderPreview();
+  });
+  // Enter in a typed field commits it (the form has no submit button, so Enter submits nothing).
+  el.settingsForm.addEventListener("keydown", (e) => {
+    const input = e.target;
+    if (e.key !== "Enter" || !(input instanceof HTMLInputElement) || !isSettingsField(input.name)) return;
+    if (input.type === "checkbox") return;
+    e.preventDefault();
+    commitSettingsField(input.name);
+  });
+  el.settingsForm.addEventListener("submit", (e) => e.preventDefault());
 }
 
 // ---------------------------------------------------------------- settings page: glossary
@@ -3409,7 +5068,9 @@ function fillGlossary(settings: Settings, force = false): void {
   el.correctionsInput.value = state.glossary.corrections;
   freshGlossaryRows.clear();
   el.glossaryStatus.textContent = "";
+  state.glossaryResetConfirm = false;
   renderGlossary();
+  renderUnapplied();
 }
 
 /** Local problems plus the engine's last rejection, placed on its row (or the list). */
@@ -3500,12 +5161,55 @@ function renderGlossaryErrors(): void {
   el.glossarySave.disabled = !engineReady() || !state.settings || !state.glossary.dirty || state.glossary.saving;
   el.glossaryReset.disabled = !state.glossary.dirty;
   el.glossaryExport.disabled = state.glossary.rows.length === 0;
+  renderGlossaryResetConfirm();
 }
 
 function markGlossaryEdited(): void {
+  const first = !state.glossary.dirty;
   state.glossary.dirty = true;
   state.glossary.revision++;
   el.glossaryStatus.textContent = "";
+  if (first) renderUnapplied();
+}
+
+/** 還原 throws away every row not applied yet: it asks in place first (S13), Esc = 取消. */
+function renderGlossaryResetConfirm(): void {
+  const shown = el.glossaryActions.querySelector(".delete-confirm");
+  if (!state.glossaryResetConfirm || !state.glossary.dirty) {
+    shown?.remove();
+    el.glossaryReset.hidden = false;
+    return;
+  }
+  el.glossaryReset.hidden = true;
+  if (shown) return;
+  const yes = h("button", { type: "button", class: "danger" }, t("glossary.resetYes"));
+  yes.addEventListener("click", () => {
+    state.glossaryResetConfirm = false;
+    if (state.settings) fillGlossary(state.settings, true);
+    sayInSection(el.glossaryStatus, "");
+    el.glossaryAdd.focus();
+  });
+  const no = h("button", { type: "button", class: "ghost" }, t("glossary.resetNo"));
+  no.addEventListener("click", () => closeGlossaryResetConfirm());
+  const box = h(
+    "div",
+    { class: "delete-confirm", role: "group" },
+    h("p", {}, t("glossary.resetConfirm")),
+    h("div", { class: "gpu-actions" }, yes, no),
+  );
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeGlossaryResetConfirm();
+  });
+  el.glossaryStatus.before(box);
+  no.focus();
+}
+
+function closeGlossaryResetConfirm(): void {
+  state.glossaryResetConfirm = false;
+  renderGlossaryResetConfirm();
+  el.glossaryReset.focus();
 }
 
 function addGlossaryRow(): void {
@@ -3546,21 +5250,35 @@ function onTranscriptSelection(): void {
   const current = selectedOriginal();
   if (current) transcriptSelection = current;
   else if (document.activeElement !== el.addToGlossary) transcriptSelection = null;
-  el.addToGlossary.disabled = transcriptSelection === null;
+  // aria-disabled, not disabled: pressing it without a selection says what to do (T17).
+  if (transcriptSelection) {
+    el.addToGlossary.removeAttribute("aria-disabled");
+    el.glossaryHint.hidden = true;
+  } else el.addToGlossary.setAttribute("aria-disabled", "true");
 }
+
+let glossaryHintTimer: number | undefined;
 
 /** Opens the glossary with a new row for the selected words (G4); the user fills in the translation. */
 function addSelectionToGlossary(): void {
   const picked = transcriptSelection;
-  if (!picked) return;
+  if (!picked || isAriaDisabled(el.addToGlossary)) {
+    // T17: why it waits, next to the button, for a few seconds.
+    el.glossaryHint.hidden = false;
+    window.clearTimeout(glossaryHintTimer);
+    glossaryHintTimer = window.setTimeout(() => (el.glossaryHint.hidden = true), 6000);
+    return;
+  }
   const source = Array.from(picked.text).slice(0, GLOSSARY_MAX_SOURCE_CHARS).join("");
   const language = state.languages?.some((l) => l.code === picked.targetLanguage) ? picked.targetLanguage : null;
   const [row] = toGlossaryRows([{ source, target: "", target_language: language }]);
   if (!row) return;
   state.glossary.rows.push(row);
+  // T11: its empty translation is not an error until the user has typed in it or saves.
+  freshGlossaryRows.add(row.id);
   state.glossary.engineError = null;
   markGlossaryEdited();
-  showPage("settings");
+  void showPage("settings");
   renderGlossary();
   const target = el.glossaryRows.querySelector<HTMLInputElement>(`tr[data-row="${row.id}"] [data-field="target"]`);
   target?.scrollIntoView({ block: "center" });
@@ -3609,7 +5327,7 @@ async function submitGlossary(): Promise<void> {
   renderGlossaryErrors();
   const corrections = parseCorrectionsText(state.glossary.corrections);
   if (hasGlossaryErrors(local) || corrections.errors.length > 0) {
-    el.glossaryStatus.textContent = t("form.fixFields");
+    sayInSection(el.glossaryStatus, t("form.fixFields"));
     const invalidRow = el.glossaryRows.querySelector<HTMLElement>('[aria-invalid="true"]');
     (invalidRow ?? el.correctionsInput).focus();
     return;
@@ -3624,20 +5342,20 @@ async function submitGlossary(): Promise<void> {
     state.glossary.saving = false;
     // Rows edited (or imported) while saving stay as they are, still unsaved.
     if (state.glossary.revision === revision) fillGlossary(settings, true);
-    el.glossaryStatus.textContent = sessionActive() ? t("glossary.savedNextStart") : t("glossary.saved");
+    sayInSection(el.glossaryStatus, sessionActive() ? t("glossary.appliedNextStart") : t("glossary.applied"));
   } catch (e) {
     state.glossary.saving = false;
     const ce = asCommandError(e);
     const target = ce?.kind === "engine" && ce.code === "invalid_settings" ? glossaryErrorForEnginePath(ce.message) : null;
     if (target && ce?.kind === "engine") {
       state.glossary.engineError = { target, message: ce.message };
-      el.glossaryStatus.textContent = t("form.fixFields");
+      sayInSection(el.glossaryStatus, t("form.fixFields"));
     } else if (ce?.kind === "engine" && ce.message.startsWith("translation.glossary.corrections")) {
       // A correction rule the engine still rejects: show it under the box it came from.
       el.correctionsError.textContent = ce.message;
-      el.glossaryStatus.textContent = t("form.fixFields");
+      sayInSection(el.glossaryStatus, t("form.fixFields"));
     } else {
-      el.glossaryStatus.textContent = describeError(e);
+      sayInSection(el.glossaryStatus, describeError(e));
     }
     renderGlossaryErrors();
   }
@@ -3648,9 +5366,7 @@ async function exportGlossary(): Promise<void> {
   el.glossaryExport.disabled = true;
   try {
     const path = await api.transcriptSave(glossaryFileName(new Date()), glossaryToCsv(glossaryEntries()));
-    notify(t("glossary.exported", { path }), "info", [{ label: t("export.openFolder"), run: () => void openOutputFolder("transcripts") }], {
-      key: EXPORT_NOTICE,
-    });
+    notifySaved("glossary.exported", path);
   } catch (e) {
     reportError("error.exportGlossary", e);
   } finally {
@@ -3710,6 +5426,23 @@ function fillLanguageForm(settings: Settings, force = false): void {
   el.languagesStatus.textContent = "";
   showLanguageErrors({});
   renderLanguages();
+  renderUnapplied();
+}
+
+/**
+ * 「尚未套用」 next to the two sections that wait for 套用 (語言, 術語表), and
+ * whether closing the window has to ask first (PLAN「修訂・設定儲存」).
+ */
+function renderUnapplied(): void {
+  el.languagesUnapplied.hidden = !state.langDirty;
+  el.glossaryUnapplied.hidden = !state.glossary.dirty;
+  syncCloseGuard();
+}
+
+/** A section's own line (語言, 術語表, 運算主機位址); it also goes to the page's one status region. */
+function sayInSection(target: HTMLElement, text: string): void {
+  target.textContent = text;
+  if (text !== "") el.settingsAnnounce.textContent = text;
 }
 
 function renderLanguageOptions(field: LanguageField): void {
@@ -3721,9 +5454,17 @@ function renderLanguageOptions(field: LanguageField): void {
     return;
   }
   const value = form[field];
-  const options = filterLanguageOptions(languageOptions(list, field === "source"), state.langFilters[field], value);
+  const all = languageOptions(list, field === "source");
+  const options = filterLanguageOptions(all, state.langFilters[field], value);
   replace(select, ...options.map((o) => h("option", { value: o.value, dir: "auto" }, o.label)));
   select.value = value;
+  // S13: a filter that matches nothing says so instead of leaving only the current language in the menu.
+  const none = el.languagesForm.querySelector<HTMLElement>(`[data-filter-none="${field}"]`);
+  if (none) {
+    const nothing = filterFindsNothing(all, state.langFilters[field]);
+    none.hidden = !nothing;
+    setIfChanged(none, "textContent", nothing ? t("settings.languageFilterNone", { query: state.langFilters[field].trim() }) : "");
+  }
 }
 
 function renderLanguages(): void {
@@ -3842,7 +5583,7 @@ async function runLanguagePreview(form: LanguageForm): Promise<void> {
       showLanguageErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
       next = { state: "local_errors" };
     } else {
-      console.error("settings.preview_languages failed", e);
+      console.error("settings.preview_languages failed", describeError(e), e);
       next = { state: "error", message: describeError(e) };
     }
   }
@@ -3857,6 +5598,7 @@ function chooseLanguage(field: LanguageField, value: string): void {
   state.langForm = { ...state.langForm, [field]: value };
   state.langDirty = true;
   el.languagesStatus.textContent = "";
+  renderUnapplied();
   scheduleLanguagePreview();
 }
 
@@ -3879,7 +5621,7 @@ async function submitLanguages(): Promise<void> {
   const errors = validateLanguageForm(form, list);
   showLanguageErrors(errors);
   if (Object.keys(errors).length > 0) {
-    el.languagesStatus.textContent = t("form.fixFields");
+    sayInSection(el.languagesStatus, t("form.fixFields"));
     return;
   }
   const preview = state.langPreview.state === "ready" ? state.langPreview.preview : null;
@@ -3900,13 +5642,16 @@ async function submitLanguages(): Promise<void> {
     }
     fillLanguageForm(settings, true);
     renderModeNotes();
-    el.languagesStatus.textContent = sessionActive()
-      ? t("settings.languagesSavedNextStart")
-      : save.withModels
-        ? t("settings.languagesSavedWithModels")
-        : form.applyRecommended && !previewMatches(preview, form)
-          ? t("settings.languagesSavedNoPreview")
-          : t("settings.languagesSaved");
+    sayInSection(
+      el.languagesStatus,
+      sessionActive()
+        ? t("settings.languagesAppliedNextStart")
+        : save.withModels
+          ? t("settings.languagesAppliedWithModels")
+          : form.applyRecommended && !previewMatches(preview, form)
+            ? t("settings.languagesAppliedNoPreview")
+            : t("settings.languagesApplied"),
+    );
     // `differs` and the download sizes changed with the saved settings.
     scheduleLanguagePreview(0);
   } catch (e) {
@@ -3914,9 +5659,9 @@ async function submitLanguages(): Promise<void> {
     const field = ce?.kind === "engine" && ce.code === "invalid_settings" ? languageFieldForEnginePath(ce.message) : null;
     if (field && ce?.kind === "engine") {
       showLanguageErrors({ [field]: t("form.engineRejected", { message: ce.message }) });
-      el.languagesStatus.textContent = t("form.fixFields");
+      sayInSection(el.languagesStatus, t("form.fixFields"));
     } else {
-      el.languagesStatus.textContent = describeError(e);
+      sayInSection(el.languagesStatus, describeError(e));
     }
   } finally {
     renderLanguagePreview();
@@ -3926,17 +5671,12 @@ async function submitLanguages(): Promise<void> {
 // ---------------------------------------------------------------- remote compute (lib/remote.ts)
 
 /** "與運算主機的連線中斷，重新連線中" while a remote session reconnects. */
-const RECONNECT_NOTICE = "remote-reconnecting";
+
 /** Answers of `remote.status`; one that arrives after a newer answer is dropped. */
 const remoteReads = new Latest();
 
 function computeSettings(): ComputeSettings {
   return state.settings?.compute ?? DEFAULT_SETTINGS.compute;
-}
-
-function forgetMissingModels(): void {
-  state.missing = null;
-  noticeFor(MISSING_NOTICE)?.remove();
 }
 
 /** The rail's 運算位置: the choice, the compute host and its round trip. */
@@ -3956,8 +5696,9 @@ function renderComputeRail(): void {
   const choosing = state.addressChoice !== null;
   for (const button of el.computeChoices) {
     button.setAttribute("aria-checked", String(button.dataset.compute === (choosing ? "serve" : role)));
-    button.disabled = locked;
+    setRadioDisabled(button, locked);
   }
+  radioGroups.compute?.sync();
   const view = computeRailView(c, state.rttMs, state.remote);
   setIfChanged(el.computeHint, "textContent", view.hint);
   el.computeHint.hidden = choosing;
@@ -3966,10 +5707,50 @@ function renderComputeRail(): void {
   setIfChanged(el.computeRtt, "textContent", view.rtt ?? "");
   el.computeSettings.hidden = choosing || view.action !== "settings";
   el.computePair.hidden = choosing || view.action !== "pair";
-  el.computePair.disabled = !engineReady() || state.pairDialog !== null;
+  el.computePair.disabled = !engineReady();
+  // R8: opening this computer to others may make the OS ask about its firewall; say what to answer.
+  const firewall = PLATFORM === "linux" ? null : t(PLATFORM === "mac" ? "compute.firewallMac" : "compute.firewallWindows");
+  const opening = choosing || (role === "serve" && !state.remote?.server.peer);
+  el.computeFirewall.hidden = firewall === null || !opening;
+  setIfChanged(el.computeFirewall, "textContent", firewall ?? "");
   renderAddressChoice(locked);
   renderHostInfo();
   renderModeBar();
+  renderRailSummary();
+}
+
+/**
+ * While subtitles run, the settings they locked (mode, sound source, role)
+ * fold into a few lines, so the rail stays short and 停止 in sight (WP1c).
+ */
+function renderRailSummary(): void {
+  const active = sessionActive();
+  el.railLocked.hidden = active;
+  el.railSummary.hidden = !active;
+  if (active) {
+    const lines = railSummary({
+      mode: state.mode,
+      settings: state.settings ?? DEFAULT_SETTINGS,
+      deviceName: deviceName(),
+      compute: computeSettings(),
+      rttMs: state.rttMs,
+      reconnecting: state.reconnecting,
+    });
+    // Runs every second with the metrics: rebuilt only when a line changed.
+    const text = lines.join("\n");
+    if (el.railSummaryLines.dataset.text !== text) {
+      el.railSummaryLines.dataset.text = text;
+      replace(el.railSummaryLines, ...lines.map((line) => h("li", {}, line)));
+    }
+  }
+  updateRailScrollHints();
+}
+
+/** The fades at the middle's edges say there is more to scroll to (lib/rail.ts). */
+function updateRailScrollHints(): void {
+  const hints = scrollHints(el.railScroll);
+  setIfChanged(el.railScroll.dataset, "above", String(hints.above));
+  setIfChanged(el.railScroll.dataset, "below", String(hints.below));
 }
 
 /** The rail's "which network" question (several addresses), or why serving cannot start (none). */
@@ -3991,11 +5772,19 @@ function renderAddressChoice(locked: boolean): void {
   }
   const options = addresses.map((address) => {
     const button = h("button", { type: "button", class: "compute-choice" }, addressLabel(address));
+    // Plain buttons, not radios (they sit outside the radiogroup), so native disabled is fine here.
     button.disabled = locked;
     button.addEventListener("click", () => void setComputeRole("serve", address));
     return button;
   });
-  replace(el.computeAddresses, h("p", { class: "rail-hint" }, t("compute.chooseAddress")), ...options, cancel);
+  // R8: the role is not on yet; this is the step that is left.
+  replace(
+    el.computeAddresses,
+    h("p", { class: "rail-hint compute-step" }, t("compute.oneMoreStep")),
+    h("p", { class: "rail-hint" }, t("compute.chooseAddress")),
+    ...options,
+    cancel,
+  );
 }
 
 /** The models page manages the compute host's models while another computer computes (compute-capacity.md 七). */
@@ -4056,6 +5845,8 @@ async function setComputeRole(role: ComputeRole, listenHost?: string): Promise<v
       await refreshRemote();
     }
     afterComputeChange();
+    // R8: the step that is left sits low in the rail's scrolling middle; bring it into sight.
+    if (state.addressChoice !== null) el.computeAddresses.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -4071,10 +5862,12 @@ async function syncComputeSettings(): Promise<void> {
 
 /** Everything that depends on where recognition runs. */
 function afterComputeChange(): void {
+  // R9: a compute-host error belongs to "用另一台電腦處理"; after switching away it no longer applies.
+  if (computeRole(computeSettings()) !== "remote") notices.removeByKey(NOTICE_KEYS.remoteError);
   renderRemote();
-  // Missing local models, this computer's translation server and its hardware offers only matter when computing here.
-  if (!needsLocalModels(computeSettings())) forgetMissingModels();
+  // This computer's translation server and its hardware offers only matter when computing here.
   renderTranslationGuide();
+  renderTranscriptEmpty();
   renderOffer();
   renderSpeakers();
 }
@@ -4083,39 +5876,60 @@ function afterComputeChange(): void {
 function onReconnectStatus(next: EngineState, reconnecting: boolean | null): void {
   const action = reconnectNotice(next, reconnecting);
   if (action !== "keep") state.reconnecting = action === "show";
-  if (action === "clear") noticeFor(RECONNECT_NOTICE)?.remove();
-  else if (action === "show" && !noticeFor(RECONNECT_NOTICE)) {
-    notify(t("remote.reconnecting"), "info", [], { key: RECONNECT_NOTICE });
+  // The last round trip is history while the link is down (N5); the next metrics bring a new one.
+  if (action === "show") state.rttMs = null;
+  if (action === "clear") notices.removeByKey(NOTICE_KEYS.reconnect);
+  else if (action === "show" && !notices.byKey(NOTICE_KEYS.reconnect)) {
+    // A problem with the session, not a confirmation (N5): it stays until the link is back and is an alert.
+    notices.add({ kind: "error", key: NOTICE_KEYS.reconnect, text: msg("remote.reconnecting") });
   }
   renderModeBar();
+  // The status line, the rail's summary and the transcript say it too; 「沒有聽到聲音」 is not the reason.
+  renderStatus();
+  renderMetrics();
+}
+
+/** 「打開系統設定」 for a macOS permission error (docs/specs/capture.md 權限被拒); none elsewhere. */
+function privacyActions(code: string | null): NoticeAction[] {
+  const url = privacySettingsUrl(code);
+  if (url === null || !onMac()) return [];
+  return [{ id: "privacy", label: msg("permission.openSettings"), run: () => void openPrivacySettings(url) }];
+}
+
+async function openPrivacySettings(url: string): Promise<void> {
+  try {
+    await api.openPrivacySettings(url);
+  } catch (e) {
+    reportError("error.openPrivacySettings", e);
+  }
 }
 
 /** A session error, with "改用這台電腦處理" / "設定運算主機" when the compute host is the problem. */
 function notifyStatusError(code: string | null, detail: string | null): void {
-  let notice: HTMLElement | null = null;
-  const actions: NoticeAction[] = remoteErrorActions(code).map((action) =>
+  const actions: NoticeAction[] = [...privacyActions(code), ...remoteErrorActions(code).map((action) =>
     action === "use_local"
       ? {
-          label: t("remote.useLocal"),
-          run: () => {
-            notice?.remove();
-            void setComputeRole("local");
-          },
+          id: "use-local",
+          label: msg("remote.useLocal"),
+          // Switching roles clears the compute-host error (afterComputeChange, R9).
+          run: () => void setComputeRole("local"),
         }
-      : { label: t("compute.openSettings"), run: () => void openRemoteSettings() },
-  );
-  notice = notify(describeStatusError(code, detail), "bad", actions);
+      : { id: "settings", label: msg("compute.openSettings"), run: () => void openRemoteSettings() },
+  )];
+  notices.add(sessionErrorNotice(code, { lazy: () => describeStatusError(code, detail) }, actions));
+  // A compute host that says "not paired" may have been re-paired elsewhere: ask again (start-readiness).
+  if (code === "remote_not_paired") void refreshHostInfo();
 }
 
 async function openRemoteSettings(): Promise<void> {
   await showPage("settings");
-  el.remoteBlock.scrollIntoView({ block: "start" });
-  el.remoteHost.focus();
+  revealInPage(el.remoteBlock);
+  el.remoteHost.focus({ preventScroll: true });
 }
 
 async function openServeSettings(): Promise<void> {
   await showPage("settings");
-  el.serveBlock.scrollIntoView({ block: "start" });
+  revealInPage(el.serveBlock);
 }
 
 /** Reads `remote.status` (identity, server, paired lists). */
@@ -4127,7 +5941,7 @@ async function refreshRemote(): Promise<void> {
     if (remoteReads.isCurrent(token)) adoptRemote(status);
   } catch (e) {
     if (!remoteReads.isCurrent(token)) return;
-    console.error("remote.status failed:", e);
+    console.error("remote.status failed:", describeError(e), e);
     state.remoteLoadError = describeError(e);
     renderRemote();
   }
@@ -4171,6 +5985,7 @@ function onRemoteEvent(ev: RemoteEvent): void {
 }
 
 function renderRemote(): void {
+  syncMultiOpen();
   renderComputeRail();
   renderModelsRemote();
   renderRemoteSection();
@@ -4194,12 +6009,13 @@ function renderTrustedList(
     replace(list, h("li", { class: "remote-empty" }, t(empty)));
     return;
   }
-  replace(list, ...entries.map((entry) => trustedRow(entry, role)));
+  // Two computers with the same name: the fingerprint's start tells them apart (item 9).
+  const names = trustedNames(entries, t("pair.unknownPeer"));
+  replace(list, ...entries.map((entry) => trustedRow(entry, role, names.get(entry.spki) ?? entry.name)));
 }
 
-function trustedRow(entry: TrustedEntry, role: UnpairRole): HTMLLIElement {
+function trustedRow(entry: TrustedEntry, role: UnpairRole, name: string): HTMLLIElement {
   const key = `${role}:${entry.spki}`;
-  const name = entry.name.trim() === "" ? t("pair.unknownPeer") : entry.name;
   const info = h(
     "div",
     { class: "remote-entry" },
@@ -4248,7 +6064,7 @@ async function unpair(spki: string, role: UnpairRole): Promise<void> {
   }
 }
 
-// ----- A: the compute host form
+// ----- A: the compute host form (address and port go with 配對 or 連線, never on their own)
 
 function readRemoteForm(): RemoteForm {
   return { host: el.remoteHost.value, port: el.remotePort.value };
@@ -4258,6 +6074,14 @@ function showRemoteErrors(errors: RemoteFormErrors): void {
   showFieldErrors(el.remoteForm, ["host", "port"] as const, errors);
 }
 
+/** S2: the first field with a mistake gets focus (the port sits under 進階, which opens). */
+function focusRemoteError(errors: RemoteFormErrors): void {
+  const field = errors.host ? el.remoteHost : errors.port ? el.remotePort : null;
+  if (!field) return;
+  revealInPage(field.closest<HTMLElement>(".field") ?? field);
+  field.focus({ preventScroll: true });
+}
+
 /** Shows the saved compute host, unless the user is editing the form. */
 function fillRemoteForm(settings: Settings, force = false): void {
   if (state.remoteDirty && !force) return;
@@ -4265,6 +6089,7 @@ function fillRemoteForm(settings: Settings, force = false): void {
   el.remoteHost.value = form.host;
   el.remotePort.value = form.port;
   state.remoteDirty = false;
+  syncCloseGuard();
   showRemoteErrors({});
 }
 
@@ -4272,9 +6097,13 @@ function fillRemoteForm(settings: Settings, force = false): void {
 async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<boolean> {
   const errors = validateRemoteForm(form, requireHost);
   showRemoteErrors(errors);
-  if (Object.keys(errors).length) return false;
+  if (Object.keys(errors).length) {
+    focusRemoteError(errors);
+    return false;
+  }
   if (!state.settings || !remoteFormDiffers(form, state.settings.compute)) {
     state.remoteDirty = false;
+    syncCloseGuard();
     return true;
   }
   try {
@@ -4282,23 +6111,27 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
     adoptSettings(settings, revision);
     // Another compute host: the report of the previous one says nothing about it.
     hostReads.invalidate();
-    state.hostInfo = { status: "idle", host: null, error: null };
+    state.hostInfo = { status: "idle", host: null, error: null, code: null };
     state.hostConfirm = null;
     state.hostDownloads = new Map();
     void refreshHostInfo();
     // Typed more while saving: keep the newer text (it is still unsaved).
     if (el.remoteHost.value === form.host && el.remotePort.value === form.port) state.remoteDirty = false;
+    syncCloseGuard();
     renderComputeRail();
     return true;
   } catch (e) {
     const ce = asCommandError(e);
     const field = ce?.kind === "engine" && ce.code === "invalid_settings" ? remoteFieldForEnginePath(ce.message) : null;
-    if (field && ce?.kind === "engine") showRemoteErrors({ [field]: ce.message });
-    else reportError("error.saveRemote", e);
+    if (field && ce?.kind === "engine") {
+      showRemoteErrors({ [field]: ce.message });
+      focusRemoteError({ [field]: ce.message });
+    } else reportError("error.saveRemote", e);
     return false;
   }
 }
 
+/** 連線 (and Enter in the form): use this address for a compute host already paired. */
 async function submitRemoteForm(): Promise<void> {
   if (state.remoteSaving) return;
   state.remoteSaving = true;
@@ -4306,7 +6139,7 @@ async function submitRemoteForm(): Promise<void> {
   renderRemoteSection();
   try {
     const saved = await saveRemoteForm(readRemoteForm(), false);
-    el.remoteStatus.textContent = saved ? t("remote.saved") : "";
+    sayInSection(el.remoteStatus, saved ? t("remote.connectSaved") : "");
   } finally {
     state.remoteSaving = false;
     renderRemoteSection();
@@ -4315,7 +6148,8 @@ async function submitRemoteForm(): Promise<void> {
 
 /** 配對: saves the address (later sessions connect there), then asks the engine to pair. */
 async function startClientPairing(): Promise<void> {
-  if (state.remoteSaving || state.pairDialog) return;
+  if (state.remoteSaving || (state.pairDialog && !isPairDialogFinished(state.pairDialog))) return;
+  const attempt = ++pairAttempt;
   const form = readRemoteForm();
   state.remoteSaving = true;
   el.remoteStatus.textContent = "";
@@ -4327,23 +6161,30 @@ async function startClientPairing(): Promise<void> {
     state.remoteSaving = false;
     renderRemoteSection();
   }
-  if (!saved) return;
+  // Closed (or started again) while the address was being saved: this attempt is over.
+  if (attempt !== pairAttempt) return;
+  if (!saved) {
+    // 重試 from a dialog whose address is no longer valid: the dialog goes, the mistake is shown in the form.
+    if (state.pairDialog) setPairDialog(null);
+    return;
+  }
   const host = form.host.trim();
-  const port = parsePort(form.port) ?? computeSettings().port;
+  const port = parseListenPort(form.port) ?? computeSettings().port;
   setPairDialog(openPairDialog("client", formatHostPort(host, port)));
   try {
     await api.remotePair(host, port);
-    setPairDialog(pairCommandDone(state.pairDialog));
+    if (attempt === pairAttempt) setPairDialog(pairCommandDone(state.pairDialog));
   } catch (e) {
-    console.error("remote_pair failed:", e);
-    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+    console.error("remote_pair failed:", describeError(e), e);
+    if (attempt === pairAttempt) setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
   }
 }
 
 function renderRemoteSection(): void {
   const ready = engineReady();
   el.remoteSave.disabled = !ready || state.remoteSaving;
-  el.remotePair.disabled = !ready || state.remoteSaving || state.pairDialog !== null;
+  // aria-disabled, not disabled: the button keeps focus, so closing the dialog can give it back (S7).
+  setAttributeIfChanged(el.remotePair, "aria-disabled", String(!ready || state.remoteSaving));
   renderTrustedList(el.remoteServers, state.remote?.servers ?? null, "server", "remote.serversEmpty");
 }
 
@@ -4353,7 +6194,7 @@ function renderRemoteSection(): void {
 const hostReads = new Latest();
 /** What each host-info container last drew, so a re-render with the same inputs (every second) is skipped. */
 const hostInfoDrawn = new WeakMap<HTMLElement, string>();
-const HOST_CHANGED_NOTICE = "host-changed";
+
 
 /**
  * Asks the compute host what it can run (one probe; it does not take its GPU).
@@ -4364,19 +6205,31 @@ const HOST_CHANGED_NOTICE = "host-changed";
 async function refreshHostInfo(): Promise<void> {
   if (!engineReady() || computeSettings().host === "") return;
   const token = hostReads.next();
-  state.hostInfo = { ...state.hostInfo, status: "loading", error: null };
+  state.hostInfo = { ...state.hostInfo, status: "loading", error: null, code: null };
   renderHostInfo();
   let next: HostInfoState;
+  const previous = state.hostInfo.host ?? state.lastHost;
   try {
-    next = { status: "ready", host: await api.remoteHostInfo(), error: null };
+    next = { status: "ready", host: await api.remoteHostInfo(), error: null, code: null };
   } catch (e) {
-    console.error("remote_host_info failed:", e);
-    // A report from before the failure may no longer be true (the compute host changed or went away).
-    next = { status: "error", host: null, error: hostInfoErrorText(engineCode(e), describeError(e)) };
+    const code = engineCode(e);
+    // Not paired yet, the compute host off: the page says so in plain words; only faults are errors (N8).
+    if (isExpectedHostInfoFailure(code)) console.info("remote_host_info:", describeError(e));
+    else console.error("remote_host_info failed:", describeError(e), e);
+    // A report from before the failure may no longer be true (the compute host changed or went away):
+    // it is kept only as 「上次的資訊」, locked (M12).
+    next = { status: "error", host: null, error: hostInfoErrorText(code, describeError(e)), code };
   }
   if (!hostReads.isCurrent(token)) return;
   state.hostInfo = next;
-  renderHostInfo();
+  if (next.host) state.lastHost = next.host;
+  else if (next.status === "error") {
+    state.lastHost = previous;
+    // 「已套用…」 was about the compute host that is gone now (M12).
+    state.hostModelStatus = null;
+  }
+  // Not only the host lines: 開始 waits while the compute host says this computer is not paired.
+  renderStatus();
 }
 
 /** The rail's compute host line and model menu, the settings section's copy, the models page and the mode bar. */
@@ -4400,7 +6253,13 @@ function hostInfoLine(c: ComputeSettings): { text: string; error: boolean } {
     case "loading":
       return { text: t("host.loading"), error: false };
     case "error":
-      return { text: t("host.failed", { reason: s.error ?? t("common.unknownReason") }), error: true };
+      // R6: the failures with a button get a short line; the button below says what to do.
+      return {
+        text:
+          hostInfoShortError(s.code, formatHostPort(c.host, c.port)) ??
+          t("host.failed", { reason: s.error ?? t("common.unknownReason") }),
+        error: true,
+      };
     case "ready":
       return { text: s.host ? hostSummary(s.host) : t("host.noInfo"), error: false };
   }
@@ -4442,7 +6301,12 @@ function hostRefreshButton(): HTMLButtonElement {
 }
 
 function hostSummaryLine(rail: boolean): HTMLElement {
-  const line = hostInfoLine(computeSettings());
+  const c = computeSettings();
+  const s = state.hostInfo;
+  if (!rail && (c.host === "" || (s.status === "error" && s.code === "remote_not_paired"))) {
+    return h("p", { class: "field-help host-summary" }, t("host.pairFirst"));
+  }
+  const line = hostInfoLine(c);
   const hint = rail ? "rail-hint" : "field-help";
   return h(
     "p",
@@ -4460,6 +6324,8 @@ function hostWarning(host: HostInfo): HTMLElement | null {
 }
 
 interface ModelFieldSpec {
+  /** 「上次的資訊」: shown, never changed (M12). */
+  locked?: boolean;
   kind: ModelKind;
   slot: ModelSlot;
   /** Element id prefix: the rail, the settings section and the models page each have their own copy. */
@@ -4484,7 +6350,7 @@ function hostModelField(spec: ModelFieldSpec): HTMLElement {
   const pending = state.hostConfirm;
   const asking = pending?.kind === "set" && pending.model === spec.kind && pending.slot === spec.slot ? pending : null;
   select.value = asking?.id ?? spec.value;
-  select.disabled = hostLocked();
+  select.disabled = spec.locked === true || hostLocked();
   select.addEventListener("change", () => chooseHostModel(spec.kind, spec.slot, select.value, spec.container));
 
   let confirm: HTMLElement | null = null;
@@ -4533,6 +6399,7 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
   replace(
     container,
     hostSummaryLine(rail),
+    ...hostFixButtons(rail),
     !rail && host?.translation_model ? h("p", { class: hint }, t("host.translation", { model: host.translation_model })) : null,
     host ? hostWarning(host) : null,
     host
@@ -4555,6 +6422,30 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
   );
 }
 
+/**
+ * R6: what to do when the compute host could not be asked — pair, work on this
+ * computer, or the settings (重新整理 is always there, hostRefreshButton). The
+ * models page always offers both ways out (M12).
+ */
+function hostFixButtons(rail: boolean, page = false): HTMLButtonElement[] {
+  if (state.hostInfo.status !== "error") return [];
+  const actions = hostInfoActions(state.hostInfo.code);
+  if (page) for (const extra of ["settings", "use_local"] as const) if (!actions.includes(extra)) actions.push(extra);
+  return actions.flatMap((action) => {
+    // In the settings section the form is right there: no 「去設定」 pointing at itself (S12).
+    if (action === "refresh" || (action === "settings" && !rail && !page)) return [];
+    const label = action === "pair" ? "start.action.pair" : action === "use_local" ? "remote.useLocal" : "compute.goSettings";
+    const button = h("button", { type: "button", class: "link-button" }, t(label));
+    button.disabled = !engineReady();
+    button.addEventListener("click", () => {
+      if (action === "pair") void startClientPairing();
+      else if (action === "use_local") void setComputeRole("local");
+      else void openRemoteSettings();
+    });
+    return [button];
+  });
+}
+
 /** The models page while another computer computes: everything about the compute host's models. */
 function drawHostModels(): void {
   const container = el.modelsHostBody;
@@ -4566,7 +6457,10 @@ function drawHostModels(): void {
     replace(container, h("p", { class: "field-help" }, t("hostModels.noHost")), h("div", {}, go));
     return;
   }
-  const host = state.hostInfo.host;
+  const failed = state.hostInfo.status === "error";
+  // M12: while the compute host cannot be reached, its last report stays visible but locked.
+  const host = state.hostInfo.host ?? (failed ? state.lastHost : null);
+  const locked = state.hostInfo.host === null;
   const toolbar = h(
     "div",
     { class: "host-toolbar" },
@@ -4574,12 +6468,14 @@ function drawHostModels(): void {
     h("span", { class: "field-help" }, formatHostPort(c.host, c.port)),
     hostRefreshButton(),
   );
+  const fixes = failed ? h("div", { class: "form-actions host-fixes" }, ...hostFixButtons(false, true)) : null;
   if (!host) {
-    replace(container, toolbar, hostStatusLine(false));
+    replace(container, toolbar, fixes, hostStatusLine(false));
     return;
   }
   const field = (kind: ModelKind, slot: ModelSlot, label: StringKey, help: StringKey | null, options: HostModelOption[]) =>
     hostModelField({
+      locked,
       kind,
       slot,
       where: "page",
@@ -4596,6 +6492,8 @@ function drawHostModels(): void {
   replace(
     container,
     toolbar,
+    fixes,
+    locked ? h("p", { class: "field-help host-last" }, t("hostModels.lastInfo")) : null,
     hostWarning(host),
     h("h3", { class: "host-subhead" }, t("hostModels.asrHeading")),
     field("asr", "fast", "hostModels.fast", "hostModels.fastHelp", hostSlotOptions(host, "fast")),
@@ -4609,14 +6507,16 @@ function drawHostModels(): void {
           field("translation", "final", "hostModels.translationFinal", null, trFinal),
         )
       : h("p", { class: "field-help" }, t("hostModels.translationNone")),
+    // M13: the compute host's translation models are installed there, not from this computer.
+    h("p", { class: "field-help" }, t("hostModels.translationOnHost")),
     hostStatusLine(false),
     h("h3", { class: "host-subhead" }, t("hostModels.more")),
-    hostDownloadList(host),
+    hostDownloadList(host, locked),
   );
 }
 
 /** The models the compute host has not downloaded, each with 在運算主機下載 or its progress. */
-function hostDownloadList(host: HostInfo): HTMLElement {
+function hostDownloadList(host: HostInfo, locked: boolean): HTMLElement {
   const rows = hostDownloadRows(host, state.hostDownloads);
   if (!rows.length) return h("p", { class: "field-help" }, t("hostModels.moreNone"));
   const list = h("ul", { class: "host-downloads" });
@@ -4631,8 +6531,14 @@ function hostDownloadList(host: HostInfo): HTMLElement {
         h("span", {}, downloadText(p)),
       );
     } else {
-      const button = h("button", { type: "button", class: "ghost" }, t("hostModels.download"));
-      button.disabled = hostLocked();
+      const failed = p?.state === "error";
+      // After a failure the sentence says 「重新下載」: the button is called that too (N3).
+      const button = h(
+        "button",
+        { type: "button", class: "ghost", "aria-label": t(failed ? "asr.redownloadLabel" : "asr.downloadLabel", { model: row.id }) },
+        failed ? t("common.redownload") : t("hostModels.download"),
+      );
+      button.disabled = locked || hostLocked();
       button.addEventListener("click", () => void downloadOnHost(row.id, false));
       action = h("div", {}, p?.state === "error" ? h("p", { class: "field-error" }, downloadText(p)) : null, button);
     }
@@ -4660,7 +6566,14 @@ function hostDownloadList(host: HostInfo): HTMLElement {
         {},
         h("span", { class: "model-id" }, row.id),
         row.need ? h("span", { class: "field-help" }, row.need) : null,
-        h("span", { class: "host-fit", "data-fit": row.fit }, (row.heavy ? "⚠ " : "") + fitText(row.fit)),
+        // Memory and speed as two labels (hardware.md 效能告知); a too-heavy one still marked ⚠.
+        h(
+          "span",
+          { class: "perf-tags" },
+          ...row.tags.map((tag) =>
+            h("span", { class: "perf-tag", "data-kind": tag.kind, "data-tone": tag.tone }, (tag.tone === "over" ? "⚠ " : "") + tag.text),
+          ),
+        ),
         action,
         confirm,
       ),
@@ -4707,18 +6620,12 @@ async function applyHostModel(kind: ModelKind, slot: ModelSlot, id: string): Pro
     const host = await api.remoteHostSetModels(setModelArgs(kind, slot, id));
     // Its answer is newer than any report still on the way.
     hostReads.invalidate();
-    if (host) state.hostInfo = { status: "ready", host, error: null };
+    if (host) state.hostInfo = { status: "ready", host, error: null, code: null };
     else reread = true;
     state.hostModelStatus = t("hostModels.applied");
   } catch (e) {
-    console.error("remote_host_set_models failed:", e);
-    notify(
-      t("common.withReason", {
-        context: t("error.setHostModels"),
-        reason: hostManageErrorText(engineCode(e), describeError(e)),
-      }),
-      "bad",
-    );
+    console.error("remote_host_set_models failed:", describeError(e), e);
+    notices.add(failureNotice("error.setHostModels", () => hostManageErrorText(engineCode(e), describeError(e))));
     state.hostModelStatus = null;
   } finally {
     state.hostModelSaving = false;
@@ -4745,22 +6652,17 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
     total_bytes: 0,
     state: "downloading",
     error: null,
+    code: null,
   });
   renderHostInfo();
   try {
     await api.remoteHostDownload(id);
   } catch (e) {
-    console.error("remote_host_download failed:", e);
+    console.error("remote_host_download failed:", describeError(e), e);
     const next = new Map(state.hostDownloads);
     next.delete(id);
     state.hostDownloads = next;
-    notify(
-      t("common.withReason", {
-        context: t("error.hostDownload"),
-        reason: hostManageErrorText(engineCode(e), describeError(e)),
-      }),
-      "bad",
-    );
+    notices.add(failureNotice("error.hostDownload", () => hostManageErrorText(engineCode(e), describeError(e))));
     renderHostInfo();
   }
 }
@@ -4769,7 +6671,7 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
 function onHostDownload(ev: HostDownloadProgress): void {
   state.hostDownloads = applyHostDownload(state.hostDownloads, ev);
   if (ev.state === "done") {
-    notify(t("hostModels.downloadDone", { model: ev.model }), "info", [], { autoDismiss: true });
+    confirmNotice(msg("hostModels.downloadDone", { model: ev.model }));
     void refreshHostInfo();
   }
   renderHostInfo();
@@ -4779,7 +6681,8 @@ function onHostDownload(ev: HostDownloadProgress): void {
 
 /** `host_changed`: another computer changed this one's models; say who and what, then show the new settings. */
 async function onHostChanged(ev: HostChangedEvent): Promise<void> {
-  notify(hostChangedText(state.settings, ev), "info", [], { key: HOST_CHANGED_NOTICE });
+  const before = state.settings;
+  confirmNotice({ lazy: () => hostChangedText(before, ev) }, { key: NOTICE_KEYS.hostChanged });
   await reloadSettings();
   renderServe();
 }
@@ -4808,8 +6711,15 @@ function renderServe(): void {
   // A later serving must not start from this one's last peer.
   if (!serving && state.serving.received) state.serving = emptyServing();
   el.servePanel.hidden = !serving;
+  // T10: the page is about this computer's work for others: its heading says 運算主機, the panel comes first
+  // and the subtitle tools (nothing to act on) are hidden. data-i18n follows, so a language switch keeps it.
+  if (serving) el.transcriptPage.dataset.role = "serve";
+  else delete el.transcriptPage.dataset.role;
+  const heading = serving ? "serve.panelLabel" : "transcript.title";
+  setIfChanged(el.transcriptHeading.dataset, "i18n", heading);
+  setIfChanged(el.transcriptHeading, "textContent", t(heading));
   // The panel takes the empty hint's place.
-  el.transcriptEmpty.hidden = serving || state.subtitles.lines.length > 0;
+  renderTranscriptEmpty();
   if (serving) {
     const view = servePanel();
     setIfChanged(el.servePanel.dataset, "tone", view.tone);
@@ -4845,7 +6755,7 @@ function renderModeBar(): void {
     compute: c,
     host: state.hostInfo.host,
     rttMs: state.rttMs,
-    sessionActive: sessionActive(),
+    session: state.sessionState,
     reconnecting: state.reconnecting,
     serveHeadline: computeRole(c) === "serve" ? servePanel().headline : "",
   });
@@ -4894,17 +6804,13 @@ function drawLoadView(view: LoadView, parts: LoadParts): void {
   // Scaled, not resized (see .meter-fill): this runs once a second.
   setIfChanged(parts.fill.style, "transform", `scaleX(${(view.percent ?? 0) / 100})`);
   setAttributeIfChanged(parts.bar, "aria-valuenow", String(view.percent ?? 0));
-  setAttributeIfChanged(
-    parts.bar,
-    "aria-valuetext",
-    view.percent === null ? view.text : `${t("load.percent", { percent: view.percent })} ${view.text}`,
-  );
+  // The line already reads 「負荷 78%・接近上限」 (lib/load.ts loadLine).
+  setAttributeIfChanged(parts.bar, "aria-valuetext", view.text);
   setAttributeIfChanged(parts.bar, "aria-label", t("load.chart"));
   setAttributeIfChanged(parts.line, "d", view.path);
   setIfChanged(parts.text, "textContent", view.text);
   parts.detail.hidden = view.detail === null;
   setIfChanged(parts.detail, "textContent", view.detail ?? "");
-  setIfChanged(parts.detail, "title", t("load.speedHelp"));
 }
 
 // ----- B: providing compute to other computers
@@ -4927,14 +6833,20 @@ function renderServeSection(): void {
         ? t("serve.identity", { fingerprint: r.identity.fingerprint })
         : t("serve.identityError", { error: r.identity_error ?? t("common.unknown") });
   setIfChanged(el.serveIdentity, "textContent", identity);
-  el.serveIdentity.classList.toggle("field-error", r === null ? state.remoteLoadError !== null : r.identity === null);
+  const identityBroken = r === null ? state.remoteLoadError !== null : r.identity === null;
+  el.serveIdentity.classList.toggle("field-error", identityBroken);
+  // A broken identity is the one technical detail that needs the user: it is not left folded away.
+  if (identityBroken) el.serveTech.open = true;
   renderIdentityReset(r, ready);
 
-  const wanted = wantedListenHost();
+  // S3: the menu says which network each address is on; with a single address it is chosen already.
+  const addresses = listenHostOptions(r, computeSettings().listen_host);
+  let wanted = wantedListenHost();
+  if (wanted === "" && addresses.length === 1) wanted = addresses[0] ?? "";
   replace(
     el.serveHost,
     h("option", { value: "" }, t("serve.listenHostChoose")),
-    ...listenHostOptions(r, computeSettings().listen_host).map((address) => h("option", { value: address }, address)),
+    ...addresses.map((address) => h("option", { value: address }, addressLabel(address))),
   );
   el.serveHost.value = wanted;
   el.serveHost.disabled = !ready || state.serveBusy;
@@ -4942,10 +6854,17 @@ function renderServeSection(): void {
   el.servePort.disabled = !ready || state.serveBusy;
 
   el.serveEnabled.checked = r?.server.enabled ?? computeSettings().server_enabled;
-  el.serveEnabled.disabled = !ready || state.serveBusy;
+  // While switching: aria-disabled, not disabled, so keyboard focus stays on the switch (X-01);
+  // its click handler ignores presses meanwhile.
+  el.serveEnabled.disabled = !ready;
+  setAttributeIfChanged(el.serveEnabled, "aria-disabled", String(state.serveBusy));
+  setAttributeIfChanged(el.serveEnabled, "aria-busy", String(state.serveBusy));
   setIfChanged(el.serveState, "textContent", r ? serverStateText(r.server) : "");
   el.serveState.classList.toggle("field-error", Boolean(r?.server.error));
-  el.servePairOpen.disabled = !ready || state.pairDialog !== null;
+  // S4: pairing needs this computer to be accepting connections; until then the button says why.
+  const canPair = ready && Boolean(r?.server.listening);
+  setAttributeIfChanged(el.servePairOpen, "aria-disabled", String(!canPair));
+  setIfChanged(el.servePairHelp, "textContent", t(canPair || !ready ? "serve.pairOpenHelp" : "serve.pairNeedsServing"));
 
   const peer = r?.server.peer ?? null;
   const current = h("p", { class: "field-help" }, serverPeerText(peer));
@@ -4960,26 +6879,51 @@ function renderServeSection(): void {
   renderTrustedList(el.servePeers, r?.peers ?? null, "peer", "serve.peersEmpty");
 }
 
-/** `remote_server_set` with the chosen address and port (the engine saves them in `compute`). */
+/** S3: why the switch did not turn on, under the menu, with focus there. */
+function showServeHostError(message: string): void {
+  el.serveHostError.textContent = message;
+  el.serveHost.setAttribute("aria-invalid", String(message !== ""));
+  el.serveHost.closest(".field")?.classList.toggle("has-error", message !== "");
+}
+
+/**
+ * `remote_server_set` with the chosen address and port (the engine saves them in
+ * `compute`). Turning on without a network chosen is not sent at all (S3): the
+ * switch stays off and the menu says what is missing.
+ */
 async function applyServe(enabled: boolean): Promise<void> {
   if (state.serveBusy) return;
+  const listenHost = el.serveHost.value;
+  if (enabled && listenHost === "") {
+    el.serveEnabled.checked = false;
+    showServeHostError(t("serve.chooseFirst"));
+    el.serveHost.focus();
+    return;
+  }
+  showServeHostError("");
   const port = parseListenPort(el.servePort.value);
-  if (port === null) {
-    el.servePortError.textContent = t("validation.remotePort", { min: LISTEN_PORT_RANGE[0], max: LISTEN_PORT_RANGE[1] });
+  // Only turning on (or changing while on) needs the port; turning off must always work.
+  if (port === null && enabled) {
+    el.servePortError.textContent = portRangeError();
+    el.servePort.setAttribute("aria-invalid", "true");
     renderServeSection();
+    revealInPage(el.servePort.closest<HTMLElement>(".field") ?? el.servePort);
+    el.servePort.focus({ preventScroll: true });
     return;
   }
   el.servePortError.textContent = "";
+  el.servePort.removeAttribute("aria-invalid");
   state.serveBusy = true;
   renderServeSection();
   let applied = false;
   try {
-    adoptRemote(await api.remoteServerSet(enabled, el.serveHost.value || null, port));
+    adoptRemote(await api.remoteServerSet(enabled, listenHost || null, port));
     delete el.serveHost.dataset.touched;
     delete el.servePort.dataset.touched;
     applied = true;
   } catch (e) {
-    reportError("error.serveSet", e);
+    if (engineCode(e) === "remote_no_listen_host") showServeHostError(describeError(e));
+    else reportError("error.serveSet", e);
   } finally {
     state.serveBusy = false;
     renderServeSection();
@@ -4991,34 +6935,35 @@ async function applyServe(enabled: boolean): Promise<void> {
 }
 
 /**
- * 重建這台電腦的身分: always offered (a damaged identity is the main reason,
- * and then it is the only way out), with an in-place confirmation that says
- * every paired computer has to pair again.
+ * 重設配對 (S9: was 重建這台電腦的身分): always offered (a damaged identity is
+ * the main reason, and then it is the only way out), with an in-place
+ * confirmation that says every paired computer has to pair again; Esc = 取消.
  */
 function renderIdentityReset(r: RemoteStatus | null, ready: boolean): void {
   const broken = r !== null && r.identity === null;
   const busy = state.identityReset === "busy";
   if (state.identityReset === "confirm") {
+    if (el.serveIdentityActions.querySelector(".delete-confirm")) return;
     const yes = h("button", { type: "button", class: "danger" }, t("serve.identityResetYes"));
     yes.disabled = !ready;
     yes.addEventListener("click", () => void resetIdentity());
     const no = h("button", { type: "button", class: "ghost" }, t("serve.identityResetNo"));
-    no.addEventListener("click", () => {
-      state.identityReset = "idle";
-      renderServeSection();
-    });
-    replace(
-      el.serveIdentityActions,
-      h(
-        "div",
-        { class: "delete-confirm", role: "group" },
-        h("p", {}, t("serve.identityResetConfirm")),
-        h("div", { class: "gpu-actions" }, yes, no),
-      ),
+    no.addEventListener("click", () => closeIdentityConfirm());
+    const box = h(
+      "div",
+      { class: "delete-confirm", role: "group" },
+      h("p", {}, t("serve.identityResetConfirm")),
+      h("div", { class: "gpu-actions" }, yes, no),
     );
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      closeIdentityConfirm();
+    });
+    replace(el.serveIdentityActions, box);
     return;
   }
-  const button = h("button", { type: "button", class: broken ? "primary" : "ghost" }, t("serve.identityReset"));
+  const button = h("button", { type: "button", class: broken ? "primary" : "ghost", id: "serve-identity-reset" }, t("serve.identityReset"));
   button.disabled = !ready || busy || state.pairDialog !== null || state.serveBusy;
   button.addEventListener("click", () => {
     state.identityReset = "confirm";
@@ -5032,15 +6977,21 @@ function renderIdentityReset(r: RemoteStatus | null, ready: boolean): void {
   );
 }
 
+function closeIdentityConfirm(): void {
+  state.identityReset = "idle";
+  renderServeSection();
+  byId<HTMLButtonElement>("serve-identity-reset").focus();
+}
+
 async function resetIdentity(): Promise<void> {
   if (state.identityReset === "busy") return;
   state.identityReset = "busy";
   renderServeSection();
   try {
     adoptRemote(await api.remoteIdentityReset());
-    notify(t("serve.identityResetDone"), "info", [], { autoDismiss: true });
+    confirmNotice(msg("serve.identityResetDone"));
   } catch (e) {
-    if (engineCode(e) === "session_active") notify(t("serve.identityResetBusy"), "bad");
+    if (engineCode(e) === "session_active") notices.add({ kind: "error", text: msg("serve.identityResetBusy") });
     else reportError("error.identityReset", e);
   } finally {
     state.identityReset = "idle";
@@ -5063,16 +7014,28 @@ async function disconnectPeer(): Promise<void> {
   }
 }
 
+/** 允許新的電腦配對 while this computer does not accept connections yet: go to what is missing (S4). */
+function showServePrerequisite(): void {
+  revealInPage(el.serveBlock);
+  if (el.serveHost.value === "") {
+    showServeHostError(t("serve.chooseFirst"));
+    el.serveHost.focus({ preventScroll: true });
+  } else {
+    el.serveEnabled.focus({ preventScroll: true });
+  }
+}
+
 /** 允許新的電腦配對: opens the 5-minute window; the dialog follows the `pairing` events. */
 async function openServerPairing(): Promise<void> {
-  if (state.pairDialog) return;
+  if (state.pairDialog && !isPairDialogFinished(state.pairDialog)) return;
+  const attempt = ++pairAttempt;
   setPairDialog(openPairDialog("server"));
   try {
     adoptRemote(await api.remotePairOpen());
-    setPairDialog(pairCommandDone(state.pairDialog));
+    if (attempt === pairAttempt) setPairDialog(pairCommandDone(state.pairDialog, Date.now()));
   } catch (e) {
-    console.error("remote_pair_open failed:", e);
-    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+    console.error("remote_pair_open failed:", describeError(e), e);
+    if (attempt === pairAttempt) setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
   }
 }
 
@@ -5084,9 +7047,29 @@ const PAIR_ACTION_TEXT: Readonly<Record<PairAction, StringKey>> = {
   submit: "pair.submit",
   cancel: "pair.cancel",
   close: "pair.close",
+  retry: "pair.retry",
+  reopen: "pair.reopen",
+  edit_address: "pair.editAddress",
+  choose_address: "pair.chooseAddress",
+  use_host: "pair.useHost",
 };
 
+/** The dialog's buttons, made once (wireRemote) and only shown, hidden or relabelled (X-05). */
+const pairButtons = new Map<PairAction, HTMLButtonElement>();
+/** Where focus goes back when the dialog closes: the button that opened it (S7). */
+let pairFocus: FocusReturn | null = null;
+/** Redraws the server's countdown once a second while it shows. */
+let pairTick: number | undefined;
+/** The step whose buttons focus was last placed on; a new step starts on its main button. */
+let pairStepKey: string | null = null;
+/**
+ * Counts pairings started (配對, 允許新的電腦配對, 重試) and dialogs closed: a command's
+ * answer applies only while its attempt is still the current one.
+ */
+let pairAttempt = 0;
+
 function setPairDialog(next: PairDialog | null): void {
+  if (next === null) pairAttempt++;
   const enteringDigits = next?.phase === "enter_digits" && state.pairDialog?.phase !== "enter_digits";
   state.pairDialog = next;
   if (enteringDigits) {
@@ -5095,36 +7078,88 @@ function setPairDialog(next: PairDialog | null): void {
   }
   renderPairDialog();
   if (enteringDigits) el.pairDigitsInput.focus();
+  // S12: a failed pairing leaves the address saved; next to it, say it is not paired (not an error style).
+  if (next?.role === "client" && next.phase === "failed") sayInSection(el.remoteStatus, t("remote.notPaired"));
+  if (next?.role === "client" && next.phase === "done") {
+    el.remoteStatus.textContent = "";
+    if (el.settingsAnnounce.textContent === t("remote.notPaired")) el.settingsAnnounce.textContent = "";
+  }
   renderRemoteSection();
   renderServeSection();
+}
+
+function pairDialogContext(): PairDialogContext {
+  const r = state.remote;
+  const c = computeSettings();
+  return {
+    listenHost: r?.server.listen_host || c.listen_host || null,
+    listenPort: r?.server.port ?? c.listen_port,
+    now: Date.now(),
+    usingHost: computeRole(c) === "remote",
+  };
 }
 
 function renderPairDialog(): void {
   const d = state.pairDialog;
   if (!d) {
+    window.clearInterval(pairTick);
+    pairTick = undefined;
+    pairStepKey = null;
     if (el.pairDialog.open) el.pairDialog.close();
     return;
   }
-  const view = pairDialogView(d);
+  const view = pairDialogView(d, pairDialogContext());
   el.pairDialog.dataset.tone = view.tone;
   setIfChanged(el.pairTitle, "textContent", view.title);
   setIfChanged(el.pairText, "textContent", view.text);
+  const steps = view.steps ?? [];
+  el.pairSteps.hidden = steps.length === 0;
+  if (el.pairSteps.dataset.text !== steps.join("\n")) {
+    el.pairSteps.dataset.text = steps.join("\n");
+    replace(el.pairSteps, ...steps.map((step) => h("li", {}, step)));
+  }
+  el.pairAddress.hidden = view.address === null;
+  setIfChanged(el.pairHost, "textContent", view.address?.host ?? "");
+  setIfChanged(el.pairPort, "textContent", view.address?.port ?? "");
+  el.pairCountdown.hidden = view.countdown === null;
+  setIfChanged(el.pairCountdown, "textContent", view.countdown ?? "");
   el.pairDigits.hidden = view.digits === null;
   setIfChanged(el.pairDigits, "textContent", view.digits ?? "");
   el.pairDigitsForm.hidden = !view.digitsInput;
   el.pairDigitsInput.disabled = view.busy;
-  replace(
-    el.pairActions,
-    ...view.actions.map((action) => {
-      const primary = action === "yes" || action === "submit" || action === "close";
-      const button = h("button", { type: "button", class: primary ? "primary" : "ghost" }, t(PAIR_ACTION_TEXT[action]));
-      // Cancel stays available while a step is in flight: the user can always back out.
-      button.disabled = view.busy && action !== "cancel";
-      button.addEventListener("click", () => void onPairAction(action));
-      return button;
-    }),
-  );
-  if (!el.pairDialog.open) el.pairDialog.showModal();
+  const primary = primaryPairAction(view.actions);
+  for (const [action, button] of pairButtons) {
+    button.hidden = !view.actions.includes(action);
+    setIfChanged(button, "className", action === primary ? "primary" : "ghost");
+    setIfChanged(button, "textContent", t(PAIR_ACTION_TEXT[action]));
+    // Cancel stays available while a step is in flight: the user can always back out.
+    button.disabled = view.busy && action !== "cancel";
+  }
+  if (view.countdown !== null && pairTick === undefined) pairTick = window.setInterval(renderPairDialog, 1000);
+  if (view.countdown === null && pairTick !== undefined) {
+    window.clearInterval(pairTick);
+    pairTick = undefined;
+  }
+  if (!el.pairDialog.open) {
+    pairFocus = rememberFocus(document, () => [el.pages[state.page].querySelector<HTMLElement>("h1")]);
+    el.pairDialog.showModal();
+  }
+  // X-05: focus is always on something in the dialog; a new step (or a just opened dialog) starts on its main
+  // button or the digit field, not on whatever the browser picked (the first 複製).
+  const stepKey = `${d.role}:${d.phase}:${view.actions.join()}`;
+  const newStep = stepKey !== pairStepKey;
+  pairStepKey = stepKey;
+  const active = document.activeElement;
+  const lost =
+    !(active instanceof HTMLElement) || active === el.pairDialog || !el.pairDialog.contains(active) || !canTakeFocus(active);
+  if (newStep || lost) {
+    firstFocusable([
+      view.digitsInput ? el.pairDigitsInput : null,
+      primary ? (pairButtons.get(primary) ?? null) : null,
+      pairButtons.get("cancel") ?? null,
+      pairButtons.get("close") ?? null,
+    ])?.focus();
+  }
 }
 
 async function onPairAction(action: PairAction): Promise<void> {
@@ -5150,12 +7185,32 @@ async function onPairAction(action: PairAction): Promise<void> {
       try {
         await api.remotePairConfirmSame(action === "yes");
       } catch (e) {
-        console.error("remote_pair_confirm failed:", e);
-        setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+        console.error("remote_pair_confirm failed:", describeError(e), e);
+        setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
       }
       return;
     case "submit":
       await submitPairDigits();
+      return;
+    // The dialog stays open and starts over, so focus and the close handler are not disturbed.
+    case "retry":
+    case "reopen":
+      if (d.role === "client") await startClientPairing();
+      else await openServerPairing();
+      return;
+    case "edit_address":
+      setPairDialog(null);
+      revealInPage(el.remoteHost.closest<HTMLElement>(".field") ?? el.remoteBlock);
+      el.remoteHost.focus({ preventScroll: true });
+      return;
+    case "choose_address":
+      setPairDialog(null);
+      showServePrerequisite();
+      return;
+    case "use_host":
+      setPairDialog(null);
+      void refreshRemote();
+      await setComputeRole("remote");
       return;
   }
 }
@@ -5175,46 +7230,98 @@ async function submitPairDigits(): Promise<void> {
   try {
     await api.remotePairConfirmDigits(normalizeDigits(raw));
   } catch (e) {
-    console.error("remote_pair_confirm failed:", e);
-    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e)));
+    console.error("remote_pair_confirm failed:", describeError(e), e);
+    setPairDialog(pairCommandFailed(state.pairDialog, describeError(e), engineCode(e)));
+  }
+}
+
+/** Tab and Shift+Tab stay inside a modal dialog, wrapping at both ends (X-05). */
+function trapTab(dialog: HTMLDialogElement): void {
+  dialog.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const items = Array.from(
+      dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])"),
+    ).filter((item) => canTakeFocus(item));
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = wrapTabTarget(items, active, e.shiftKey);
+    if (!target) return;
+    e.preventDefault();
+    target.focus();
+  });
+}
+
+/** 複製 next to the address or port in the waiting step (S5). */
+async function copyPairValue(button: HTMLButtonElement, value: string, what: StringKey): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    button.textContent = t("pair.copied", { what: t(what) });
+    window.setTimeout(() => (button.textContent = t("pair.copy")), 2000);
+  } catch (e) {
+    // The value stays on screen in large type; selecting it by hand still works.
+    console.error("clipboard write failed:", describeError(e), e);
   }
 }
 
 /** Remote compute controls (rail, both settings sections, the dialog). */
 function wireRemote(): void {
-  for (const button of el.computeChoices) {
-    button.addEventListener("click", () => {
+  radioGroups.compute = wireRadioGroup(el.computeChoices, {
+    onSelect: (button) => {
       const role = button.dataset.compute;
       if (role === "local" || role === "remote" || role === "serve") void setComputeRole(role);
-    });
-  }
+    },
+    // Choosing a role starts or stops accepting other computers: arrows only move, Space/Enter choose.
+    selectOnArrow: false,
+  });
   el.computeSettings.addEventListener("click", () => void openRemoteSettings());
   el.computePair.addEventListener("click", () => void openServerPairing());
   el.remoteForm.addEventListener("input", () => {
     state.remoteDirty = true;
+    // Saved only when submitted: quitting lists an address typed and not submitted.
+    syncCloseGuard();
     el.remoteStatus.textContent = "";
   });
   el.remoteForm.addEventListener("submit", (e) => {
     e.preventDefault();
     void submitRemoteForm();
   });
-  el.remotePair.addEventListener("click", () => void startClientPairing());
+  el.remotePair.addEventListener("click", () => {
+    if (!isAriaDisabled(el.remotePair)) void startClientPairing();
+  });
+  el.serveEnabled.addEventListener("click", (e) => {
+    // Busy switching (aria-disabled): the press must not flip the box.
+    if (isAriaDisabled(el.serveEnabled)) e.preventDefault();
+  });
   el.serveEnabled.addEventListener("change", () => void applyServe(el.serveEnabled.checked));
   el.serveHost.addEventListener("change", () => {
     el.serveHost.dataset.touched = "1";
+    showServeHostError("");
     // While serving, a new address or port takes effect at once; otherwise with the switch.
     if (state.remote?.server.enabled) void applyServe(true);
   });
   el.servePort.addEventListener("input", () => {
     el.servePort.dataset.touched = "1";
     el.servePortError.textContent = "";
+    el.servePort.removeAttribute("aria-invalid");
   });
   el.servePort.addEventListener("change", () => {
     if (state.remote?.server.enabled) void applyServe(true);
   });
-  el.servePairOpen.addEventListener("click", () => void openServerPairing());
+  el.servePairOpen.addEventListener("click", () => {
+    if (isAriaDisabled(el.servePairOpen)) showServePrerequisite();
+    else void openServerPairing();
+  });
   el.servePair.addEventListener("click", () => void openServerPairing());
   el.serveStop.addEventListener("click", () => void setComputeRole("local"));
+  for (const action of PAIR_ACTIONS) {
+    const button = h("button", { type: "button", class: "ghost", "data-action": action }, t(PAIR_ACTION_TEXT[action]));
+    button.hidden = true;
+    button.addEventListener("click", () => void onPairAction(action));
+    pairButtons.set(action, button);
+    el.pairActions.append(button);
+  }
+  trapTab(el.pairDialog);
+  el.pairCopyHost.addEventListener("click", () => void copyPairValue(el.pairCopyHost, el.pairHost.textContent ?? "", "pair.addressLabel"));
+  el.pairCopyPort.addEventListener("click", () => void copyPairValue(el.pairCopyPort, el.pairPort.textContent ?? "", "pair.portLabel"));
   // Esc: a finished dialog just closes; an open pairing is cancelled, never left running unseen.
   el.pairDialog.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -5223,8 +7330,13 @@ function wireRemote(): void {
   });
   // The browser may close a modal dialog itself (a repeated Esc); the pairing must not keep running unseen.
   el.pairDialog.addEventListener("close", () => {
+    // Dispatched later than close(): when a new pairing already reopened the dialog, it is not about that one.
+    if (el.pairDialog.open) return;
     const d = state.pairDialog;
     if (d) void onPairAction(isPairDialogFinished(d) ? "close" : "cancel");
+    // S7: back to the button that opened it (or the page heading when that button is gone).
+    pairFocus?.restore(el.pairDialog);
+    pairFocus = null;
   });
   el.pairDigitsForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -5238,7 +7350,15 @@ function wireRemote(): void {
 
 // ---------------------------------------------------------------- about
 
+/** The engine runs on macOS (its `engine.info`): the Mac-only Preview line and 「打開系統設定」 buttons. */
+function onMac(): boolean {
+  return state.bridge?.info?.platform === "macos";
+}
+
 function renderAbout(): void {
+  // PLAN 修訂・macOS: not verified on a real Mac yet; 複製診斷資訊 is right under it. The app's own
+  // platform (app_about) needs no engine: the label is there even when the engine does not start.
+  el.aboutPreview.hidden = !(state.about?.platform === "macos" || onMac());
   const a = state.about;
   el.aboutLicense.textContent = a ? t("about.license", { license: a.license }) : "";
   const app = a?.app_licenses ?? null;
@@ -5268,7 +7388,7 @@ function renderAbout(): void {
  * still valid for the clipboard. If the clipboard is refused, the text is
  * shown for copying by hand.
  */
-async function copyDiagnostics(): Promise<void> {
+async function copyDiagnostics(status: HTMLElement = el.diagnosticsStatus): Promise<void> {
   const text = buildDiagnostics({
     appVersion: state.appVersion,
     uiLocale: getLocale(),
@@ -5286,9 +7406,14 @@ async function copyDiagnostics(): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
     el.diagnosticsText.hidden = true;
-    el.diagnosticsStatus.textContent = t("about.diagnosticsCopied");
+    status.textContent = t("about.diagnosticsCopied");
   } catch (e) {
-    console.error("clipboard write failed:", e);
+    console.error("clipboard write failed:", describeError(e), e);
+    // The text to copy by hand lives on the 關於 section; go there when asked from elsewhere (the first card).
+    if (status !== el.diagnosticsStatus) {
+      await showPage("settings");
+      revealInPage(byId("settings-about"));
+    }
     el.diagnosticsText.value = text;
     el.diagnosticsText.hidden = false;
     el.diagnosticsText.select();
@@ -5387,9 +7512,10 @@ async function pushOverlayLocale(): Promise<void> {
   }
 }
 
-/** Redraws every text from state in the new language; notices already shown keep theirs. */
+/** Redraws every text from state in the new language, notices included (X-04). */
 function onLocaleChanged(): void {
   applyStatic(document);
+  noticeBar.redraw();
   renderUiLocaleOptions();
   if (state.check.state === "unavailable" && !engineReady()) {
     state.check = { state: "unavailable", message: t("check.engineNotReady") };
@@ -5409,22 +7535,69 @@ function onLocaleChanged(): void {
   renderCheck();
   renderSettingsPath();
   renderAbout();
-  renderMissingNotice();
+  renderPerfCard();
+  renderTranscriptEmpty();
+  renderSessionInfoPreview();
+  renderCleared();
+  renderNewLines();
   renderOutputPaths();
   renderTranslationGuide();
   renderGlossary();
   renderMetrics();
   renderRemote();
   renderPairDialog();
+  fieldStatus.redraw();
+  renderAppearanceReset();
+  el.glossaryActions.querySelector(".delete-confirm")?.remove();
+  renderGlossaryResetConfirm();
+  if (el.leaveDialog.open) renderLeaveDialog();
   void pushOverlayLocale();
 }
 
 // ---------------------------------------------------------------- navigation
 
-/** Switches pages; resolves when what the page loads on opening (the models list) is drawn. */
-function showPage(page: Page): Promise<void> {
+/**
+ * Where each page was scrolled when the user left it (T11): the pages share one
+ * scroller. The subtitle page remembers "at the newest line" rather than a
+ * position, so it keeps following while another page is open.
+ */
+const pageScroll: Partial<Record<Page, number | "bottom">> = {};
+
+/**
+ * Switches pages; resolves when what the page loads on opening (the models list)
+ * is drawn. Leaving the settings page first saves what was typed and asks about
+ * 語言 / 術語表 not applied yet (WP2); staying keeps the page. `focusHeading`
+ * moves focus to the new page's title (a page switched with the keyboard, X-14).
+ */
+function showPage(page: Page, focusHeading = false): Promise<void> {
+  const go = (): Promise<void> => {
+    const loaded = openPage(page);
+    if (focusHeading) el.pages[page].querySelector<HTMLElement>("h1")?.focus();
+    return loaded;
+  };
+  const from = state.page;
+  if (from === "settings" && page !== "settings") flushSettingsEdits();
+  // Only a question makes the switch wait; otherwise it happens now, as callers expect.
+  if (page !== from && unappliedSections(from).length > 0) {
+    return mayLeavePage(from, false).then((leave) => (leave ? go() : undefined));
+  }
+  return go();
+}
+
+function openPage(page: Page): Promise<void> {
+  if (page !== state.page) {
+    pageScroll[state.page] = state.page === "transcript" && nearBottom(el.content) ? "bottom" : el.content.scrollTop;
+  }
+  const previous = state.page;
   state.page = page;
   for (const [name, section] of Object.entries(el.pages)) section.hidden = name !== page;
+  if (page !== previous) {
+    const saved = pageScroll[page];
+    el.content.scrollTop = saved === "bottom" ? el.content.scrollHeight : (saved ?? 0);
+    if (page === "transcript") renderTranscript();
+  }
+  // Some notices are not shown on every page (a download's own row says it on the models page).
+  noticeBar.render();
   for (const item of el.navItems) {
     if (item.dataset.page === page) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -5440,13 +7613,377 @@ function showPage(page: Page): Promise<void> {
   return page === "models" ? loadModels().then(checkRecommendation) : Promise.resolve();
 }
 
+// ---------------------------------------------------------------- leaving the settings page (WP2)
+
+interface UnappliedSection {
+  name: StringKey;
+  page: Page;
+  block: HTMLElement;
+  apply: HTMLButtonElement;
+}
+
+/**
+ * The sections whose changes wait for 套用, as the question names them: 語言 and
+ * 術語表 on the settings page, the custom combination on the models page (M10).
+ * `page` limits them to one page (leaving it); without it, every page (closing).
+ */
+function unappliedSections(page?: Page): UnappliedSection[] {
+  const out: UnappliedSection[] = [];
+  if (state.langDirty) {
+    out.push({ name: "settings.languageLegend", page: "settings", block: el.languagesForm, apply: el.languagesSave });
+  }
+  if (state.glossary.dirty) out.push({ name: "glossary.legend", page: "settings", block: el.glossaryForm, apply: el.glossarySave });
+  if (state.comboDirty) out.push({ name: "combo.title", page: "models", block: el.comboForm, apply: el.comboSave });
+  return page ? out.filter((section) => section.page === page) : out;
+}
+
+/** The guard last sent to Rust (null = not sent, or sending failed). */
+let closeGuardSent: boolean | null = null;
+
+/** The compute host form holds an address typed and not submitted (it is saved only by 「配對」/ submit). */
+function remoteFormUnsubmitted(): boolean {
+  return remoteUnsubmitted(state.remoteDirty, state.settings ? remoteFormDiffers(readRemoteForm(), state.settings.compute) : null);
+}
+
+/**
+ * Closing the window or quitting (⌘Q, an update) asks this page first while
+ * something here is not saved: a typed field not committed, a field being saved
+ * or whose save failed, 語言 or 術語表 not applied, 本場資訊 within its 800 ms,
+ * a compute host address not submitted, or a session-end auto-save still waiting
+ * (Rust close_guard.rs, lib/close-guard.ts). Otherwise quitting is immediate, as before.
+ */
+function syncCloseGuard(): void {
+  const guard = closeGuardNeeded({
+    unappliedSections: unappliedSections().length,
+    uncommittedFields: settingsEdits.uncommitted().length,
+    failedFields: settingsEdits.failedFields().length,
+    savesInFlight: settingsSaves.anyBusy(),
+    sessionInfoUnsaved: sessionInfoDirty,
+    remoteUnsubmitted: remoteFormUnsubmitted(),
+    // The session-end auto-save waiting for the engine or for 復原's window (item 4, finishAutoSaveBeforeClosing).
+    sessionEndWaiting: sessionEnd.waiting,
+    clearUndoWaitingSave: clearUndo.waitingSave,
+  });
+  if (guard === closeGuardSent) return;
+  closeGuardSent = guard;
+  api.closeGuard(guard).catch((e: unknown) => {
+    closeGuardSent = null;
+    console.error("app_close_guard failed:", describeError(e), e);
+  });
+}
+
+type LeaveChoice = "apply" | "discard" | "stay";
+
+// The other two answers wait as long as 套用 looks busy (its spinner may outlast the work a little).
+const leaveBusy = busyButton(el.leaveApply, {
+  onIdle: () => {
+    for (const button of [el.leaveDiscard, el.leaveStay]) button.removeAttribute("aria-disabled");
+  },
+});
+
+/** The open question's answer, while the leave dialog is open. */
+let leaveAnswer: ((choice: LeaveChoice) => void) | null = null;
+let leaveFocus: FocusReturn | null = null;
+
+/** Asks what to do with 語言 / 術語表 / the custom combination not applied (leaving the page or closing the window). */
+function askLeave(closing: boolean, page: Page): Promise<LeaveChoice> {
+  el.leaveDialog.dataset.closing = String(closing);
+  el.leaveDialog.dataset.page = page;
+  renderLeaveDialog();
+  el.leaveError.textContent = "";
+  leaveFocus = rememberFocus(document, () => [el.pages[state.page].querySelector<HTMLElement>("h1")]);
+  if (!el.leaveDialog.open) el.leaveDialog.showModal();
+  el.leaveApply.focus();
+  return new Promise((resolve) => {
+    leaveAnswer = resolve;
+  });
+}
+
+function renderLeaveDialog(): void {
+  const closing = el.leaveDialog.dataset.closing === "true";
+  const names = unappliedSections(leavingPage()).map((section) => t(section.name));
+  el.leaveText.textContent = t("leave.text", { sections: joinList(names) });
+  el.leaveApply.textContent = t(closing ? "leave.applyClose" : "leave.apply");
+  el.leaveDiscard.textContent = t(closing ? "leave.discardClose" : "leave.discard");
+  el.leaveStay.textContent = t(closing ? "leave.keepOpen" : "leave.stay");
+}
+
+function answerLeave(choice: LeaveChoice): void {
+  const answer = leaveAnswer;
+  leaveAnswer = null;
+  if (el.leaveDialog.open) el.leaveDialog.close();
+  answer?.(choice);
+}
+
+/** The page the open leave question is about. */
+function leavingPage(): Page {
+  return el.leaveDialog.dataset.page === "models" ? "models" : "settings";
+}
+
+/**
+ * 套用後離開: applies each section; a section that could not be applied keeps the dialog open.
+ * Busy is aria-disabled (lib/busy-button.ts), so focus stays on the button instead of
+ * falling to <body> inside a modal dialog; the other two answers wait meanwhile.
+ */
+async function applyBeforeLeaving(): Promise<void> {
+  if (leaveBusy.busy) return;
+  const page = leavingPage();
+  leaveBusy.start();
+  for (const button of [el.leaveDiscard, el.leaveStay]) button.setAttribute("aria-disabled", "true");
+  try {
+    if (page === "settings" && state.langDirty) await submitLanguages();
+    if (page === "settings" && state.glossary.dirty) await submitGlossary();
+    if (page === "models" && state.comboDirty) await submitCombo();
+  } finally {
+    leaveBusy.stop();
+  }
+  if (unappliedSections(page).length === 0) answerLeave("apply");
+  else {
+    el.leaveError.textContent = t("leave.applyFailed");
+    el.leaveStay.focus();
+  }
+}
+
+/** 不套用: the sections go back to what is saved. */
+function discardUnapplied(): void {
+  const page = leavingPage();
+  if (state.settings) {
+    if (page === "settings" && state.langDirty) fillLanguageForm(state.settings, true);
+    if (page === "settings" && state.glossary.dirty) fillGlossary(state.settings, true);
+    if (page === "models" && state.comboDirty) {
+      fillCombo(state.settings, true);
+      scheduleCheck(0);
+    }
+  }
+  answerLeave("discard");
+}
+
+/**
+ * Before a page goes away: what was typed is saved, and 語言 / 術語表 (settings)
+ * or the custom combination (models) not applied are asked about. False = stay
+ * (focus goes to the first section waiting for 套用).
+ */
+async function mayLeavePage(page: Page, closing: boolean): Promise<boolean> {
+  if (page === "settings") flushSettingsEdits();
+  if (unappliedSections(page).length === 0) return true;
+  if (leaveAnswer) return false;
+  const choice = await askLeave(closing, page);
+  if (choice !== "stay") return true;
+  const first = unappliedSections(page)[0];
+  if (first) {
+    revealInPage(first.block);
+    first.apply.focus({ preventScroll: true });
+  }
+  return false;
+}
+
+/** A quit is being prepared (a second ✕ or ⌘Q while asking does nothing more). */
+let closingApp = false;
+
+/** How long quitting waits for the saves it just sent (never block quitting for long). */
+const CLOSE_SETTLE_MS = 2000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** The page's part of quitting (lib/close-guard.ts `prepareToQuit`). */
+const quitSteps: QuitSteps = {
+  async saveNow() {
+    flushSettingsEdits();
+    // A save that failed gets one more try; a value with a mistake cannot be saved and is dropped.
+    for (const field of settingsEdits.failedFields()) if (isSettingsField(field)) commitSettingsField(field, true);
+    // 本場資訊 waits 800 ms after the last keystroke: save it now.
+    await Promise.race([Promise.all([settingsSaves.settled(), saveSessionInfo()]), delay(CLOSE_SETTLE_MS)]);
+  },
+  async settleUnapplied() {
+    for (const page of ["settings", "models"] as const) {
+      if (unappliedSections(page).length === 0) continue;
+      if (state.page !== page) await openPage(page);
+      if (!(await mayLeavePage(page, true))) return false;
+    }
+    return true;
+  },
+  unsaved() {
+    return unsavedAtQuit({
+      failedFields: settingsEdits.failedFields().filter(isSettingsField),
+      savingFields: SETTINGS_FIELDS.filter((field) => settingsSaves.busy(field)),
+      sessionInfoUnsaved: sessionInfoDirty,
+      remoteUnsubmitted: remoteFormUnsubmitted(),
+    });
+  },
+  confirmUnsaved: (items) => askQuit({ kind: "unsaved", items }).then((choice) => choice === "close"),
+  finishAutoSave: finishAutoSaveBeforeClosing,
+  confirmAfterError: () => askQuit({ kind: "error" }).then((choice) => choice === "close"),
+  logError: (message, error) => console.error(message, describeError(error), error),
+};
+
+/**
+ * Runs the quit preparation once at a time; true when the app may quit now
+ * (closing the window, ⌘Q, installing an update or restarting after one).
+ */
+async function readyToQuit(): Promise<boolean> {
+  if (closingApp) return false;
+  closingApp = true;
+  try {
+    return (await prepareToQuit(quitSteps)) === "quit";
+  } finally {
+    closingApp = false;
+  }
+}
+
+/** ✕, ⌘Q or another exit while the page guards unsaved work (Rust waits for the acknowledgement). */
+async function onCloseRequested(request: number): Promise<void> {
+  api.closeAck(request).catch((e: unknown) => console.error("app_close_ack failed:", describeError(e), e));
+  if (!(await readyToQuit())) return;
+  try {
+    await api.exitApp();
+  } catch (e) {
+    // The window stays; ✕ again asks again (and Rust's 3 s timeout no longer applies: it was acknowledged).
+    console.error("app_exit failed:", describeError(e), e);
+  }
+}
+
+type QuitQuestion = { readonly kind: "unsaved"; readonly items: readonly UnsavedItem[] } | { readonly kind: "error" };
+type QuitChoice = "close" | "stay";
+
+/** The open quit question's answer, while the quit dialog is open. */
+let quitAnswer: ((choice: QuitChoice) => void) | null = null;
+let quitFocus: FocusReturn | null = null;
+/** The open question's settings field to show when the user stays. */
+let quitFirstItem: UnsavedItem | null = null;
+
+/** What a not-saved item is called in the quit question. */
+function unsavedItemName(item: UnsavedItem): string {
+  if (item.kind === "session_info") return t("rail.sessionInfo");
+  if (item.kind === "remote") return t("remote.host");
+  return isSettingsField(item.field) ? t(FIELD_LABELS[item.field]) : item.field;
+}
+
+/** Asks whether to quit with settings not saved, or after quitting failed. */
+function askQuit(question: QuitQuestion): Promise<QuitChoice> {
+  const unsaved = question.kind === "unsaved";
+  el.quitTitle.textContent = t(unsaved ? "quit.unsavedTitle" : "quit.errorTitle");
+  el.quitText.textContent = t(unsaved ? "quit.unsavedText" : "quit.errorText");
+  replace(el.quitItems, ...(unsaved ? question.items.map((item) => h("li", {}, unsavedItemName(item))) : []));
+  el.quitItems.hidden = !unsaved;
+  el.quitStay.textContent = t("quit.stay");
+  el.quitClose.textContent = t(unsaved ? "quit.closeAnyway" : "quit.close");
+  quitFirstItem = unsaved ? (question.items[0] ?? null) : null;
+  quitFocus = rememberFocus(document, () => [el.pages[state.page].querySelector<HTMLElement>("h1")]);
+  if (!el.quitDialog.open) el.quitDialog.showModal();
+  el.quitStay.focus();
+  return new Promise((resolve) => {
+    quitAnswer = resolve;
+  });
+}
+
+function answerQuit(choice: QuitChoice): void {
+  const answer = quitAnswer;
+  quitAnswer = null;
+  if (el.quitDialog.open) el.quitDialog.close();
+  answer?.(choice);
+  if (choice === "stay") showUnsavedItem(quitFirstItem);
+  quitFirstItem = null;
+}
+
+/** 留下 after the unsaved list: shows the first thing that was not saved. */
+function showUnsavedItem(item: UnsavedItem | null): void {
+  if (!item) return;
+  const target =
+    item.kind === "session_info" ? el.sessionInfo : item.kind === "remote" ? el.remoteHost : isSettingsField(item.field) ? settingsInput(item.field) : null;
+  if (!target) return;
+  if (item.kind === "session_info") {
+    el.sessionInfoBlock.open = true;
+    target.focus();
+    return;
+  }
+  void showPage("settings").then(() => {
+    revealInPage(target.closest<HTMLElement>(".field") ?? target);
+    target.focus({ preventScroll: true });
+  });
+}
+
+function wireQuitDialog(): void {
+  trapTab(el.quitDialog);
+  el.quitStay.addEventListener("click", () => answerQuit("stay"));
+  el.quitClose.addEventListener("click", () => answerQuit("close"));
+  el.quitDialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    answerQuit("stay");
+  });
+  el.quitDialog.addEventListener("close", () => {
+    // `close` fires after a task: a newer question may already be open (an answer led
+    // straight to the next one), and this late event must not answer it.
+    if (el.quitDialog.open) return;
+    // Closed some other way: the safe answer is to stay.
+    if (quitAnswer) answerQuit("stay");
+    quitFocus?.restore(el.quitDialog);
+    quitFocus = null;
+  });
+}
+
+/** The leave dialog's buttons, Esc and the anchors row of the settings page. */
+function wireSettingsPage(): void {
+  trapTab(el.leaveDialog);
+  el.leaveApply.addEventListener("click", () => void applyBeforeLeaving());
+  el.leaveDiscard.addEventListener("click", () => {
+    if (!leaveBusy.busy) discardUnapplied();
+  });
+  el.leaveStay.addEventListener("click", () => {
+    if (!leaveBusy.busy) answerLeave("stay");
+  });
+  el.leaveDialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    // Esc while 套用 runs: let it finish (its answer decides whether the page may go).
+    if (!leaveBusy.busy) answerLeave("stay");
+  });
+  el.leaveDialog.addEventListener("close", () => {
+    // Closed some other way (the browser): the safe answer is to stay.
+    if (leaveAnswer) answerLeave("stay");
+    leaveFocus?.restore(el.leaveDialog);
+    leaveFocus = null;
+  });
+  // S8: the anchors open a folded section (多台電腦) and land below the sticky row (scroll-margin-top).
+  el.settingsNav.addEventListener("click", (e) => {
+    const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href^='#']");
+    if (!link) return;
+    e.preventDefault();
+    const target = document.getElementById(link.hash.slice(1));
+    if (!target) return;
+    revealInPage(target);
+    target.focus({ preventScroll: true });
+  });
+  el.openSettingsFolder.addEventListener("click", () => void openSettingsFolder());
+  // The row wraps (German at 900 px): the scroll margin follows its height (S10).
+  new ResizeObserver(() => {
+    el.pages.settings.style.setProperty("--settings-nav-h", `${el.settingsNav.offsetHeight}px`);
+  }).observe(el.settingsNav);
+}
+
+async function openSettingsFolder(): Promise<void> {
+  try {
+    await api.openSettingsFolder();
+  } catch (e) {
+    reportError("error.openSettingsFolder", e);
+  }
+}
+
+/** 「多台電腦一起用」 opens by itself when this computer stops working alone (S8). */
+function syncMultiOpen(): void {
+  const role = computeRole(computeSettings());
+  if (role === state.multiRole) return;
+  state.multiRole = role;
+  if (role !== "local") el.settingsMulti.open = true;
+}
+
 async function detectHardwareQuietly(): Promise<void> {
   try {
     state.hardware = await api.hardwareDetect();
     renderHardware();
     renderTranslationGuide();
   } catch (e) {
-    console.error("hardware.detect failed:", e);
+    console.error("hardware.detect failed:", describeError(e), e);
   }
 }
 
@@ -5460,9 +7997,9 @@ async function loadModelsQuietly(): Promise<void> {
   try {
     state.models = await api.modelsList();
     renderModels();
-    renderMissingNotice();
+    renderTranscriptEmpty();
   } catch (e) {
-    console.error("models.list failed:", e);
+    console.error("models.list failed:", describeError(e), e);
   }
 }
 
@@ -5476,7 +8013,10 @@ async function loadEngineData(): Promise<void> {
     const { settings, path, warnings, isNew: fresh, revision } = await api.settingsGet();
     isNew = fresh;
     if (warnings.length) {
-      notify(tp("notice.settingsFieldsUnreadable", warnings.length, { fields: joinList(warnings) }), "bad");
+      notices.add({
+        kind: "error",
+        text: { plural: "notice.settingsFieldsUnreadable", count: warnings.length, params: { fields: { lazy: () => joinList(warnings) } } },
+      });
     }
     adoptSettings(settings, revision);
     await syncUiLocale(settings.ui.locale);
@@ -5495,6 +8035,7 @@ async function loadEngineData(): Promise<void> {
     await pushOverlayStyle();
     await pushOverlayShowTranslation();
     await pushObsOutput();
+    await applyShortcutsEnabled();
   } catch (e) {
     reportError("error.readSettings", e);
   }
@@ -5519,15 +8060,22 @@ async function loadEngineData(): Promise<void> {
 
 function onBridge(status: BridgeStatus): void {
   const wasReady = engineReady();
+  const wasActive = sessionActive();
   state.bridge = status;
   if (status.phase !== "ready") {
     // A restarted engine has no session and no downloads in flight.
     setSessionState("idle", true);
+    // …and numbers its sessions from 1 again: the old id would make its status events look late.
+    state.sessionId = null;
+    statusSeen.reset();
     for (const [id, d] of state.downloads) if (d.state === "downloading") state.downloads.delete(id);
     if (state.furiganaDownload?.state === "downloading") state.furiganaDownload = null;
     state.furiganaPendingEnable = false;
     if (state.speakerDownload?.state === "downloading") state.speakerDownload = null;
     state.speakersPending = null;
+    // Ollama may still be pulling, but this engine will not report it any more.
+    state.translationPulls.clear();
+    state.cancelling.clear();
     // The engine's pairing ended with it; the server state is read again once it is back.
     state.pairDialog = null;
     state.serveBusy = false;
@@ -5540,90 +8088,71 @@ function onBridge(status: BridgeStatus): void {
   renderFurigana();
   renderSpeakers();
   renderGlossaryErrors();
+  renderAppearanceReset();
+  // The Preview line follows the platform the engine reports; the models page's buttons follow readiness.
+  renderAbout();
+  renderPerfCard();
+  if (state.page === "models") renderModels();
   if (status.phase !== "ready") {
     // A restarted engine has no downloads for the start in flight any more.
     startFlow.cancel();
     scheduleLanguagePreview(0);
   }
   if (status.phase === "ready" && !wasReady) void loadEngineData();
+  if (status.phase === "ready") notices.removeByKey(NOTICE_KEYS.engineFailed);
+  // T4: the subtitles of a running session stopped with the engine (lib/session-health.ts).
+  if (interruptedByBridge(wasActive, status.phase)) markInterrupted(restartedMidSession(wasActive, status.phase));
   if (status.phase === "failed") {
     recentLog.push("bridge", `engine failed: ${status.detail ?? "unknown"}`);
-    notify(t("engine.failedNotice", { reason: status.detail ?? t("common.unknownCause") }), "bad", [
-      { label: t("engine.restart"), run: () => void restartEngine() },
-    ]);
+    // The failed engine has its own notice (重新啟動引擎); 開始 would not work now.
+    notices.removeByKey(NOTICE_KEYS.engineInterrupted);
+    notices.add(engineFailedNotice(status.detail, () => void restartEngine()));
   }
 }
 
+/** A restart already asked for; a second press while it runs does nothing. */
+let restarting = false;
+
 async function restartEngine(): Promise<void> {
-  el.restart.disabled = true;
+  if (restarting) return;
+  restarting = true;
   try {
     onBridge(await api.restartEngine());
   } catch (e) {
     reportError("error.restartEngine", e);
   } finally {
-    el.restart.disabled = false;
+    restarting = false;
   }
 }
 
 // ---------------------------------------------------------------- updates
 
 /**
- * The release notes as a collapsed "see what's new" section, or null when there
- * are none. Built with text nodes only: the notes come from the network.
+ * The update offer and its progress, all under one notice key (lib/notice-catalog.ts).
+ * The release notes are kept as blocks, so a language switch redraws the notice around them.
  */
-function updateNotesDetail(notes: string | null, version: string): HTMLElement | null {
-  const blocks = updateNotesBlocks(notes, version);
-  if (!blocks.length) return null;
-  const render = (b: NotesBlock): HTMLElement =>
-    b.kind === "heading"
-      ? h("p", { class: "update-notes-heading" }, b.text)
-      : b.kind === "list"
-        ? h("ul", {}, ...b.items.map((item) => h("li", {}, item)))
-        : h("p", {}, b.text);
-  return h(
-    "details",
-    { class: "update-notes" },
-    h("summary", {}, t("update.showNotes")),
-    h("div", { class: "update-notes-body", tabindex: 0 }, ...blocks.map(render)),
-  );
-}
-
 function updateUi(): UpdateUi {
-  let notice: HTMLElement | null = null;
   return {
     offer(version, notes, install) {
-      const detail = updateNotesDetail(notes, version) ?? undefined;
-      notice = notify(
-        t("update.available", { version }),
-        "update",
-        [
-          {
-            label: t("update.install"),
-            run: () => {
-              notice?.remove();
-              notice = notify(t("update.downloading"), "update");
-              void install();
-            },
-          },
-        ],
-        { detail },
+      notices.add(
+        updateOfferNotice(version, updateNotesBlocks(notes, version), () => {
+          notices.add(updateDownloadingNotice());
+          void install();
+        }),
       );
     },
     progress(pct) {
-      const p = notice?.querySelector("p");
-      if (p) p.textContent = pct === null ? t("update.downloading") : t("update.progress", { percent: pct });
+      notices.update(NOTICE_KEYS.update, { text: updateProgressText(pct) });
     },
     installed(version, restart) {
-      notice?.remove();
-      notice = notify(t("update.installed", { version }), "update", [
-        { label: t("update.restartNow"), run: () => void restart() },
-      ]);
+      notices.add(updateInstalledNotice(version, () => void restart()));
     },
     failed(message) {
-      notice?.remove();
-      notice = notify(message, "bad");
+      notices.add(updateFailedNotice(message));
       el.updateStatus.textContent = message;
     },
+    // Installing (Windows) or restarting quits with no exit request Rust could stop: save and ask first.
+    beforeQuit: readyToQuit,
   };
 }
 
@@ -5632,7 +8161,7 @@ async function manualUpdateCheck(): Promise<void> {
   const checking = t("update.checking");
   el.updateStatus.textContent = checking;
   try {
-    const version = await checkForUpdate(updateUi(), true);
+    const version = await checkForUpdate(updateUi(), true, PLATFORM);
     if (version) el.updateStatus.textContent = t("update.found", { version });
     // A failure already replaced the text (UpdateUi.failed); keep that message.
     else if (el.updateStatus.textContent === checking) el.updateStatus.textContent = t("update.latest");
@@ -5643,31 +8172,21 @@ async function manualUpdateCheck(): Promise<void> {
 
 // ---------------------------------------------------------------- wiring
 
-/**
- * The notices stick to the top of the scrolling content and would cover whatever
- * focus or scrolling brings to the top (the settings form's first row). Their
- * height becomes the scroller's scroll padding (`--notices-h` in main.css).
- */
-function keepContentBelowNotices(): void {
-  const scroller = el.notices.closest<HTMLElement>(".content");
-  if (!scroller) return;
-  new ResizeObserver(() => {
-    const height = el.notices.childElementCount > 0 ? el.notices.getBoundingClientRect().height : 0;
-    scroller.style.setProperty("--notices-h", `${Math.ceil(height)}px`);
-  }).observe(el.notices);
-}
-
 function wire(): void {
-  keepContentBelowNotices();
   wireRemote();
-  for (const button of el.modes) {
-    button.addEventListener("click", () => void setMode(button.dataset.mode as Mode));
-  }
+  radioGroups.modes = wireRadioGroup(el.modes, { onSelect: (button) => void setMode(button.dataset.mode as Mode) });
   el.device.addEventListener("change", () => void setDevice(el.device.value === "" ? null : el.device.value));
-  el.start.addEventListener("click", () => void toggleSession());
-  el.restart.addEventListener("click", () => void restartEngine());
+  // aria-disabled keeps focus on the button (X-01), so the click itself has to be ignored while it says so.
+  el.start.addEventListener("click", () => {
+    if (!isAriaDisabled(el.start)) void toggleSession();
+  });
+  el.startNoteAction.addEventListener("click", runStartNoteAction);
+  el.noAudioSource.addEventListener("click", () => void changeSoundSource());
+  wireRailScroll();
+  wireTranscriptTools();
   for (const item of el.navItems) {
-    item.addEventListener("click", () => showPage(item.dataset.page as Page));
+    // detail 0: pressed with the keyboard (Enter/Space), so focus follows to the new page's title (X-14).
+    item.addEventListener("click", (e) => void showPage(item.dataset.page as Page, e.detail === 0));
   }
   el.overlayVisible.addEventListener("change", () => void setOverlayVisible(el.overlayVisible.checked));
   el.resetOverlay.addEventListener("click", () => void resetOverlayPosition());
@@ -5729,18 +8248,17 @@ function wire(): void {
     e.preventDefault();
     void submitLanguages();
   });
-  el.clear.addEventListener("click", () => {
-    state.subtitles = emptySubtitles(state.subtitles.sessionId);
-    // Export follows the log: what was cleared is not exported later.
-    state.exportLog = emptySubtitles(state.exportLog.sessionId);
-    renderTranscript();
-  });
+  el.clear.addEventListener("click", clearTranscript);
+  // Its separating rule goes away when the tools wrap it to the start of a line (lib/line-start.ts).
+  const tools = el.clear.parentElement;
+  if (tools) watchLineStart(el.clear, tools);
+  el.transcriptUndo.addEventListener("click", undoClear);
   el.openTranscripts.addEventListener("click", () => void openOutputFolder("transcripts"));
   el.openObs.addEventListener("click", () => void openOutputFolder("obs"));
   el.guideInstall.addEventListener("click", () => void openOllamaDownload());
   el.guideOriginal.addEventListener("click", () => void changeShowTranslation(false));
   el.guideRecheck.addEventListener("click", () => void recheckTranslationServer());
-  el.copyDiagnostics.addEventListener("click", () => void copyDiagnostics());
+  el.copyDiagnostics.addEventListener("click", () => void copyDiagnostics(el.diagnosticsStatus));
   el.glossaryRows.addEventListener("input", onGlossaryInput);
   el.correctionsInput.addEventListener("input", () => {
     state.glossary.corrections = el.correctionsInput.value;
@@ -5769,22 +8287,47 @@ function wire(): void {
   });
   el.glossaryExport.addEventListener("click", () => void exportGlossary());
   el.glossaryReset.addEventListener("click", () => {
-    if (state.settings) fillGlossary(state.settings, true);
+    state.glossaryResetConfirm = true;
+    renderGlossaryResetConfirm();
   });
   el.glossaryForm.addEventListener("submit", (e) => {
     e.preventDefault();
     void submitGlossary();
   });
   el.modelsRefresh.addEventListener("click", () => {
+    if (isAriaDisabled(el.modelsRefresh)) return;
     if (!needsLocalModels(computeSettings())) void refreshHostInfo();
     void loadModels().then(checkRecommendation);
+  });
+  el.applyRecommendation.addEventListener("click", () => {
+    if (!isAriaDisabled(el.applyRecommendation)) void applyRecommendation();
+  });
+  el.chooseOwn.addEventListener("click", () => {
+    if (el.comboBlock.hidden) openCustomCombination();
+    else if (!state.comboDirty) {
+      state.comboOpen = false;
+      renderComboOpen();
+    } else revealInPage(el.comboBlock);
+  });
+  el.perfCardApply.addEventListener("click", () => void applyFromPerfCard());
+  el.perfCardPair.addEventListener("click", () => void openRemoteSettings());
+  el.perfCardCopy.addEventListener("click", () => void copyDiagnostics(el.perfCardStatus));
+  el.loadHelp.addEventListener("click", () => void showPage("models", true));
+  el.perfConfirmStart.addEventListener("click", () => answerPerfConfirm("start"));
+  el.perfConfirmRecommended.addEventListener("click", () => answerPerfConfirm("recommended"));
+  el.perfConfirmCancel.addEventListener("click", () => answerPerfConfirm("cancel"));
+  el.perfConfirm.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    answerPerfConfirm("cancel");
   });
   for (const field of TRANSLATION_FIELDS) {
     translationSelect(field).addEventListener("input", () => onTranslationPicked(field));
   }
   el.comboForm.addEventListener("input", () => {
     state.comboDirty = true;
+    state.comboShowMissing = false;
     el.comboStatus.textContent = "";
+    renderComboAfter();
     scheduleCheck();
   });
   el.comboForm.addEventListener("submit", (e) => {
@@ -5796,14 +8339,9 @@ function wire(): void {
     fillCombo(state.settings, true);
     scheduleCheck(0);
   });
-  el.settingsForm.addEventListener("input", () => {
-    el.settingsStatus.textContent = "";
-    renderPreview();
-  });
-  el.settingsForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    void submitSettings();
-  });
+  wireSettingsForm();
+  wireSettingsPage();
+  wireQuitDialog();
   el.openAppLicenses.addEventListener("click", () => void openLicenses("app"));
   el.openEngineLicenses.addEventListener("click", () => void openLicenses("engine"));
   el.checkUpdate.addEventListener("click", () => void manualUpdateCheck());
@@ -5813,13 +8351,76 @@ function wire(): void {
   });
 }
 
+/** The rail's middle: fades at the edges that have more beyond them (lib/rail.ts scrollHints). */
+function wireRailScroll(): void {
+  el.railScroll.addEventListener("scroll", updateRailScrollHints, { passive: true });
+  // The middle changes height with the window and its content with the role, a session or an open <details>.
+  const observer = new ResizeObserver(updateRailScrollHints);
+  observer.observe(el.railScroll);
+  for (const child of Array.from(el.railScroll.children)) observer.observe(child);
+}
+
+/** The subtitle page's own controls: 新字幕 (T8) and the export panel (T13). */
+function wireTranscriptTools(): void {
+  el.newLines.addEventListener("click", jumpToNewest);
+  // N12: a notice appearing above the page makes the log shorter without scrolling it; when it sat at the
+  // newest row, it goes back there instead of leaving that row below the window until the next subtitle.
+  // Scrolling sets `transcriptAtBottom`; a resize does not scroll, so it still holds the state from before.
+  let transcriptAtBottom = true;
+  el.content.addEventListener(
+    "scroll",
+    () => {
+      transcriptAtBottom = nearBottom(el.content);
+    },
+    { passive: true },
+  );
+  new ResizeObserver(() => {
+    if (state.page === "transcript" && transcriptAtBottom && !nearBottom(el.content)) {
+      el.content.scrollTop = el.content.scrollHeight;
+    }
+  }).observe(el.content);
+  el.content.addEventListener(
+    "scroll",
+    () => {
+      if (state.page !== "transcript" || newLines.unseen === 0 || !nearBottom(el.content)) return;
+      newLines.caughtUp();
+      renderNewLines();
+    },
+    { passive: true },
+  );
+  // T13/X-11: the panel opens towards the side it fits, closes with Esc (focus back on 匯出) and on a click outside.
+  el.exportMenu.addEventListener("toggle", () => {
+    if (!el.exportMenu.open) return;
+    const panel = el.exportMenu.querySelector<HTMLElement>(".export-panel");
+    const summary = el.exportMenu.querySelector("summary");
+    if (!panel || !summary) return;
+    const anchor = summary.getBoundingClientRect();
+    const bounds = el.content.getBoundingClientRect();
+    el.exportMenu.dataset.align = panelAlign(anchor, panel.offsetWidth, bounds);
+  });
+  el.exportMenu.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !el.exportMenu.open) return;
+    e.preventDefault();
+    el.exportMenu.open = false;
+    el.exportMenu.querySelector("summary")?.focus();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (el.exportMenu.open && e.target instanceof Node && !el.exportMenu.contains(e.target)) el.exportMenu.open = false;
+  });
+}
+
 async function subscribe(): Promise<void> {
   await Promise.all([
     events.bridge(onBridge),
     events.status((s) => {
       if (s.session_id !== null && state.sessionId !== null && s.session_id < state.sessionId) return;
+      statusSeen.note(s.session_id);
       if (s.session_id !== null) state.sessionId = s.session_id;
+      const previous = state.sessionState;
+      // T2: each finished loading step (the first loading has none); gone once it runs or ends.
+      state.loadProgress = s.state === "loading" ? s.progress : null;
       setSessionState(s.state, true);
+      if (interruptedByStatus(previous, s.state)) markInterrupted(false);
       if (s.state === "error") recentLog.push("status", `${s.code ?? "error"}: ${s.detail ?? ""}`);
       onReconnectStatus(s.state, s.reconnecting);
       if (s.state === "error" && s.code === "translation_model_missing" && s.missing_translation_models.length) {
@@ -5830,7 +8431,7 @@ async function subscribe(): Promise<void> {
       } else if (s.state === "error" && s.code === "model_not_downloaded") {
         // Download exactly the missing models and start again; fall back to the generic message.
         void downloadMissingThenStart().then((found) => {
-          if (!found) notify(describeStatusError(s.code, s.detail), "bad");
+          if (!found) notices.add(sessionErrorNotice(s.code, { lazy: () => describeStatusError(s.code, s.detail) }));
         });
       } else if (s.state === "error") {
         notifyStatusError(s.code, s.detail);
@@ -5843,6 +8444,7 @@ async function subscribe(): Promise<void> {
       renderTranscript();
     }),
     events.download((p) => {
+      if (p.state !== "downloading") state.cancelling.delete(`${p.kind ?? "asr"}:${p.model}`);
       // The furigana dictionary has its own switch and block; it is not an ASR model.
       if (isFuriganaDownload(p)) {
         onFuriganaDownload(p);
@@ -5854,10 +8456,9 @@ async function subscribe(): Promise<void> {
         return;
       }
       startFlow.onProgress(p);
-      // Translation pulls only matter to the start flow; the models page lists
-      // ASR models and the GPU runtime by name.
+      // Translation pulls: the start flow above, and the models page's 翻譯模型 rows (M9).
       if (p.kind === "translation") {
-        if (p.state === "done" && state.page === "models") void loadModels();
+        onTranslationPull(p);
         return;
       }
       // Downloads for a start are shown in their own panel, not as notices too.
@@ -5868,34 +8469,41 @@ async function subscribe(): Promise<void> {
         if (p.model === GPU_RUNTIME_ID) {
           onGpuRuntimeInstalled();
         } else {
-          // Mark it now so the missing-models notice does not flash back to
+          // Mark it now so the ready checklist does not flash back to
           // "still needed" while the list is being reloaded.
           const listed = state.models?.asr.find((m) => m.id === p.model);
           if (listed) listed.downloaded = true;
-          if (!quiet) notify(t("download.done", { model: p.model }), "info", [], { autoDismiss: true });
+          // M2: the row says it on the models page; the confirmation is for the other pages.
+          state.rowNotes.set(p.model, { text: msg("asr.doneNow"), tone: "ok", details: null });
+          if (!quiet) notices.add(downloadDoneNotice(p.model));
           void loadModels();
         }
+      } else if (p.state === "error" && p.code === "cancelled") {
+        // The user's own 取消 (or the engine stopping): not a failure, only the row says it.
+        state.downloads.delete(p.model);
+        state.rowNotes.set(p.model, {
+          text: msg(p.model === GPU_RUNTIME_ID ? "gpu.cancelled" : "asr.cancelled"),
+          tone: "ok",
+          details: null,
+        });
       } else if (p.state === "error" && !quiet) {
-        const what = p.model === GPU_RUNTIME_ID ? t("gpu.name") : p.model;
-        notify(t("download.failed", { what, error: downloadErrorText(p.error) }), "bad");
+        const what = p.model === GPU_RUNTIME_ID ? msg("gpu.name") : raw(p.model);
+        const { error, code, model } = p;
+        notices.add(downloadFailedNotice(what, error, () => downloadErrorText(error, code), () => redownloadFromNotice(what, model)));
       }
       if (state.page === "models") renderModels();
-      renderMissingNotice();
+      renderTranscriptEmpty();
     }),
     events.log((l) => {
       if (l.level !== "debug") recentLog.push(l.level, l.message);
-      if (l.level === "warning" || l.level === "error") {
-        console.warn(`engine ${l.level}: ${l.message}`);
-        const translationLog = isTranslationServerLog(l.message);
-        // A translation-server failure the localized guide already explains is not repeated as raw engine text.
-        if (translationLog && currentGuide() !== null) return;
-        notify(
-          t("engine.log", { message: l.message }),
-          l.level === "error" ? "bad" : "info",
-          [],
-          translationLog ? { key: TRANSLATION_LOG_NOTICE } : {},
-        );
-      }
+      if (l.level === "warning" || l.level === "error") console.warn(`engine ${l.level}: ${l.message}`);
+      // Only unknown errors reach the bar: warnings and errors already reported by a status code or
+      // download_progress stay in the diagnostics log (M2/T9, lib/notices.ts classifyEngineLog).
+      const notice = engineLogNotice(l.level, l.message, {
+        isTranslationServerLog: isTranslationServerLog(l.message),
+        guideShown: currentGuide() !== null,
+      });
+      if (notice) notices.add(notice);
     }),
     events.metrics(onMetrics),
     events.overlay((o) => {
@@ -5904,6 +8512,7 @@ async function subscribe(): Promise<void> {
     }),
     events.shortcut(onShortcut),
     events.remote(onRemoteEvent),
+    events.closeRequested((request) => void onCloseRequested(request)),
   ]);
 }
 
@@ -5922,18 +8531,18 @@ async function init(): Promise<void> {
     state.appVersion = await getVersion();
     el.aboutVersion.textContent = `kikitori ${state.appVersion}`;
   } catch (e) {
-    console.error("getVersion failed:", e);
+    console.error("getVersion failed:", describeError(e), e);
   }
   try {
     state.output = await api.outputInfo();
   } catch (e) {
-    console.error("output_info failed:", e);
+    console.error("output_info failed:", describeError(e), e);
   }
   renderOutputPaths();
   try {
     state.about = await api.about();
   } catch (e) {
-    console.error("app_about failed:", e);
+    console.error("app_about failed:", describeError(e), e);
   }
   renderAbout();
   // Subscribe before asking for the current state so no transition is missed.
@@ -5951,11 +8560,11 @@ async function init(): Promise<void> {
   }
   if (import.meta.env.PROD) {
     // Silent on failure: being offline at startup is normal.
-    void checkForUpdate(updateUi(), false);
+    void checkForUpdate(updateUi(), false, PLATFORM);
   }
 }
 
 init().catch((e: unknown) => {
-  console.error("main window failed to initialise", e);
-  notify(t("notice.initFailed", { reason: describeError(e) }), "bad");
+  console.error("main window failed to initialise", describeError(e), e);
+  notices.add({ kind: "error", text: msg("notice.initFailed", { reason: { lazy: () => describeError(e) } }) });
 });

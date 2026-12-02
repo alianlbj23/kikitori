@@ -10,7 +10,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { NVIDIA_EULA_URL } from "./combination";
+import { NVIDIA_EULA_URL, canOpenTranslationLicense } from "./combination";
+import { MACOS_PRIVACY_SETTINGS_URLS } from "./format";
 import { t, tp, type StringKey } from "./i18n";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
 import type {
@@ -19,6 +20,7 @@ import type {
   BridgeStatus,
   CombinationCheck,
   DeviceInfo,
+  DownloadKind,
   DownloadProgressEvent,
   HardwareReport,
   LanguageChoice,
@@ -55,6 +57,7 @@ import {
   type UnpairRole,
 } from "./remote";
 import { parseAppliedRecommendation, parseSettingsResult, type SettingsResult } from "./settings";
+import type { OverlayStatus } from "./session-health";
 import {
   asCommandError,
   parseAbout,
@@ -78,6 +81,7 @@ import {
   parseSubtitle,
   parseUpdateDownloadEvent,
   parseUpdateInfo,
+  ValidationError,
 } from "./validate";
 
 export const EVENTS = {
@@ -99,6 +103,8 @@ export const EVENTS = {
   overlayNotice: "overlay://notice",
   /** Remote compute: pairing steps and the compute host's state (main window only; remote-compute.md T13). */
   remote: "engine://remote",
+  /** The main window was asked to close while it guards unsaved work (Rust close_guard.rs); payload: request number. */
+  closeRequested: "app://close-requested",
 } as const;
 
 export const api = {
@@ -158,6 +164,14 @@ export const api = {
   async modelsPullTranslation(model: string): Promise<void> {
     await invoke("models_pull_translation", { model });
   },
+  /**
+   * Stops a download in progress (`models.cancel_download`); resolves to whether
+   * one was running. Its last `download_progress` says `code: "cancelled"`.
+   */
+  async modelsCancelDownload(model: string, kind: DownloadKind): Promise<boolean> {
+    const result = await invoke("models_cancel_download", { model, kind });
+    return typeof result === "object" && result !== null && (result as { cancelled?: unknown }).cancelled === true;
+  },
   /** The engine's listening / subtitle language list (the UI keeps no copy). */
   async languagesList(): Promise<LanguageInfo[]> {
     return parseLanguageList(await invoke("languages_list"));
@@ -209,11 +223,8 @@ export const api = {
   async updateCheck(timeoutMs: number): Promise<UpdateInfo | null> {
     return parseUpdateInfo(await invoke("update_check", { timeoutMs }));
   },
-  /**
-   * Downloads, verifies and installs the update found by `updateCheck`. On
-   * Windows the app exits during this call (the engine is shut down first).
-   */
-  async updateInstall(onEvent: (event: UpdateDownloadEvent) => void, timeoutMs: number): Promise<void> {
+  /** Downloads and verifies the update found by `updateCheck`; Rust keeps it for `updateInstall`. */
+  async updateDownload(onEvent: (event: UpdateDownloadEvent) => void, timeoutMs: number): Promise<void> {
     const channel = new Channel<unknown>();
     channel.onmessage = (message) => {
       let event: UpdateDownloadEvent;
@@ -225,7 +236,14 @@ export const api = {
       }
       onEvent(event);
     };
-    await invoke("update_install", { onEvent: channel, timeoutMs });
+    await invoke("update_download", { onEvent: channel, timeoutMs });
+  },
+  /**
+   * Installs the update `updateDownload` fetched. On Windows the app exits during
+   * this call (the engine is shut down first), so the page saves before it.
+   */
+  async updateInstall(): Promise<void> {
+    await invoke("update_install");
   },
   /** Opens the NVIDIA CUDA EULA (one of the two URLs the opener permission allows). */
   async openNvidiaEula(): Promise<void> {
@@ -234,6 +252,18 @@ export const api = {
   /** Opens Ollama's official download page (the other allowed URL). */
   async openOllamaDownload(): Promise<void> {
     await openUrl(OLLAMA_DOWNLOAD_URL);
+  },
+  /** Opens a translation preset's license page; anything else is refused here, before the opener. */
+  async openTranslationLicense(url: string): Promise<void> {
+    if (!canOpenTranslationLicense(url)) throw new Error(`not an allowed license page: ${url}`);
+    await openUrl(url);
+  },
+  /** Opens a macOS 「隱私權與安全性」 pane for a permission error (lib/format.ts privacySettingsUrl). */
+  async openPrivacySettings(url: string): Promise<void> {
+    if (!(Object.values(MACOS_PRIVACY_SETTINGS_URLS) as string[]).includes(url)) {
+      throw new Error(`not an allowed settings pane: ${url}`);
+    }
+    await openUrl(url);
   },
   /** Where transcripts and the OBS text file go. */
   async outputInfo(): Promise<OutputInfo> {
@@ -278,6 +308,10 @@ export const api = {
   async overlaySetSpeakerNames(names: string[]): Promise<OverlaySnapshot> {
     return parseOverlaySnapshot(await invoke("overlay_set_speaker_names", { names }));
   },
+  /** The subtitle window's status line (lib/session-health.ts); Rust keeps it for a reopened window. */
+  async overlaySetStatus(status: OverlayStatus): Promise<OverlaySnapshot> {
+    return parseOverlaySnapshot(await invoke("overlay_set_status", { status }));
+  },
   /** Shows `text` (in language `lang`) on the overlay for a few seconds (G3). */
   async overlayNotice(text: string, lang: string): Promise<void> {
     await invoke("overlay_notice", { text, lang });
@@ -285,6 +319,26 @@ export const api = {
   /** Moves the overlay back to the primary monitor at its default size and shows it (G6). */
   async overlayResetPosition(): Promise<OverlaySnapshot> {
     return parseOverlaySnapshot(await invoke("overlay_reset_position"));
+  },
+  /** Turns every global shortcut on or off (settings `shortcuts.enabled`, which the engine stores). */
+  async shortcutsSetEnabled(enabled: boolean): Promise<OverlaySnapshot> {
+    return parseOverlaySnapshot(await invoke("shortcuts_set_enabled", { enabled }));
+  },
+  /** While true, closing the main window asks the page first (unsaved settings, WP2). */
+  async closeGuard(enabled: boolean): Promise<void> {
+    await invoke("app_close_guard", { enabled });
+  },
+  /** The page got close request `request` and handles it; without this Rust quits after 3 s. */
+  async closeAck(request: number): Promise<void> {
+    await invoke("app_close_ack", { request });
+  },
+  /** Quits kikitori (after the page saved or the user chose to close). */
+  async exitApp(): Promise<void> {
+    await invoke("app_exit");
+  },
+  /** Opens the folder of settings.json, as the engine reports it. */
+  async openSettingsFolder(): Promise<void> {
+    await invoke("open_settings_folder");
   },
   /** Remote compute (docs/specs/remote-compute.md T13): identity, server, paired lists, pairing. */
   async remoteStatus(): Promise<RemoteStatus> {
@@ -391,7 +445,16 @@ export const events = {
   overlayAction: (h: (v: ShortcutAction) => void) => on(EVENTS.overlayAction, parseShortcutAction, h),
   overlayNotice: (h: (v: OverlayNotice) => void) => on(EVENTS.overlayNotice, parseOverlayNotice, h),
   remote: (h: (v: RemoteEvent) => void) => on(EVENTS.remote, parseRemoteEvent, h),
+  closeRequested: (h: (request: number) => void) => on(EVENTS.closeRequested, parseCloseRequest, h),
 };
+
+/** The close request's number (a positive integer from Rust). */
+export function parseCloseRequest(v: unknown): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) {
+    throw new ValidationError("close-requested", "expected a request number");
+  }
+  return v;
+}
 
 const ENGINE_CODES: Readonly<Record<string, StringKey>> = {
   invalid_settings: "error.code.invalid_settings",

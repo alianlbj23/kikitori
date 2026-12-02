@@ -78,6 +78,7 @@ MAC_SYSCTL = FakeSysctl(
         "hw.memsize": (16 * 1024**3).to_bytes(8, "little"),
         "hw.physicalcpu": (8).to_bytes(4, "little"),
         "hw.logicalcpu": (8).to_bytes(4, "little"),
+        "hw.perflevel0.physicalcpu": (4).to_bytes(4, "little"),
         "machdep.cpu.brand_string": b"Apple M2\0",
         "hw.optional.arm64": (1).to_bytes(4, "little"),
     }
@@ -229,10 +230,26 @@ class MacParsersTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(cpu.model, "Apple M2")
         self.assertEqual((cpu.physical_cores, cpu.logical_cores), (8, 8))
+        self.assertEqual(cpu.performance_cores, 4)
         with mock.patch.object(system, "_macos_available_memory", return_value=123):
             memory, mem_errors = detect_memory("macos", sysctl=MAC_SYSCTL)
         self.assertEqual(memory, MemoryInfo(16 * 1024**3, 123))
         self.assertEqual(mem_errors, [])
+
+    def test_performance_cores_are_optional_and_checked(self) -> None:
+        # Intel Mac 與舊系統沒有 perflevel；超過實體核心數的值不可信
+        for value in (None, 0, 9):
+            with self.subTest(value=value):
+                values = dict(MAC_SYSCTL.values)
+                if value is None:
+                    del values["hw.perflevel0.physicalcpu"]
+                else:
+                    values["hw.perflevel0.physicalcpu"] = value.to_bytes(4, "little")
+                cpu, _ = detect_cpu("macos", "arm64", sysctl=FakeSysctl(values))
+                self.assertIsNone(cpu.performance_cores)
+        # Windows／Linux 不讀
+        cpu, _ = detect_cpu("linux", "x86_64")
+        self.assertIsNone(cpu.performance_cores)
 
     def test_vm_stat_timeout_is_reported(self) -> None:
         import subprocess

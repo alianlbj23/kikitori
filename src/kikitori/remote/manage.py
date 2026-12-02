@@ -13,13 +13,35 @@
 """
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
 DownloadState = Literal["downloading", "done", "error"]
-ProgressFn = Callable[[int, int, DownloadState, str | None], None]
-"""`(downloaded_bytes, total_bytes, state, error)`：下載執行緒回報進度；最後一定是 done 或 error。"""
+
+
+class ProgressFn(Protocol):
+    """下載執行緒回報進度；最後一定是 done 或 error。"""
+
+    def __call__(
+        self,
+        downloaded: int,
+        total: int,
+        state: DownloadState,
+        error: str | None,
+        code: str | None = None,
+        /,
+    ) -> None:
+        """
+        Args:
+            downloaded: 已下載的位元組數。
+            total: 總位元組數（還不知道時 0）。
+            state: downloading／done／error。
+            error: 失敗原因（只有 error 時）。
+            code: 失敗的種類（`engine.download_errors` 的代碼，只有 error 時；不知道時
+                None）：A 的介面依它說下一步，與這台自己的下載一樣。
+        """
+
 
 ERROR_CODES = frozenset(
     {
@@ -96,6 +118,7 @@ class DownloadSnapshot:
     total: int
     state: DownloadState
     error: str | None
+    code: str | None = None
 
 
 class ProgressRelay:
@@ -106,13 +129,19 @@ class ProgressRelay:
         self._latest: DownloadSnapshot | None = None
 
     def update(
-        self, downloaded: int, total: int, state: DownloadState, error: str | None
+        self,
+        downloaded: int,
+        total: int,
+        state: DownloadState,
+        error: str | None,
+        code: str | None = None,
+        /,
     ) -> None:
         """`ProgressFn`：記下最新進度；結束狀態之後的回報不理（結束只報一次）。"""
         with self._cond:
             if self._latest is not None and self._latest.state != "downloading":
                 return
-            self._latest = DownloadSnapshot(downloaded, total, state, error)
+            self._latest = DownloadSnapshot(downloaded, total, state, error, code)
             if state != "downloading":
                 self._cond.notify_all()
 

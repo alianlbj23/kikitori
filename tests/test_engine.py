@@ -434,7 +434,10 @@ class SettingsProtocolTest(EngineTestCase):
         saved = json.loads(
             (self.config_dir / "settings.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(saved["subtitle"], {"font_size": 30})
+        # 新安裝的 subtitle 帶著初值（NEW_INSTALL_SUBTITLE），深度合併後保留
+        self.assertEqual(
+            saved["subtitle"], {"original_scale_percent": 72, "font_size": 30}
+        )
 
         bad = self.engine.request("settings.set", {"media": {"pause_secs": "slow"}})
         self.assertError(bad, "invalid_settings")

@@ -159,7 +159,8 @@ export class StartDownloads {
       // Ollama reports layer by layer: the total may grow during the pull.
       totalBytes: ev.total_bytes || found.totalBytes,
       state: ev.state === "done" ? "done" : ev.state === "error" ? "error" : "downloading",
-      error: ev.state === "error" ? (ev.error ?? t("common.unknownReason")) : null,
+      // The engine's failure in plain words with the next step (M3); its raw text stays in the diagnostics log.
+      error: ev.state === "error" ? downloadErrorText(ev.error, ev.code) : null,
     };
     if (next.state === "done") this.completed.add(key(next.kind, next.model));
     this.replaceItem(next);
@@ -240,6 +241,8 @@ export interface StartDownloadsView {
   message: string;
   tone: "busy" | "bad";
   canRetry: boolean;
+  /** The retry button's words: 「重新下載」 after a failed download (the message says to press it), else 「重試」 (N3). */
+  retryLabel: string;
   canCancel: boolean;
 }
 
@@ -265,7 +268,7 @@ function itemView(i: StartItem): StartItemView {
     case "done":
       return { label, percent: 100, text: t("startdl.done"), tone: "ok" };
     case "error":
-      return { label, percent: null, text: t("startdl.failed", { error: downloadErrorText(i.error) }), tone: "bad" };
+      return { label, percent: null, text: t("startdl.failed", { error: i.error ?? t("common.unknownReason") }), tone: "bad" };
   }
 }
 
@@ -276,11 +279,11 @@ export function startDownloadsView(state: StartDownloadsState, serverUrl: string
   const translation = state.items.filter((i) => i.kind === "translation" && i.state === "error").map((i) => i.model);
   switch (state.phase) {
     case "downloading":
-      return { items, message: t("startdl.downloading"), tone: "busy", canRetry: false, canCancel: true };
+      return { items, message: t("startdl.downloading"), tone: "busy", canRetry: false, retryLabel: t("startdl.retry"), canCancel: true };
     case "starting":
-      return { items, message: t("startdl.starting"), tone: "busy", canRetry: false, canCancel: false };
+      return { items, message: t("startdl.starting"), tone: "busy", canRetry: false, retryLabel: t("startdl.retry"), canCancel: false };
     case "failed":
-      return { items, message: t("startdl.failedHelp"), tone: "bad", canRetry: true, canCancel: true };
+      return { items, message: t("startdl.failedHelp"), tone: "bad", canRetry: true, retryLabel: t("common.redownload"), canCancel: true };
     case "blocked": {
       const models = joinList(translation);
       const message =
@@ -289,7 +292,7 @@ export function startDownloadsView(state: StartDownloadsState, serverUrl: string
           : state.blocker === "auth_failed"
             ? t("startdl.authFailed", { url: serverUrl })
             : t("startdl.serverUnreachable", { url: serverUrl });
-      return { items, message, tone: "bad", canRetry: true, canCancel: true };
+      return { items, message, tone: "bad", canRetry: true, retryLabel: t("startdl.retry"), canCancel: true };
     }
   }
 }

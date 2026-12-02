@@ -42,10 +42,13 @@ from kikitori.asr.registry import MODELS
 from kikitori.config import Settings
 from kikitori.engine.events import (
     MetricsReporter,
+    SpeedRecorder,
     gpu_sampler_for,
     metrics_event,
+    speed_recorder_for,
     subtitle_event,
 )
+from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline import Pipeline, PipelineState, SubtitleUpdate
 from kikitori.pipeline.factory import pipeline_config
 from kikitori.pipeline.metrics import PipelineMetrics
@@ -148,6 +151,8 @@ class _Session:
         self.pipeline: Pipeline | None = None
         self.components: PipelineComponents | None = None
         self.metrics: MetricsReporter | None = None
+        self.speed: SpeedRecorder | None = None
+        """B 這台的被動速度校正（hardware.md「速度校正」）；釋放時存檔。"""
         self.next_seq = 0
         self.audio_ended = False
         self.acked = 0
@@ -272,6 +277,7 @@ class RemoteServer:
         capacity: HostCapacitySource | None = None,
         manager: HostManager | None = None,
         progress_interval: float = PROGRESS_SECS,
+        speed: SpeedStore | None = None,
     ) -> None:
         """
         Args:
@@ -295,7 +301,10 @@ class RemoteServer:
             manager: 套用 A 要改的模型、開始下載（`hello intent manage`）；None 時這類請求一律
                 回 `settings_error`。
             progress_interval: 轉送下載進度的間隔（秒；測試用較短的值）。
+            speed: B 的實測速度（替別台跑的每一場也記下來；`HostInfo.models[*].speed`）；
+                None 時不記。
         """
+        self._speed = speed
         self._capacity = capacity
         self._manager = manager
         self._progress_interval = progress_interval
@@ -577,7 +586,7 @@ class RemoteServer:
             return
         if hello.intent == "manage":
             try:
-                self._manage(connection, link, spki)
+                self._manage(connection, link, spki, hello)
             finally:
                 link.close(1000, "request handled")
                 link.join(5.0)
@@ -706,7 +715,9 @@ class RemoteServer:
 
     # --- 管理（compute-capacity 七） ------------------------------------------------
 
-    def _manage(self, connection: ServerConnection, link: Link, spki: bytes) -> None:
+    def _manage(
+        self, connection: ServerConnection, link: Link, spki: bytes, hello: rp.Hello
+    ) -> None:
         """`hello intent manage` 之後：讀一則請求、處理、回覆（呼叫端關閉連線）。不佔 GPU。"""
         link.send(self._welcome(detect=False))
         try:
@@ -725,7 +736,12 @@ class RemoteServer:
         if isinstance(request, rp.HostSetModels):
             link.send(self._set_models(by, request))
         elif isinstance(request, rp.HostDownload):
-            self._download(link, by, request.model)
+            self._download(
+                link,
+                by,
+                request.model,
+                with_codes=rp.understands_download_codes(hello.app_version),
+            )
         else:
             logger.warning(
                 "remote client sent %s on a manage connection", type(request).__name__
@@ -831,8 +847,13 @@ class RemoteServer:
         have = {normalize_model_name(str(name)) for name in installed}
         return [m for m in wanted if normalize_model_name(m) not in have]
 
-    def _download(self, link: Link, by: str, model: str) -> None:
-        """請宿主下載 `model`，把進度轉給 A 直到結束；A 離開就不再轉送（下載照常）。"""
+    def _download(
+        self, link: Link, by: str, model: str, *, with_codes: bool = False
+    ) -> None:
+        """請宿主下載 `model`，把進度轉給 A 直到結束；A 離開就不再轉送（下載照常）。
+
+        `with_codes`：A 認得下載錯誤代碼（0.5 起），失敗時附上；舊版 A 不送（它拒絕不認得的欄位）。
+        """
         if model not in MODELS:
             link.send(
                 rp.host_error(
@@ -879,6 +900,7 @@ class RemoteServer:
                     snapshot.total,
                     snapshot.state,
                     snapshot.error,
+                    snapshot.code if with_codes else None,
                 )
             )
             if snapshot.state != "downloading":
@@ -1018,12 +1040,14 @@ class RemoteServer:
             session.pipeline = pipeline
             # B 用 CUDA 時 metrics 帶 B 的 GPU 使用量，A 的負荷圖顯示的就是 B 的負荷
             sampler = gpu_sampler_for(components)
+            session.speed = speed_recorder_for(components, settings, self._speed)
             session.metrics = MetricsReporter(
                 session.id,
                 pipeline,
                 session.send_metrics,
                 self._metrics_interval,
                 gpu_usage=None if sampler is None else sampler.get,
+                observer=None if session.speed is None else session.speed.observe,
             )
             session.metrics.start()
             try:
@@ -1086,6 +1110,13 @@ class RemoteServer:
         if session.metrics is not None:
             session.metrics.stop()
             session.metrics = None
+        recorder, session.speed = session.speed, None
+        if recorder is not None:
+            try:
+                recorder.save()
+            except Exception:
+                # 速度校正只是輔助：記 warning 後照常釋放（error 會在 A 端變成錯誤提醒）
+                logger.warning("saving the speed measurement failed", exc_info=True)
         components, session.components = session.components, None
         if components is not None:
             release_components(components)

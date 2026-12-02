@@ -95,13 +95,21 @@
 
 Windows 已在本機完整驗收（見上方）；Linux 已在 Docker 驗證擷取、引擎、安裝檔與 Xvfb 下的 GUI；macOS 只有 CI 的打包、ad-hoc 簽章與引擎自我檢查。下面這些仍需要真實桌面與硬體：
 
-**macOS（Apple Silicon，macOS 13 以上）**
+**macOS（Apple Silicon，macOS 14 以上；v0.5 起以 Preview 發布，下列全部未在實機驗證）**
 - [ ] 系統聲音擷取（ScreenCaptureKit）：第一次要允許螢幕錄製權限；播放時 RMS > 0；暫停播放時樣本是否持續送出（`experiments/capture_check/README.md` 有逐步說明）
-- [ ] 拒絕權限時顯示正確的錯誤；麥克風擷取；用 BlackHole 當替代來源
-- [ ] 安裝：DMG 被 Gatekeeper 擋下時，從「隱私權與安全性」強制打開後可正常使用
-- [ ] 字幕視窗在全螢幕影片上是否仍在最上層；滑鼠穿透；全域快捷鍵（可能需要輔助使用權限）
-- [ ] ASR 在 Apple Silicon 的實際延遲（推薦表那一列目前是估計值）
-- [ ] 自動更新後是否需要重新授權螢幕錄製（ad-hoc 簽章每版不同）
+- [ ] 引擎啟動時在主執行緒建立 NSApplication（`engine.main.prepare_platform`）是否必要、是否讓 ScreenCaptureKit 在 session 執行緒正常運作；引擎不出現在 Dock
+- [ ] 拒絕「螢幕與系統錄音」時錯誤碼是 `screen_recording_permission_denied`、「打開系統設定」開到正確的頁面；麥克風被拒時是靜音還是錯誤（`microphone_permission_denied`）；用 BlackHole 當替代來源
+- [ ] 麥克風第一次詢問會出現、文字是 Info.plist 的 `NSMicrophoneUsageDescription`、引擎不會被終止（hardened runtime 已關閉、沒有 entitlements）
+- [ ] 安裝：先拖到「應用程式」；macOS 14／15／26 的 Gatekeeper 對話框實際文字與「強制打開」流程；直接在 DMG 執行時自動更新是否失敗（App Translocation）
+- [ ] 字幕視窗在全螢幕影片（Safari、Chrome、IINA）上是否仍在最上層；滑鼠穿透；⌃⌥ 快速鍵能註冊、不需要輔助使用權限、與 VoiceOver 的衝突；設定關掉全域快速鍵後放掉按鍵
+- [ ] ASR 在 Apple Silicon 的實際延遲（推薦表那一列目前是估計值）：M1 8 GB 與 M2／M3 16 GB 各一，看被動速度校正存下的 `speed.json` 與模型頁的「實測」標籤；只用效能核的執行緒分配是否較快
+- [ ] 8 GB 機種的 tiny／base＋qwen3.5:4b 是否大量 swap
+- [ ] 自動更新後是否需要重新授權螢幕錄製與麥克風（ad-hoc 簽章每版不同）
+- [ ] 遠端運算：Mac 當用戶端連區網的運算主機（macOS 15「區域網路」權限詢問、`NSLocalNetworkUsageDescription`）、Tailscale；`remote.status` 不再卡住（`local_addresses` 不解析 `.local`）
+- [ ] 30 分鐘 session 的溫度降頻與 App Nap
+- [ ] 關閉保護（v0.5 延後項目，Windows 已以 WM_CLOSE 實測）：設定頁有未存內容（例如服務網址存檔失敗、本場資訊剛打完字、運算主機位址沒送出）時按 ⌘Q，應出現與按 ✕ 相同的詢問而不是直接結束；沒有未存內容時 ⌘Q 立即結束；App 選單裡的「Quit kikitori」與 ⌘Q 快捷鍵顯示正常（Rust 以一般選單項目取代預設的 Quit，其餘選單同 Tauri 預設）；⌘W 關主視窗同樣會詢問；Dock 選單「結束」與登出時不經過保護（已知限制）
+- [ ] 自動更新「立即重新啟動」前有未存內容時先詢問，選「留下」不重啟
+- [ ] 關掉全域快速鍵後重開 App：啟動期間 ⌃⌥ 組合不被佔用（Windows 已實測 Ctrl+Alt+K）
 
 **Linux（建議 Ubuntu 或 Fedora，X11 與 Wayland 各一）**
 - [ ] PulseAudio／PipeWire monitor 擷取；換預設輸出後預設來源是否跟著改；拔除 USB 裝置時的錯誤

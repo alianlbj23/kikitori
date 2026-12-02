@@ -22,9 +22,12 @@ const snapshot = (show: boolean): OverlaySnapshot => ({
   shortcut: "CommandOrControl+Alt+K",
   shortcut_registered: true,
   shortcuts: [],
+  status: "none",
   locale: null,
   show_translation: show,
   speaker_names: [],
+  shortcuts_enabled: true,
+  shortcuts_pending: false,
 });
 
 function deps(overlayFails = false) {

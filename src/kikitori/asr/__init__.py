@@ -9,6 +9,7 @@ from kikitori.asr.audio import SAMPLE_RATE, validate_audio
 from kikitori.asr.cache import default_cache_dir
 from kikitori.asr.download import (
     DownloadCancelledError,
+    InsufficientDiskSpaceError,
     ModelDownloadError,
     ModelIntegrityError,
     ProgressCallback,
@@ -43,6 +44,7 @@ __all__ = [
     "DecodeOptions",
     "DownloadCancelledError",
     "FilterConfig",
+    "InsufficientDiskSpaceError",
     "ModelDownloadError",
     "ModelFile",
     "ModelIntegrityError",

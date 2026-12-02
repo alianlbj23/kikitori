@@ -3,10 +3,13 @@
 //! Role: assembles the Tauri app — plugins (log, window state, updater, process,
 //! opener, global shortcut), managed state (the engine bridge, overlay state, the
 //! OBS text output and the pending update), command handlers, the global
-//! shortcuts and the app lifecycle (start the engine on launch, shut it down on
-//! exit — and before a Windows update exits the app, see `updater.rs` — and quit
-//! when the main window closes).
+//! shortcuts (registered once the main window has read the setting, see
+//! [`set_shortcuts_enabled`]) and the app lifecycle (start the engine on launch,
+//! shut it down on exit — and before a Windows update exits the app, see
+//! `updater.rs` — and quit when the main window closes or the user quits, asking
+//! the page first while it holds unsaved work, see `close_guard.rs`).
 
+mod close_guard;
 mod commands;
 mod connection;
 mod engine;
@@ -18,9 +21,13 @@ mod protocol;
 mod updater;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::menu::{
+    AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
+};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_window_state::StateFlags;
 
@@ -166,6 +173,199 @@ fn run_shortcut(app: &AppHandle, action: ShortcutAction) {
     }
 }
 
+/// Applies settings `shortcuts.enabled` (the main window calls
+/// `shortcuts_set_enabled` after reading the settings and when the user flips the
+/// switch). Nothing is registered at launch: a user who turned the shortcuts off
+/// must not have ⌃⌥／Ctrl+Alt combinations taken from other apps while the app
+/// starts, so the first call decides (and [`apply_default_shortcuts_later`]
+/// covers a page that never calls). Off unregisters every shortcut this app
+/// holds, so another app may use the combinations; on registers them. Registering
+/// is skipped when nothing changed: the plugin refuses a second registration of
+/// the same keys. Calls are serialized (`SHORTCUTS_APPLY`) so two quick toggles —
+/// or a toggle and the fallback — cannot interleave into "enabled" with nothing
+/// registered.
+pub(crate) fn set_shortcuts_enabled(app: &AppHandle, enabled: bool) {
+    let _apply = SHORTCUTS_APPLY.lock().unwrap_or_else(|p| p.into_inner());
+    let overlay = app.state::<OverlayState>();
+    if !overlay.set_shortcuts_enabled(enabled) {
+        return;
+    }
+    if enabled {
+        register_shortcuts(app);
+    } else if let Err(e) = app.global_shortcut().unregister_all() {
+        log::error!("cannot unregister the global shortcuts: {e}");
+    }
+}
+
+/// Held while the global shortcuts are being turned on or off.
+static SHORTCUTS_APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The earliest launch registers the default shortcuts (on) without the main
+/// window's first `shortcuts_set_enabled`. The page sends it right after reading
+/// the settings, a second or two after launch; it never does when the engine
+/// cannot start, and the shortcuts (click-through above all) must work then too.
+const SHORTCUTS_FALLBACK: Duration = Duration::from_secs(10);
+/// While the engine is still starting the page cannot read the setting yet;
+/// registering "on" then would take the keys from a user who turned them off,
+/// so the fallback waits — up to this long in all.
+const SHORTCUTS_FALLBACK_MAX: Duration = Duration::from_secs(60);
+/// The page reads the setting as soon as the engine is ready; this long after
+/// that, it is not coming (the settings could not be read).
+const SHORTCUTS_READY_GRACE: Duration = Duration::from_secs(5);
+/// How often the fallback looks at the engine.
+const SHORTCUTS_POLL: Duration = Duration::from_millis(500);
+
+/// Whether the fallback registers the defaults now: `elapsed` since launch, the
+/// engine's `phase`, and how long it has been ready (`ready_for`, None when not ready).
+fn default_shortcuts_due(
+    elapsed: Duration,
+    phase: Option<BridgePhase>,
+    ready_for: Option<Duration>,
+) -> bool {
+    if elapsed >= SHORTCUTS_FALLBACK_MAX {
+        return true;
+    }
+    if elapsed < SHORTCUTS_FALLBACK {
+        return false;
+    }
+    match phase {
+        // No bridge yet, or the engine on its way: the setting can still come.
+        None | Some(BridgePhase::Starting | BridgePhase::Restarting) => false,
+        Some(BridgePhase::Ready) => ready_for.is_some_and(|d| d >= SHORTCUTS_READY_GRACE),
+        // The engine will not answer: the setting cannot be read.
+        Some(BridgePhase::Stopped | BridgePhase::Failed) => true,
+    }
+}
+
+/// Registers the default shortcuts when [`default_shortcuts_due`] says the
+/// setting is not coming, unless it arrived first, and tells the windows
+/// (`shortcuts_pending` ends).
+fn apply_default_shortcuts_later(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let mut ready_since: Option<Instant> = None;
+        loop {
+            std::thread::sleep(SHORTCUTS_POLL);
+            if !app.state::<OverlayState>().snapshot().shortcuts_pending {
+                return;
+            }
+            let phase = app.try_state::<EngineBridge>().map(|b| b.status().phase);
+            ready_since = match phase {
+                Some(BridgePhase::Ready) => ready_since.or_else(|| Some(Instant::now())),
+                _ => None,
+            };
+            if default_shortcuts_due(started.elapsed(), phase, ready_since.map(|t| t.elapsed())) {
+                break;
+            }
+        }
+        let _apply = SHORTCUTS_APPLY.lock().unwrap_or_else(|p| p.into_inner());
+        let overlay = app.state::<OverlayState>();
+        if !overlay.settle_default_shortcuts() {
+            return;
+        }
+        log::warn!(
+            "the main window did not send shortcuts.enabled after {:?}; registering the default shortcuts",
+            started.elapsed()
+        );
+        register_shortcuts(&app);
+        commands::broadcast_overlay(&app, &overlay);
+    });
+}
+
+/// The macOS app menu's Quit item, replaced (see [`macos_menu`]).
+const QUIT_MENU_ID: &str = "kikitori-quit";
+
+/// Tauri's default macOS menu with one change: Quit (⌘Q) is an ordinary item
+/// that asks for an exit (`AppHandle::exit` → `RunEvent::ExitRequested`, where
+/// the close guard can ask the page), instead of the predefined item, which sends
+/// `terminate:` and quits without any event the app could stop. Built on every
+/// platform so it is compiled and linted everywhere, installed on macOS only.
+fn macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let pkg = app.package_info();
+    let config = app.config();
+    let about = AboutMetadata {
+        name: Some(pkg.name.clone()),
+        version: Some(pkg.version.to_string()),
+        copyright: config.bundle.copyright.clone(),
+        authors: config.bundle.publisher.clone().map(|p| vec![p]),
+        ..Default::default()
+    };
+    let quit = MenuItem::with_id(
+        app,
+        QUIT_MENU_ID,
+        format!("Quit {}", pkg.name),
+        true,
+        Some("CmdOrCtrl+Q"),
+    )?;
+    let app_menu = Submenu::with_items(
+        app,
+        pkg.name.clone(),
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, Some(about))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    // ⌘W closes the focused window; on the main window that is the close guard's other door.
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[&PredefinedMenuItem::close_window(app, None)?],
+    )?;
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let view_menu = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[&PredefinedMenuItem::fullscreen(app, None)?],
+    )?;
+    let window_menu = Submenu::with_id_and_items(
+        app,
+        WINDOW_SUBMENU_ID,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    let help_menu = Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[])?;
+    Menu::with_items(
+        app,
+        &[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ],
+    )
+}
+
 fn register_shortcuts(app: &AppHandle) {
     for action in ShortcutAction::ALL {
         let keys = action.keys();
@@ -192,7 +392,16 @@ fn register_shortcuts(app: &AppHandle) {
 
 /// Builds and runs the app; blocks until it exits.
 pub fn run() {
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if cfg!(target_os = "macos") {
+        builder = builder.menu(macos_menu).on_menu_event(|app, event| {
+            if event.id().as_ref() == QUIT_MENU_ID {
+                // Through RunEvent::ExitRequested below, like any other exit.
+                app.exit(0);
+            }
+        });
+    }
+    let app = builder
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -207,8 +416,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        // Only opens the NVIDIA CUDA EULA page: the URL scope lives in
-        // capabilities/main.json, so the webview cannot open anything else.
+        // Only opens the URLs listed in capabilities/main.json (NVIDIA CUDA EULA,
+        // Ollama download, three macOS privacy panes); nothing else.
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(OverlayState::default())
@@ -217,7 +426,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let obs_file = commands::documents_dir(&handle).map(|d| output::obs_file_path(&d));
             app.manage(ObsOutput::spawn(obs_file));
-            register_shortcuts(&handle);
+            // Not registered yet: the main window applies `shortcuts.enabled` once it has read it.
+            apply_default_shortcuts_later(&handle);
             let bridge = build_bridge(&handle);
             app.manage(bridge.clone());
             tauri::async_runtime::spawn(async move {
@@ -230,10 +440,17 @@ pub fn run() {
         .on_window_event(|window, event| {
             // The overlay has no title bar; closing the main window is how the
             // user quits, so take the overlay (and the engine) down with it.
+            // While the settings page holds unsaved work (close_guard.rs), it saves or asks first.
             if window.label() == MAIN_LABEL
-                && let WindowEvent::CloseRequested { .. } = event
+                && let WindowEvent::CloseRequested { api, .. } = event
             {
-                window.app_handle().exit(0);
+                match close_guard::state().on_close_requested() {
+                    close_guard::CloseAction::Quit => close_guard::quit(window.app_handle()),
+                    close_guard::CloseAction::AskPage(n) => {
+                        api.prevent_close();
+                        close_guard::ask_page(window.app_handle(), n);
+                    }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -244,6 +461,7 @@ pub fn run() {
             commands::models_validate,
             commands::models_pull_translation,
             commands::models_delete,
+            commands::models_cancel_download,
             commands::languages_list,
             commands::devices_list,
             commands::settings_get,
@@ -283,9 +501,16 @@ pub fn run() {
             commands::overlay_set_locale,
             commands::overlay_set_speaker_names,
             commands::overlay_set_show_translation,
+            commands::overlay_set_status,
             commands::overlay_notice,
             commands::overlay_reset_position,
+            commands::shortcuts_set_enabled,
+            commands::app_close_guard,
+            commands::app_close_ack,
+            commands::app_exit,
+            commands::open_settings_folder,
             updater::update_check,
+            updater::update_download,
             updater::update_install,
         ])
         .build(tauri::generate_context!());
@@ -299,8 +524,18 @@ pub fn run() {
         }
     };
 
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|handle, event| match event {
+        // ⌘Q (macos_menu) and every other `exit(code)`: while the page holds
+        // unsaved work it saves or asks first, as for the close button.
+        RunEvent::ExitRequested { code, api, .. } => {
+            if let close_guard::CloseAction::AskPage(n) =
+                close_guard::state().on_exit_requested(code, tauri::RESTART_EXIT_CODE)
+            {
+                api.prevent_exit();
+                close_guard::ask_page(handle, n);
+            }
+        }
+        RunEvent::Exit => {
             if let Some(obs) = handle.try_state::<ObsOutput>() {
                 obs.finish();
             }
@@ -310,5 +545,67 @@ pub fn run() {
                 tauri::async_runtime::block_on(bridge.shutdown());
             }
         }
+        _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    #[test]
+    fn the_shortcut_fallback_waits_for_a_starting_engine() {
+        // Before 10 s: never.
+        assert!(!default_shortcuts_due(
+            S(9),
+            Some(BridgePhase::Failed),
+            None
+        ));
+        // The engine is still coming up: the page will read the setting, keep waiting.
+        assert!(!default_shortcuts_due(
+            S(20),
+            Some(BridgePhase::Starting),
+            None
+        ));
+        assert!(!default_shortcuts_due(
+            S(20),
+            Some(BridgePhase::Restarting),
+            None
+        ));
+        assert!(!default_shortcuts_due(S(20), None, None));
+        // …but not for ever.
+        assert!(default_shortcuts_due(
+            S(60),
+            Some(BridgePhase::Starting),
+            None
+        ));
+    }
+
+    #[test]
+    fn the_shortcut_fallback_applies_when_the_setting_cannot_come() {
+        assert!(default_shortcuts_due(
+            S(10),
+            Some(BridgePhase::Failed),
+            None
+        ));
+        assert!(default_shortcuts_due(
+            S(10),
+            Some(BridgePhase::Stopped),
+            None
+        ));
+        // Ready a moment ago: the page is reading the settings now.
+        assert!(!default_shortcuts_due(
+            S(12),
+            Some(BridgePhase::Ready),
+            Some(S(1))
+        ));
+        // Ready for a while and still nothing: the settings could not be read.
+        assert!(default_shortcuts_due(
+            S(12),
+            Some(BridgePhase::Ready),
+            Some(S(5))
+        ));
+    }
 }

@@ -6,12 +6,15 @@
 
 import logging
 import subprocess
+import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from kikitori.config import Settings
 from kikitori.engine import events
 from kikitori.engine.events import (
     GPU_SAMPLE_INTERVAL,
@@ -21,6 +24,7 @@ from kikitori.engine.events import (
     metrics_event,
 )
 from kikitori.hardware.nvidia import GpuUsage
+from kikitori.hardware.speed import MIN_FINALS, MIN_SAMPLES, SpeedStore
 from kikitori.pipeline.metrics import PipelineMetrics
 
 WAIT = 10.0
@@ -97,7 +101,9 @@ class MetricsEventTest(unittest.TestCase):
 
 
 class ReporterTest(unittest.TestCase):
-    def run_reporter(self, gpu_usage: Any = None, count: int = 2) -> list[Any]:
+    def run_reporter(
+        self, gpu_usage: Any = None, count: int = 2, observer: Any = None
+    ) -> list[Any]:
         sent: list[Any] = []
         enough = threading.Event()
 
@@ -112,6 +118,7 @@ class ReporterTest(unittest.TestCase):
             send,
             INTERVAL,
             gpu_usage=gpu_usage,
+            observer=observer,
         )
         reporter.start()
         self.addCleanup(reporter.stop)
@@ -137,6 +144,27 @@ class ReporterTest(unittest.TestCase):
             sent = self.run_reporter(gpu_usage=broken, count=3)
         self.assertEqual(len([s for s in sent if s[0] == "metrics"]), len(sent))
         self.assertTrue(all(data["gpu"] is None for _, data in sent))
+
+    def test_observer_sees_each_snapshot(self) -> None:
+        # 被動速度校正（hardware.md）：每則 metrics 的量測也交給 SpeedSampler
+        seen: list[Any] = []
+        sent = self.run_reporter(observer=seen.append, count=3)
+        self.assertGreaterEqual(len(seen), len(sent) - 1)
+        self.assertEqual((seen[0].final_busy, seen[0].rtf), (0.5, 0.25))
+
+    def test_observer_failure_does_not_stop_the_metrics(self) -> None:
+        calls: list[int] = []
+
+        def broken(_snapshot: Any) -> None:
+            calls.append(1)
+            raise RuntimeError("bug in the observer")
+
+        # 速度校正只是輔助：記 warning（error 會變成介面上的錯誤提醒）
+        with self.assertLogs("kikitori.engine.events", "WARNING") as logs:
+            sent = self.run_reporter(observer=broken, count=3)
+        self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(len(calls), 1)
 
 
 class FakeClock:
@@ -260,3 +288,80 @@ class GpuSamplerForTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpeedRecorderTest(unittest.TestCase):
+    """被動速度校正（hardware.md「效能告知與速度校正」）。"""
+
+    def components(self, **transcriber: Any) -> Any:
+        final = SimpleNamespace(**transcriber)
+        return SimpleNamespace(final_transcriber=final, fast_transcriber=final)
+
+    def test_recorded_under_the_loaded_device_and_precision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SpeedStore(Path(tmp) / "speed.json")
+            settings = Settings().merged(
+                {"asr": {"final_model": "small", "final_cpu_threads": 4}}
+            )
+            recorder = events.speed_recorder_for(
+                self.components(device="cpu", compute_type="int8"), settings, store
+            )
+            assert recorder is not None
+            # 資料不足：不存
+            with self.assertLogs("kikitori.engine.events", "INFO"):
+                self.assertIsNone(recorder.save())
+            # 時間夠長但只有 MIN_FINALS - 1 句完整字幕：仍不存
+            for _ in range(MIN_SAMPLES):
+                recorder.observe(
+                    snapshot(final_busy=0.5, rtf=0.4, finals=MIN_FINALS - 1)
+                )
+            with self.assertLogs("kikitori.engine.events", "INFO"):
+                self.assertIsNone(recorder.save())
+            recorder.observe(snapshot(final_busy=0.5, rtf=0.4, finals=MIN_FINALS))
+            with self.assertLogs("kikitori.engine.events", "INFO"):
+                record = recorder.save()
+            assert record is not None
+            self.assertEqual(
+                (record.model, record.device, record.compute_type, record.cpu_threads),
+                ("small", "cpu", "int8", 4),
+            )
+            self.assertEqual(store.get("small", "cpu", "int8"), record)
+
+    def test_automatic_threads_are_recorded_as_the_effective_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SpeedStore(Path(tmp) / "speed.json")
+            with mock.patch("kikitori.hardware.auto_cpu_threads", return_value=3):
+                cpu = events.speed_recorder_for(
+                    self.components(device="cpu", compute_type="int8"),
+                    Settings(),
+                    store,
+                )
+            cuda = events.speed_recorder_for(
+                self.components(device="cuda", compute_type="float16"),
+                Settings(),
+                store,
+            )
+        assert cpu is not None and cuda is not None
+        self.assertEqual(cpu.target.cpu_threads, 3)
+        self.assertIsNone(cuda.target.cpu_threads)
+
+    def test_no_recorder_without_a_store_or_a_real_transcriber(self) -> None:
+        settings = Settings()
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SpeedStore(Path(tmp) / "speed.json")
+            for transcriber in (
+                {},
+                {"device": "metal", "compute_type": "int8"},
+                {"device": "cpu", "compute_type": None},
+            ):
+                with self.subTest(transcriber=transcriber):
+                    self.assertIsNone(
+                        events.speed_recorder_for(
+                            self.components(**transcriber), settings, store
+                        )
+                    )
+        self.assertIsNone(
+            events.speed_recorder_for(
+                self.components(device="cpu", compute_type="int8"), settings, None
+            )
+        )

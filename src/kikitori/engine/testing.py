@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from kikitori.asr.download import DownloadCancelledError, ModelDownloadError
 from kikitori.asr.types import Transcript
 from kikitori.capture import ArraySource, DeviceInfo, DeviceKind
 from kikitori.capture.errors import DeviceNotFoundError
@@ -182,8 +183,14 @@ def open_fake_source(device_id: str | None, kind: DeviceKind) -> AudioSource:
     raise DeviceNotFoundError(f"device {device_id!r} is not available")
 
 
+FAKE_SLOW_MODEL = "fake-slow"
+"""假模式中下載得慢的 ASR 模型（介面的進度與「取消」截圖用）。"""
+FAKE_SLOW_STEP_SECS = 0.75
+
+
 class FakeModelCatalog:
-    """ASR 模型：`base`、`small`、`large-v3-turbo` 已下載；`fake-missing` 未下載；`fake-broken` 下載會失敗。
+    """ASR 模型：`base`、`small`、`large-v3-turbo` 已下載；`fake-missing` 未下載；`fake-broken` 下載會失敗
+    （網路錯誤）；`fake-slow` 下載約 3 秒（看得到進度與「取消」）。
 
     已下載的模型 `disk_bytes` 是 `FAKE_MODEL_SIZE`；`delete()` 把模型標成未下載（不碰磁碟），
     之後的 `models.list` 與 `session.start`（`model_not_downloaded`）都看得到。
@@ -200,6 +207,7 @@ class FakeModelCatalog:
             "large-v3-turbo": True,
             "fake-missing": False,
             "fake-broken": False,
+            FAKE_SLOW_MODEL: False,
         }
 
     def asr_models(self) -> list[AsrModelInfo]:
@@ -223,13 +231,14 @@ class FakeModelCatalog:
         progress: ProgressCallback,
         cancel: threading.Event,
     ) -> None:
-        """分四段回報進度；`fake-broken` 在一半時失敗。"""
+        """分四段回報進度；`fake-broken` 在一半時失敗（與真的下載斷線同一個例外類別），
+        `fake-slow` 每段等 0.75 秒（取消時立刻停）。"""
         step = FAKE_MODEL_SIZE // 4
         for i in range(1, 5):
-            if cancel.is_set():
-                raise RuntimeError("download cancelled")
+            if cancel.wait(FAKE_SLOW_STEP_SECS if model_id == FAKE_SLOW_MODEL else 0):
+                raise DownloadCancelledError(f"download of {model_id} cancelled")
             if model_id == "fake-broken" and i == 3:
-                raise RuntimeError("simulated network failure")
+                raise ModelDownloadError("simulated network failure")
             progress(step * i, FAKE_MODEL_SIZE)
         with self._lock:
             self._downloaded[model_id] = True

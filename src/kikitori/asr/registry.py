@@ -40,6 +40,11 @@ class ModelSpec:
         approx_gpu_vram_int8_mb: CUDA int8_float16 時的 VRAM 增量。
         no_speech_reliable: `no_speech_probability` 能否用來過濾非語音；
             large-v3-turbo 實測在靜音與噪音上也幾乎都是 0，不能依賴。
+        approx_cpu_latency_ms: CPU int8、8 執行緒每次呼叫的延遲中位數（毫秒，即時與完整兩種
+            解碼的平均；experiments/asr_benchmark，Ryzen 7 5700X）。Whisper 每次都處理 30 秒
+            視窗，延遲幾乎與句長無關。這只是**估計**：別台 CPU（尤其 Apple Silicon）沒有實測，
+            介面必須標「估計」，也不能據此說「順暢」（docs/specs/hardware.md「速度校正」）。
+            None＝沒有量過。
     """
 
     id: str
@@ -54,6 +59,7 @@ class ModelSpec:
     approx_gpu_vram_mb: int
     approx_gpu_vram_int8_mb: int
     no_speech_reliable: bool = True
+    approx_cpu_latency_ms: int | None = None
 
     @property
     def total_bytes(self) -> int:
@@ -119,6 +125,7 @@ MODELS: dict[str, ModelSpec] = {
             approx_cpu_ram_mb=233,
             approx_gpu_vram_mb=500,
             approx_gpu_vram_int8_mb=400,
+            approx_cpu_latency_ms=230,
         ),
         ModelSpec(
             id="base",
@@ -145,6 +152,7 @@ MODELS: dict[str, ModelSpec] = {
             approx_cpu_ram_mb=348,
             approx_gpu_vram_mb=600,
             approx_gpu_vram_int8_mb=450,
+            approx_cpu_latency_ms=475,
         ),
         ModelSpec(
             id="small",
@@ -171,6 +179,7 @@ MODELS: dict[str, ModelSpec] = {
             approx_cpu_ram_mb=950,
             approx_gpu_vram_mb=1000,
             approx_gpu_vram_int8_mb=650,
+            approx_cpu_latency_ms=1360,
         ),
         ModelSpec(
             id="medium",
@@ -197,6 +206,7 @@ MODELS: dict[str, ModelSpec] = {
             approx_cpu_ram_mb=1754,
             approx_gpu_vram_mb=2140,
             approx_gpu_vram_int8_mb=1180,
+            approx_cpu_latency_ms=3590,
         ),
         ModelSpec(
             id="large-v3-turbo",
@@ -230,6 +240,7 @@ MODELS: dict[str, ModelSpec] = {
             approx_gpu_vram_mb=2300,
             approx_gpu_vram_int8_mb=1240,
             no_speech_reliable=False,
+            approx_cpu_latency_ms=5155,
         ),
         ModelSpec(
             id="large-v3",
@@ -261,6 +272,7 @@ MODELS: dict[str, ModelSpec] = {
             approx_cpu_ram_mb=3282,
             approx_gpu_vram_mb=4170,
             approx_gpu_vram_int8_mb=2140,
+            approx_cpu_latency_ms=6310,
         ),
     )
 }

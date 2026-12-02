@@ -47,6 +47,10 @@ class DownloadCancelledError(ModelDownloadError):
     """呼叫端要求取消；已下載的部分保留在 `.part` 供續傳。"""
 
 
+class InsufficientDiskSpaceError(ModelDownloadError):
+    """下載前檢查到磁碟空間不足（引擎據此回報 `disk_full`，介面告訴使用者還需要多少）。"""
+
+
 class Response(Protocol):
     """HTTP 回應的最小介面。"""
 
@@ -383,7 +387,7 @@ def download_model(
     remaining = sum(f.size for f in pending)
     free = shutil.disk_usage(directory).free
     if free < remaining:
-        raise ModelDownloadError(
+        raise InsufficientDiskSpaceError(
             f"not enough disk space in {directory}: need {remaining} bytes, have {free}"
         )
 

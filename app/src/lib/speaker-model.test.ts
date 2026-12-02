@@ -29,7 +29,7 @@ const MODEL: SpeakerModel = {
 const MISSING: SpeakerModel = { ...MODEL, installed: false, disk_bytes: null, path: null };
 
 function progress(state: DownloadProgressEvent["state"], done = 0): DownloadProgressEvent {
-  return { model: SPEAKER_MODEL_ID, kind: "speaker", downloaded_bytes: done, total_bytes: 1000, state, error: state === "error" ? "boom" : null };
+  return { model: SPEAKER_MODEL_ID, kind: "speaker", downloaded_bytes: done, total_bytes: 1000, state, error: state === "error" ? "boom" : null, code: null };
 }
 
 function input(over: Partial<SpeakerSelectInput> = {}): SpeakerSelectInput {

@@ -68,7 +68,7 @@ class DeviceInfo:
 ```
 
 - 降混音與重採樣在 capture 內完成。
-- Windows：WASAPI loopback；Linux：PulseAudio／PipeWire monitor source；macOS：ScreenCaptureKit（macOS 13+）。三平台麥克風皆支援。
+- Windows：WASAPI loopback；Linux：PulseAudio／PipeWire monitor source；macOS：ScreenCaptureKit（app 最低 macOS 14、Apple Silicon；見 `capture.md`）。三平台麥克風皆支援。
 - 測試用 `FileSource`（讀 WAV、可設定是否依即時速度）與 `ArraySource`。
 
 ### asr
@@ -100,6 +100,9 @@ class TranslationRequest:
     source_language: str
     target_language: str  # 預設 "zh-TW"
     context: tuple[str, ...] = ()  # 前幾句原文，提升連貫性
+    background: str = ""  # 本場資訊（v0.3 G5），只供參考
+    history: tuple[tuple[str, str], ...] = ()  # 前幾句的（原文, 譯文），多輪對話（T3）
+    prefix: str = ""  # 譯文已確定的開頭，模型接著生成（assistant prefill，T4）
 
 
 class Translator(Protocol):

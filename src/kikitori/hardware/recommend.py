@@ -73,6 +73,8 @@ LOW_RAM_FOR_LLM_BYTES = 8 * GIB
 APPLE_GPU_MEMORY_FRACTION = 0.65
 """macOS 預設讓 GPU 使用約 2/3 的統一記憶體（Metal recommendedMaxWorkingSetSize）。"""
 APPLE_OS_RESERVE_MB = 4096
+APPLE_LOW_MEMORY_BYTES = CPU_HIGH_RAM_MIN_BYTES
+"""統一記憶體少於這個（15 GiB，標稱 16 GB 的機種回報 16 GiB）就是 8 GB 級的 Mac：辨識改輕量模型。"""
 MAX_CPU_THREADS_PER_MODEL = 8
 
 CPU_COMPUTE_TYPES = frozenset({"int8", "int8_float32", "int16", "float32"})
@@ -102,6 +104,7 @@ ASR_CANDIDATES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "cpu": (("base",), ("small",)),
     "cpu_low": (("tiny",), ("base",)),
     "apple_silicon": (("base",), ("small",)),
+    "apple_silicon_low_memory": (("tiny",), ("base",)),
 }
 """每個硬體等級的（即時, 完整）候選模型，越前面越優先。
 
@@ -159,11 +162,16 @@ def asr_vram_need_mb(choices: Collection[AsrChoice]) -> int:
 
 
 def asr_ram_need_mb(choices: Collection[AsrChoice]) -> int:
-    """在 CPU 上的 ASR 模型合計 RAM（MiB）。"""
+    """在 CPU 與 Apple Metal 上的 ASR 模型合計 RAM（MiB）。
+
+    Metal 用統一記憶體、以 FP16 執行（int8 請求也改成 FP16），所以算 FP16 權重的大小。
+    """
     return sum(
         MODELS[c.model].approx_cpu_ram_mb
+        if c.device == "cpu"
+        else MODELS[c.model].approx_gpu_vram_mb
         for c in choices
-        if c.device == "cpu" and c.model in MODELS
+        if c.device in ("cpu", "mps") and c.model in MODELS
     )
 
 
@@ -204,9 +212,15 @@ def _cuda_problem(info: HardwareInfo, gpu: GpuInfo) -> Message | None:
 def cpu_threads_per_model(cpu: CpuInfo) -> int:
     """每個 ASR 模型在 CPU 上的執行緒數；核心數未知時 0（CTranslate2 預設值）。
 
-    即時與完整模型會同時跑，兩者合計不超過實體核心數（asr.md），每個最多 8。
+    即時與完整模型會同時跑，兩者合計不超過實體核心數（asr.md），每個最多 8。Apple
+    Silicon 只算效能核：CTranslate2 的 GEMM 各執行緒同步前進，排到節能核的那條會拖慢
+    整批（M1／M2 是 4 效能核＋4 節能核）。確切分配待 Mac 實機基準測試修正。
     """
-    cores = cpu.physical_cores or (cpu.logical_cores // 2 if cpu.logical_cores else 0)
+    cores = (
+        cpu.performance_cores
+        or cpu.physical_cores
+        or (cpu.logical_cores // 2 if cpu.logical_cores else 0)
+    )
     if cores <= 0:
         return 0
     return max(1, min(MAX_CPU_THREADS_PER_MODEL, cores // 2))
@@ -241,6 +255,12 @@ def _models(slot: str, whisper_codes: tuple[str, ...]) -> tuple[str, str]:
     return _pick_model(fast, whisper_codes), _pick_model(final, whisper_codes)
 
 
+def _apple_low_memory(info: HardwareInfo) -> bool:
+    """Apple Silicon 且統一記憶體少於 `APPLE_LOW_MEMORY_BYTES`（標稱 8 GB 的機種）。"""
+    total = info.memory.total_bytes
+    return info.apple_silicon and total is not None and total < APPLE_LOW_MEMORY_BYTES
+
+
 def _cpu_plan(
     info: HardwareInfo, whisper_codes: tuple[str, ...], warnings: list[Message]
 ) -> _AsrPlan:
@@ -250,15 +270,24 @@ def _cpu_plan(
         info.cpu.logical_cores // 2 if info.cpu.logical_cores else None
     )
     if info.apple_silicon:
-        fast, final = _models("apple_silicon", whisper_codes)
+        # 統一記憶體不到 16 GB（8 GB 機種）：ASR＋翻譯模型＋系統＋播放影片會大量 swap，
+        # 辨識改輕量模型；回報的等級仍是 apple_silicon（介面的等級名稱不變）。
+        low = _apple_low_memory(info)
+        fast, final = _models(
+            "apple_silicon_low_memory" if low else "apple_silicon", whisper_codes
+        )
+        chosen = message("asr_apple_silicon", fast_model=fast, final_model=final)
+        reasons = (
+            # `asr_apple_silicon_untested` 說「比照 16 GB 的 CPU」，8 GB 時不成立
+            (message("apple_low_memory", ram_gb=round(total / GIB, 1)), chosen)
+            if low and total is not None
+            else (chosen, message("asr_apple_silicon_untested"))
+        )
         return _AsrPlan(
             "apple_silicon",
             AsrChoice(fast, "cpu", "int8", threads),
             AsrChoice(final, "cpu", "int8", threads),
-            (
-                message("asr_apple_silicon", fast_model=fast, final_model=final),
-                message("asr_apple_silicon_untested"),
-            ),
+            reasons,
         )
     if total is None:
         warnings.append(message("memory_unknown"))
@@ -682,6 +711,9 @@ def recommend(
     translation = _recommend_translation(
         info, gpu, plan, allow_restricted, languages, reasons, warnings
     )
+    if translation.status == "recommended" and _apple_low_memory(info):
+        # 不偷偷關掉翻譯：照推 4B，但說明交給另一台電腦或只顯示原文比較輕
+        warnings.append(message("apple_low_memory_translation"))
     return ModelCombination(
         tier=plan.tier,
         fast_asr=plan.fast,
@@ -721,7 +753,7 @@ def _parse_asr(
             )
         )
         ok = False
-    if device not in ("auto", "cpu", "cuda"):
+    if device not in ("auto", "cpu", "cuda", "mps"):
         errors.append(message("asr_device_invalid", path=path))
         ok = False
     if compute_type is not None and not isinstance(compute_type, str):
@@ -750,6 +782,8 @@ def _check_asr_device(
     warnings: list[Message],
 ) -> AsrDeviceChoice:
     """檢查裝置與精度；回傳實際會用的裝置（auto 依硬體判斷）。"""
+    if device == "mps":
+        return _check_mps(info, path, compute_type, errors, warnings)
     gpu = primary_gpu(info)
     cuda_ok = (
         gpu is not None and _cuda_problem(info, gpu) is None and info.cublas.available
@@ -807,6 +841,43 @@ def _check_asr_device(
         if model in slow:
             warnings.append(message("asr_model_slow_on_cpu", path=path, model=model))
     return actual
+
+
+def _check_mps(
+    info: HardwareInfo,
+    path: str,
+    compute_type: str | None,
+    errors: list[Message],
+    warnings: list[Message],
+) -> AsrDeviceChoice:
+    """Apple Metal（R1，實驗性）：只有 Apple Silicon 能用，而且還沒在實機上量過。
+
+    執行時 Metal 不能用會退回 CPU（`asr.whisper`），所以在 Apple Silicon 上只給警告；其他
+    平台的 CTranslate2 沒有 MPS，選了一定退回 CPU，當成錯誤讓使用者改選。
+    """
+    if not info.apple_silicon:
+        errors.append(message("asr_mps_not_apple_silicon", path=path))
+        return "mps"
+    warnings.append(message("asr_mps_experimental", path=path))
+    if compute_type is not None:
+        if compute_type not in ALL_COMPUTE_TYPES:
+            errors.append(
+                message(
+                    "asr_compute_type_unknown",
+                    path=path,
+                    compute_type=compute_type[:30],
+                    available=", ".join(sorted(ALL_COMPUTE_TYPES)),
+                )
+            )
+        elif compute_type.startswith("int8"):
+            warnings.append(
+                message(
+                    "asr_mps_compute_type_fallback",
+                    path=path,
+                    compute_type=compute_type,
+                )
+            )
+    return "mps"
 
 
 def _translation_name(
@@ -883,7 +954,7 @@ def validate_combination(
 
     Args:
         data: 與 `ModelCombination.to_dict()` 相同的形狀，至少要有 `fast_asr`、
-            `final_asr`（各含 `model`，選填 `device`＝auto／cpu／cuda、`compute_type`、
+            `final_asr`（各含 `model`，選填 `device`＝auto／cpu／cuda／mps、`compute_type`、
             `cpu_threads`），選填 `translation_fast`、`translation_final`。
         info: `detect()` 的結果。
         downloaded_asr: 已下載的 ASR 模型 id；None 表示不檢查。
@@ -909,7 +980,7 @@ def validate_combination(
         )
         if downloaded_asr is not None and model not in downloaded_asr:
             warnings.append(message("asr_model_not_downloaded", path=key, model=model))
-        default_type = "float16" if actual == "cuda" else "int8"
+        default_type = "int8" if actual == "cpu" else "float16"
         chosen.append(
             (key, AsrChoice(model, actual, compute_type or default_type, threads))
         )

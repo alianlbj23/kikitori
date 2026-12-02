@@ -22,9 +22,24 @@
   --beni: #b3344a;
   --beni-soft: #f7e3e7;
   --focus: #2f6fe0;
+  /* A finished step (the ready-to-start checklist's ✓). */
+  --ok: #2b7a4d;
 
   --on-ai: #e8ecf7;
   --on-ai-dim: #a9b3d1;
+
+  /*
+   * Non-text contrast (WCAG 1.4.11, ≥ 3:1 against --usuai and --paper; values
+   * checked by src/lib/tokens.test.ts and listed in the v0.5 WP0 notes):
+   * --primary-bg fills .primary and checked switches; --control-border outlines
+   * inputs, selects, .ghost buttons and the switch track. --rule is only for
+   * divider lines (it is deliberately faint).
+   */
+  --primary-bg: #22305c;
+  --primary-bg-hover: #3a4a7f;
+  --control-border: #7a849c;
+  /* Focus ring on the indigo surfaces (rail, compute host panel): --focus is too dark there. */
+  --focus-on-indigo: #9cc0ff;
 
   --font-ui: "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC",
     "Noto Sans TC", system-ui, sans-serif;
@@ -63,6 +78,11 @@
     --beni: #e06a7e;
     --beni-soft: #3d1f27;
     --focus: #79a4ff;
+    --ok: #7fd6a2;
+    /* --ai (#1b2547) on --usuai is only 1.18:1, so the primary button gets its own blue. */
+    --primary-bg: #4263eb;
+    --primary-bg-hover: #3b5bdb;
+    --control-border: #66739a;
     color-scheme: dark;
   }
 }

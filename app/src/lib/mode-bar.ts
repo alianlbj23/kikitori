@@ -12,6 +12,7 @@
 
 import { t, type StringKey } from "./i18n";
 import { computeRole, formatHostPort, hostSummary, type ComputeSettings, type HostInfo } from "./remote";
+import type { EngineState } from "./types";
 
 /** The role as the bar shows it: this computer only, using a compute host, or being one. */
 export type ModeTone = "local" | "client" | "serve";
@@ -19,8 +20,11 @@ export type ModeTone = "local" | "client" | "serve";
 export type ModeColor = "indigo" | "sky" | "purple";
 /** One computer, two computers with an arrow, a server. */
 export type ModeIcon = "computer" | "computers" | "server";
-/** The client's link to the compute host. */
-export type LinkState = "connected" | "reconnecting" | "offline";
+/**
+ * The client's link to the compute host (R7). It only exists while subtitles
+ * run, so idle is "standby" (connects on 開始), not a fault.
+ */
+export type LinkState = "standby" | "connecting" | "connected" | "reconnecting";
 
 export interface ModeBarView {
   tone: ModeTone;
@@ -38,8 +42,8 @@ export interface ModeBarInput {
   host: HostInfo | null;
   /** Round trip of the running remote session, ms. */
   rttMs: number | null;
-  /** A session is loading or running. */
-  sessionActive: boolean;
+  /** The session state; `running` arrives only with the engine's status for this session (lib/session-start.ts). */
+  session: EngineState;
   /** The running remote session lost its link and is reconnecting. */
   reconnecting: boolean;
   /** The compute host panel's headline (lib/serve.ts), for the serve role. */
@@ -47,15 +51,26 @@ export interface ModeBarInput {
 }
 
 const LINK_TEXT: Readonly<Record<LinkState, StringKey>> = {
+  standby: "modeBar.linkStandby",
+  connecting: "modeBar.linkConnecting",
   connected: "modeBar.linkConnected",
   reconnecting: "modeBar.linkReconnecting",
-  offline: "modeBar.linkOffline",
 };
 
-/** The client only connects while subtitles run, so idle reads 未連線. */
-export function linkState(sessionActive: boolean, reconnecting: boolean): LinkState {
-  if (!sessionActive) return "offline";
-  return reconnecting ? "reconnecting" : "connected";
+/**
+ * Idle (or a failed start) reads 開始時連線; loading is still connecting; only
+ * a `running` status of the session means the compute host answered.
+ */
+export function linkState(session: EngineState, reconnecting: boolean): LinkState {
+  switch (session) {
+    case "loading":
+      return "connecting";
+    case "running":
+      return reconnecting ? "reconnecting" : "connected";
+    case "idle":
+    case "error":
+      return "standby";
+  }
 }
 
 export function modeBarView(input: ModeBarInput): ModeBarView {
@@ -73,7 +88,7 @@ export function modeBarView(input: ModeBarInput): ModeBarView {
         linkText: null,
       };
     case "remote": {
-      const link = linkState(input.sessionActive, input.reconnecting);
+      const link = linkState(input.session, input.reconnecting);
       let detail: string;
       if (c.host === "") detail = t("modeBar.clientNoHost");
       else {

@@ -8,9 +8,12 @@
  */
 
 import type { UiLocalePreference } from "./i18n";
+import type { DownloadErrorCode } from "./download-error";
 import type { EngineMessage } from "./messages";
+import type { ModelSpeed, SpeedFit, SpeedRecord } from "./perf";
 import type { ComputeSettings } from "./remote";
 import type { RubySpan } from "./ruby";
+import type { OverlayStatus } from "./session-health";
 
 export type Mode = "media" | "interpret";
 
@@ -113,6 +116,18 @@ export interface StatusEvent {
    * being re-established, false once it is back (`data.reconnecting`); null otherwise.
    */
   reconnecting: boolean | null;
+  /**
+   * `loading` only: the step that just finished (`data.step`/`done`/`total`,
+   * pipeline-engine.md 載入進度); null on the first loading and when not said.
+   */
+  progress: LoadProgress | null;
+}
+
+/** One finished loading step: `done` of `total` steps, `step` the one just done (asr_fast, asr_final, translation). */
+export interface LoadProgress {
+  step: string;
+  done: number;
+  total: number;
 }
 
 export type DownloadState = "downloading" | "done" | "error";
@@ -128,6 +143,11 @@ export interface DownloadProgressEvent {
   total_bytes: number;
   state: DownloadState;
   error: string | null;
+  /**
+   * Why it failed (`state: "error"`; engine/download_errors.py); null otherwise
+   * and from older engines (lib/download-error.ts guesses from `error` then).
+   */
+  code: DownloadErrorCode | null;
 }
 
 export type LogLevel = "debug" | "info" | "warning" | "error";
@@ -241,6 +261,15 @@ export interface OverlaySnapshot {
   shortcuts: ShortcutInfo[];
   /** Names given to the speaker labels this session; index i names voice i + 1 ("" = default). */
   speaker_names: string[];
+  /** The subtitle window's status line (lib/session-health.ts); "none" hides it. */
+  status: OverlayStatus;
+  /** The global shortcuts are switched on (`shortcuts.enabled`, WP5); older Rust builds: true. */
+  shortcuts_enabled: boolean;
+  /**
+   * Rust has not applied `shortcuts.enabled` yet (launch: it waits for the main window's
+   * first `shortcuts_set_enabled`, or its fallback), so nothing is registered; older Rust builds: false.
+   */
+  shortcuts_pending: boolean;
 }
 
 export interface DeviceInfo {
@@ -265,6 +294,8 @@ export interface CpuInfo {
   physical_cores: number | null;
   logical_cores: number | null;
   architecture: string | null;
+  /** Apple Silicon's performance cores (`sysctl hw.perflevel0.physicalcpu`); null elsewhere. */
+  performance_cores: number | null;
 }
 
 /** cuBLAS 12 availability for GPU speech recognition. */
@@ -301,7 +332,8 @@ export interface HardwareInfo {
   errors: string[];
 }
 
-export type AsrDevice = "auto" | "cpu" | "cuda";
+/** `mps`: Apple's GPU through Metal (experimental, Apple Silicon only). */
+export type AsrDevice = "auto" | "cpu" | "cuda" | "mps";
 
 /** One ASR path of a recommended combination (docs/specs/hardware.md). */
 export interface AsrChoice {
@@ -339,6 +371,8 @@ export type TranslationStatus = "recommended" | "remote" | "not_needed" | "unsup
 export interface HardwareReport {
   hardware: HardwareInfo;
   recommendation: Recommendation;
+  /** What this computer measured in real sessions (`speed.json`, lib/perf.ts); empty from older engines. */
+  speed: SpeedRecord[];
 }
 
 export type ModelRole = "fast" | "final";
@@ -358,6 +392,12 @@ export interface AsrModel {
   recommended_for: ModelRole[];
   /** Space the downloaded model takes on disk (F7); null when not downloaded or unknown. */
   disk_bytes: number | null;
+  /** Measured speed on this computer (lib/perf.ts); null from older engines (shown as not measured). */
+  speed: ModelSpeed | null;
+  /** Memory as the final model next to the current real-time model; null when it cannot be judged. */
+  fit: SpeedFit | null;
+  /** Memory as the real-time model next to the current final model. */
+  fit_as_fast: SpeedFit | null;
 }
 
 /** `models.delete` result. */
@@ -495,6 +535,10 @@ export interface Settings {
     api_key_env: string;
     /** User confirmed they are outside the EU, UK and South Korea. */
     allow_restricted: boolean;
+    /** Full path translates as a multi-turn chat with the previous lines (WP6 T3; experimental, off). */
+    multi_turn: boolean;
+    /** Live path prefills the stable start of the translation (WP6 T4; local Ollama only, off). */
+    partial_prefill: boolean;
     /** `translation.glossary` (docs/specs/vtuber-profile.md); edited on the settings page. */
     glossary: GlossarySettings;
     /** Stream info for the translator, reference only (v0.3 G5); edited in the rail. */
@@ -512,6 +556,8 @@ export interface Settings {
   obs_output: ObsContent;
   /** Where recognition and translation run (docs/specs/remote-compute.md; lib/remote.ts). */
   compute: ComputeSettings;
+  /** Global shortcuts (docs/specs/ui.md「全域快速鍵」): the engine stores it, Rust applies it (`shortcuts_set_enabled`). */
+  shortcuts: { enabled: boolean };
   /** The UI's own state in the engine's opaque `ui` object (the engine never reads it). */
   ui: UiState;
 }
@@ -552,6 +598,10 @@ export interface UiState {
   auto_save_transcripts: boolean;
   /** "Don't remind me" on the startup reminder to download the GPU acceleration component. */
   gpu_reminder_dismissed: boolean;
+  /** The app version that showed the first card on a Mac (lib/perf.ts); null = not shown yet. */
+  performance_notice_seen: string | null;
+  /** 「這個組合不要再問」 before 開始: the combination (lib/perf.ts comboKey) the user confirmed. */
+  performance_confirmed_combo: string | null;
 }
 
 /** `settings.preview_recommendation`: what applying would write, without saving. */
@@ -641,7 +691,11 @@ export interface AboutInfo {
   app_licenses: string | null;
   /** Bundled engine's third-party license folder; null in development builds. */
   engine_licenses: string | null;
+  /** The platform the app was built for (Rust `std::env::consts::OS`); null when unknown. Needs no engine. */
+  platform: AppPlatform | null;
 }
+
+export type AppPlatform = "windows" | "macos" | "linux";
 
 /** `update_check` result: a newer version announced by `latest.json`. */
 export interface UpdateInfo {

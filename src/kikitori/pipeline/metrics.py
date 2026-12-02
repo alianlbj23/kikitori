@@ -51,6 +51,8 @@ class PipelineMetrics:
             還沒有完整辨識時為 None。
         rtf: 最近 10 句完整辨識「計算秒數 ÷ 音訊秒數」的中位數（`RtfMeter`）；小於 1 才
             跟得上。還沒有完成的完整辨識時為 None。
+        finals: 這場到目前為止完成的完整辨識句數（`RtfMeter.count()`）；只給速度校正判斷
+            樣本夠不夠（不送進協定）。
     """
 
     level_dbfs: float
@@ -60,6 +62,7 @@ class PipelineMetrics:
     background_level_dbfs: float | None = None
     final_busy: float | None = None
     rtf: float | None = None
+    finals: int = 0
 
 
 def rms_dbfs(sum_squares: float, count: int) -> float:
@@ -319,6 +322,7 @@ class RtfMeter:
             raise ValueError(f"size must be a positive integer, got {size!r}")
         self._lock = threading.Lock()
         self._values: deque[float] = deque(maxlen=size)
+        self._count = 0
 
     def add(self, compute_secs: float, audio_secs: float) -> None:
         """記下一句。音訊長度為 0 時略過（算不出倍率）。
@@ -336,6 +340,12 @@ class RtfMeter:
             return
         with self._lock:
             self._values.append(compute_secs / audio_secs)
+            self._count += 1
+
+    def count(self) -> int:
+        """到目前為止記下的句數（不只視窗內的 `size` 句）。"""
+        with self._lock:
+            return self._count
 
     def median(self) -> float | None:
         """中位數，取到小數三位；沒有資料時 None。"""

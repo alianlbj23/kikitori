@@ -20,6 +20,7 @@ from kikitori.config import (
     config_dir_for,
     load_settings,
     migrate,
+    new_install_settings,
     save_settings,
     write_json_atomic,
 )
@@ -118,6 +119,11 @@ class ValidationTest(unittest.TestCase):
         self.assertInvalid(_with("partner_language", "sv"), "partner_language")
         self.assertInvalid(_with("target_language", "zh"), "target_language")
         self.assertInvalid(_with("asr.device", "tpu"), "asr.device")
+
+    def test_mps_device_is_accepted(self) -> None:
+        # R1：Apple Metal（實驗性）；能不能用由 hardware 驗證與 asr 載入時判斷
+        s = Settings.from_dict(_with("asr.device", "mps"))
+        self.assertEqual(s.asr.device, "mps")
 
     def test_number_ranges_and_types(self) -> None:
         self.assertInvalid(_with("media.pause_secs", 0.0), "media.pause_secs")
@@ -229,6 +235,24 @@ class ValidationTest(unittest.TestCase):
             self.assertInvalid(
                 _with("translation.keep_warm_secs", bad), "translation.keep_warm_secs"
             )
+
+    def test_translation_multi_turn_and_prefill_switches(self) -> None:
+        # T3／T4：預設依 translate_eval 的實測（見 docs/specs/translate.md）；缺少時用預設值
+        defaults = Settings()
+        self.assertFalse(defaults.translation.multi_turn)
+        self.assertFalse(defaults.translation.partial_prefill)
+        data = defaults.to_dict()
+        self.assertIn("multi_turn", data["translation"])
+        self.assertIn("partial_prefill", data["translation"])
+        for name in ("multi_turn", "partial_prefill"):
+            s = Settings.from_dict(_with(f"translation.{name}", True))
+            self.assertTrue(getattr(s.translation, name))
+            self.assertTrue(s.to_dict()["translation"][name])
+            self.assertInvalid(
+                _with(f"translation.{name}", "yes"), f"translation.{name}"
+            )
+            del data["translation"][name]
+        self.assertEqual(Settings.from_dict(data), defaults)
 
     def test_keep_warm_secs_missing_uses_default_without_migration(self) -> None:
         # 新欄位有預設值：沒有這個欄位的 schema 2 設定檔照樣讀得進來，不必升 schema。
@@ -415,9 +439,14 @@ class ValidationTest(unittest.TestCase):
         # 舊設定檔沒有 listen_port：沿用原本共用的 port，已在提供運算的主機不必重設
         old = Settings.from_dict(_with("compute", {"port": 50000}))
         self.assertEqual(old.compute.listen_port, 50000)
-        # 舊的 port 是 65535（當時合法、但不能再當監聽埠）：用預設值，整份設定不因此讀不進來
+        # 舊的 port 是 65535（當時合法；現在連線埠與監聽埠同一個範圍，65535 的運算主機
+        # 配不了對）：兩個都用預設值，整份設定不因此讀不進來
         edge = Settings.from_dict(_with("compute", {"port": 65535}))
-        self.assertEqual((edge.compute.port, edge.compute.listen_port), (65535, 47100))
+        self.assertEqual((edge.compute.port, edge.compute.listen_port), (47100, 47100))
+        kept = Settings.from_dict(
+            _with("compute", {"port": 65535, "listen_port": 50010})
+        )
+        self.assertEqual((kept.compute.port, kept.compute.listen_port), (47100, 50010))
         # 配對埠是監聽埠＋1，所以監聽埠最大 65534
         for value in (65535, 1023, "47100", True):
             with self.subTest(value=value):
@@ -450,6 +479,8 @@ class ValidationTest(unittest.TestCase):
             ({"host": "a" * 254}, "compute.host"),
             ({"host": 5}, "compute.host"),
             ({"port": 80}, "compute.port"),
+            ({"port": 1023}, "compute.port"),
+            ({"port": 65536}, "compute.port"),
             ({"port": 70000}, "compute.port"),
             ({"port": "47100"}, "compute.port"),
             ({"server_enabled": "yes"}, "compute.server_enabled"),
@@ -495,6 +526,30 @@ class ValidationTest(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(SettingsError) as ctx:
                     Settings.from_dict(_with("speakers", value))
+                self.assertIn(path, str(ctx.exception))
+
+    def test_shortcuts_default_on_round_trip_and_missing(self) -> None:
+        # 全域快速鍵開關（ui.md「全域快速鍵」）：預設開；沒有 shortcuts 的舊檔照樣讀得進來
+        s = Settings()
+        self.assertTrue(s.shortcuts.enabled)
+        self.assertEqual(s.to_dict()["shortcuts"], {"enabled": True})
+        data = s.to_dict()
+        del data["shortcuts"]
+        self.assertEqual(Settings.from_dict(data), s)
+        off = s.merged({"shortcuts": {"enabled": False}})
+        self.assertFalse(off.shortcuts.enabled)
+        self.assertEqual(Settings.from_dict(off.to_dict()), off)
+
+    def test_shortcuts_validation(self) -> None:
+        for value, path in (
+            ({"enabled": "no"}, "shortcuts.enabled"),
+            ({"enabled": 0}, "shortcuts.enabled"),
+            ({"keys": "Ctrl+K"}, "shortcuts.keys"),
+            ([], "shortcuts"),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(SettingsError) as ctx:
+                    Settings.from_dict(_with("shortcuts", value))
                 self.assertIn(path, str(ctx.exception))
 
     def test_glossary_entry_language_is_normalized(self) -> None:
@@ -989,8 +1044,34 @@ class StoreTest(unittest.TestCase):
     def test_load_missing_uses_defaults_without_writing(self) -> None:
         store = SettingsStore(self.path)
         self.assertIsNone(store.load())
-        self.assertEqual(store.get(), Settings())
+        self.assertEqual(store.get(), new_install_settings())
         self.assertFalse(self.path.exists())
+
+    def test_a_new_install_starts_with_the_larger_original_line(self) -> None:
+        # v0.5 X-18：字幕視窗原文預設約 72%（有注音的日文 62% 太小），只給新安裝；
+        # 舊設定檔沒有這個欄位時介面照舊用 62%，已在用的人畫面不變
+        store = SettingsStore(self.path)
+        store.load()
+        self.assertEqual(store.get().subtitle, {"original_scale_percent": 72})
+        store.update({"mode": "interpret"})
+        again = SettingsStore(self.path)
+        again.load()
+        self.assertEqual(again.get().subtitle, {"original_scale_percent": 72})
+        # 已存在的設定檔（沒有 subtitle 或沒有這個欄位）不補
+        self.path.write_text(
+            json.dumps(
+                {k: v for k, v in Settings().to_dict().items() if k != "subtitle"}
+            ),
+            encoding="utf-8",
+        )
+        old = SettingsStore(self.path)
+        old.load()
+        self.assertEqual(old.get().subtitle, {})
+        # 設定檔壞掉時的預設值也不是「新安裝」
+        self.path.write_text("{", encoding="utf-8")
+        broken = SettingsStore(self.path)
+        broken.load()
+        self.assertEqual(broken.get().subtitle, {})
 
     def test_update_persists(self) -> None:
         store = SettingsStore(self.path)

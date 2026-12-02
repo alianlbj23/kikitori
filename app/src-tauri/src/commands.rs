@@ -18,7 +18,9 @@ use crate::connection::RequestError;
 use crate::engine::{BridgeStatus, EngineBridge, third_party_licenses_dir};
 use crate::obs::{ObsContent, ObsOutput, ObsStatus};
 use crate::output::{self, OutputFolder};
-use crate::overlay::{MAX_LOCALE_LEN, OVERLAY_LABEL, OverlaySnapshot, OverlayState, OverlayStyle};
+use crate::overlay::{
+    MAX_LOCALE_LEN, OVERLAY_LABEL, OverlaySnapshot, OverlayState, OverlayStatus, OverlayStyle,
+};
 
 type CmdResult<T> = Result<T, RequestError>;
 
@@ -239,6 +241,48 @@ pub fn models_delete_params(model: &str) -> Result<Value, RequestError> {
     Ok(json!({ "model": model }))
 }
 
+/// What a download is (`download_progress.kind`); a speech recognition model
+/// and a translation model may share a name, so a cancel names the kind.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadKind {
+    Asr,
+    GpuRuntime,
+    Translation,
+    Furigana,
+    Speaker,
+}
+
+impl DownloadKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            DownloadKind::Asr => "asr",
+            DownloadKind::GpuRuntime => "gpu_runtime",
+            DownloadKind::Translation => "translation",
+            DownloadKind::Furigana => "furigana",
+            DownloadKind::Speaker => "speaker",
+        }
+    }
+}
+
+/// `models.cancel_download` parameters: translation models are server tags
+/// (`qwen3.5:9b`), the other kinds plain model ids. Without a kind the engine
+/// cancels every download of that name (the UI always sends it), so the name
+/// follows the wider translation rule, which every model id also passes.
+pub fn cancel_download_params(
+    model: &str,
+    kind: Option<DownloadKind>,
+) -> Result<Value, RequestError> {
+    match kind {
+        Some(DownloadKind::Translation) | None => validate_translation_model(model)?,
+        _ => validate_model_id(model)?,
+    }
+    Ok(match kind {
+        Some(kind) => json!({ "model": model, "kind": kind.as_str() }),
+        None => json!({ "model": model }),
+    })
+}
+
 /// `models.validate` parameters: the candidate partial settings, or none to
 /// check the saved settings.
 pub fn models_validate_params(settings: Option<&Value>) -> Result<Value, RequestError> {
@@ -283,6 +327,20 @@ pub async fn models_download(
 pub async fn models_delete(bridge: State<'_, EngineBridge>, model: String) -> CmdResult<Value> {
     let params = models_delete_params(&model)?;
     bridge.request("models.delete", params, BACKGROUND).await
+}
+
+/// Stops a download in progress; answers `{model, cancelled}` (`cancelled: false`
+/// when it had already finished). Its last `download_progress` says `code: cancelled`.
+#[tauri::command]
+pub async fn models_cancel_download(
+    bridge: State<'_, EngineBridge>,
+    model: String,
+    kind: Option<DownloadKind>,
+) -> CmdResult<Value> {
+    let params = cancel_download_params(&model, kind)?;
+    bridge
+        .request("models.cancel_download", params, QUICK)
+        .await
 }
 
 #[tauri::command]
@@ -1008,6 +1066,10 @@ pub struct AboutInfo {
     /// The bundled engine's third-party license folder, when it exists
     /// (release builds); development builds have no bundled engine.
     pub engine_licenses: Option<String>,
+    /// The platform this build is for (`std::env::consts::OS`: windows, macos,
+    /// linux). The about page marks the macOS build as a Preview from this,
+    /// so the label is there even when the engine does not start.
+    pub platform: &'static str,
 }
 
 /// `path` as users expect to read and paste it: without the Windows verbatim
@@ -1040,6 +1102,7 @@ pub fn about_info(resource_dir: Option<&Path>) -> AboutInfo {
         license: env!("CARGO_PKG_LICENSE"),
         app_licenses: license_folder(resource_dir, LicenseFolder::App),
         engine_licenses: license_folder(resource_dir, LicenseFolder::Engine),
+        platform: std::env::consts::OS,
     }
 }
 
@@ -1155,7 +1218,7 @@ pub fn overlay_get_state(overlay: State<'_, OverlayState>) -> OverlaySnapshot {
     overlay.snapshot()
 }
 
-fn broadcast_overlay(app: &AppHandle, overlay: &OverlayState) {
+pub(crate) fn broadcast_overlay(app: &AppHandle, overlay: &OverlayState) {
     if let Err(e) = app.emit(EVENT_OVERLAY_STATE, overlay.snapshot()) {
         log::error!("cannot emit overlay state: {e}");
     }
@@ -1214,6 +1277,84 @@ pub fn overlay_set_show_translation(
     obs.set_show_translation(enabled);
     broadcast_overlay(&app, &overlay);
     overlay.snapshot()
+}
+
+/// Sets the subtitle window's status line (loading, stopped, cannot keep up);
+/// the main window decides it from the session and its metrics
+/// (lib/session-health.ts). An unknown value is rejected by deserialization.
+#[tauri::command]
+pub fn overlay_set_status(
+    app: AppHandle,
+    overlay: State<'_, OverlayState>,
+    status: OverlayStatus,
+) -> OverlaySnapshot {
+    overlay.set_status(status);
+    broadcast_overlay(&app, &overlay);
+    overlay.snapshot()
+}
+
+/// Turns the global shortcuts on or off (settings `shortcuts.enabled`; the engine
+/// stores the value, this only applies it). Async so the plugin's hop to the main
+/// thread does not run on it. Returns the snapshot with `shortcuts_enabled` and
+/// each shortcut's `registered`.
+#[tauri::command]
+pub async fn shortcuts_set_enabled(
+    app: AppHandle,
+    overlay: State<'_, OverlayState>,
+    enabled: bool,
+) -> CmdResult<OverlaySnapshot> {
+    crate::set_shortcuts_enabled(&app, enabled);
+    broadcast_overlay(&app, &overlay);
+    Ok(overlay.snapshot())
+}
+
+/// The settings page holds unsaved work (a typed field, 語言 or 術語表 not
+/// applied, 本場資訊 or the compute host address not saved): closing the window
+/// or quitting asks the page first (close_guard.rs).
+#[tauri::command]
+pub fn app_close_guard(enabled: bool) {
+    crate::close_guard::state().set_guard(enabled);
+}
+
+/// The page got close request `request` and handles it (saves, asks, then `app_exit`).
+#[tauri::command]
+pub fn app_close_ack(request: u64) {
+    crate::close_guard::state().acknowledge(request);
+}
+
+/// Quits after the page saved or the user chose to close (the overlay and engine
+/// go too). The exit request this causes is not handed to the page again.
+#[tauri::command]
+pub fn app_exit(app: AppHandle) {
+    crate::close_guard::quit(&app);
+}
+
+/// The settings file's folder from the engine's own answer (`settings.get` `path`).
+/// Only an absolute path ending in a file name is accepted; nothing from the page is.
+pub fn settings_folder(result: &Value) -> Option<PathBuf> {
+    let path = Path::new(result.get("path")?.as_str()?);
+    if !path.is_absolute() || path.file_name().is_none() {
+        return None;
+    }
+    path.parent().map(Path::to_path_buf)
+}
+
+/// 開啟設定資料夾 (WP2): the folder of `settings.json`, as the engine reports it.
+#[tauri::command]
+pub async fn open_settings_folder(
+    app: AppHandle,
+    bridge: State<'_, EngineBridge>,
+) -> CmdResult<()> {
+    let result = bridge.request("settings.get", json!({}), QUICK).await?;
+    let dir = settings_folder(&result)
+        .ok_or_else(|| invalid("the engine did not report the settings file"))?;
+    let shown = display_path(&dir);
+    app.opener()
+        .open_path(shown.clone(), None::<String>)
+        .map_err(|e| {
+            log::error!("cannot open {shown}: {e}");
+            invalid(format!("cannot open the folder: {e}"))
+        })
 }
 
 /// Applies click-through to the overlay window; shared with the global shortcut.
@@ -1384,6 +1525,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_folder_comes_only_from_an_absolute_file_path() {
+        let file = std::env::temp_dir()
+            .join("kikitori-config")
+            .join("settings.json");
+        let result = json!({ "path": file.to_string_lossy() });
+        assert_eq!(
+            settings_folder(&result),
+            file.parent().map(Path::to_path_buf)
+        );
+        assert_eq!(settings_folder(&json!({ "path": "settings.json" })), None);
+        assert_eq!(settings_folder(&json!({ "path": 3 })), None);
+        assert_eq!(settings_folder(&json!({})), None);
+    }
+
+    #[test]
     fn notices_are_validated() {
         let ok = validate_notice("  すみません、もう一度お願いします。 ", "ja").unwrap();
         assert_eq!(ok.text, "すみません、もう一度お願いします。");
@@ -1483,6 +1639,36 @@ mod tests {
     }
 
     #[test]
+    fn cancel_params_check_the_name_by_kind() {
+        assert_eq!(
+            cancel_download_params("large-v3", Some(DownloadKind::Asr)).unwrap(),
+            json!({"model": "large-v3", "kind": "asr"})
+        );
+        assert_eq!(
+            cancel_download_params(GPU_RUNTIME_ID, Some(DownloadKind::GpuRuntime)).unwrap(),
+            json!({"model": "gpu-runtime", "kind": "gpu_runtime"})
+        );
+        assert_eq!(
+            cancel_download_params("qwen3.5:9b", Some(DownloadKind::Translation)).unwrap(),
+            json!({"model": "qwen3.5:9b", "kind": "translation"})
+        );
+        assert_eq!(
+            cancel_download_params("small", None).unwrap(),
+            json!({"model": "small"})
+        );
+        // A tag is not an ASR model id, and nothing path-like passes either rule.
+        assert!(cancel_download_params("qwen3.5:9b", Some(DownloadKind::Asr)).is_err());
+        assert!(cancel_download_params("../x", Some(DownloadKind::Translation)).is_err());
+        assert!(cancel_download_params("", None).is_err());
+        assert_eq!(
+            cancel_download_params("qwen3.5:9b", None).unwrap(),
+            json!({"model": "qwen3.5:9b"})
+        );
+        let kind: Result<DownloadKind, _> = serde_json::from_value(json!("video"));
+        assert!(kind.is_err());
+    }
+
+    #[test]
     fn apply_params_send_only_if_new_only_when_asked() {
         assert_eq!(apply_recommendation_params(false), json!({}));
         assert_eq!(
@@ -1500,6 +1686,13 @@ mod tests {
             json!({"settings": {"asr": {"device": "cuda"}}})
         );
         assert!(models_validate_params(Some(&json!([1]))).is_err());
+    }
+
+    #[test]
+    fn about_reports_the_platform_it_was_built_for() {
+        // The about page's Preview label on macOS must not wait for the engine (item 5).
+        assert_eq!(about_info(None).platform, std::env::consts::OS);
+        assert!(["windows", "macos", "linux"].contains(&about_info(None).platform));
     }
 
     #[test]

@@ -24,6 +24,7 @@ from kikitori.config.settings import (
     TranslationSettings,
     check_interpret_languages,
     migrate,
+    new_install_settings,
 )
 from kikitori.config.store import (
     SettingsStore,
@@ -51,6 +52,7 @@ __all__ = [
     "default_settings_path",
     "load_settings",
     "migrate",
+    "new_install_settings",
     "save_settings",
     "write_json_atomic",
 ]

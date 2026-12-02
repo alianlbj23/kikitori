@@ -7,6 +7,7 @@ import base64
 import importlib.util
 import itertools
 import json
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -265,6 +266,8 @@ class ManifestTest(unittest.TestCase):
                 "linux-x86_64",
                 "linux-x86_64-appimage",
                 "linux-x86_64-deb",
+                "darwin-aarch64",
+                "darwin-aarch64-app",
             },
         )
         base = "https://github.com/alianlbj23/kikitori/releases/download/v1.2.3/"
@@ -278,6 +281,9 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(
             p["linux-x86_64-deb"]["url"], base + "kikitori_1.2.3_amd64.deb"
         )
+        self.assertEqual(
+            p["darwin-aarch64"]["url"], base + "kikitori_1.2.3_aarch64.app.tar.gz"
+        )
         # signature 是 .sig 的內容本身（不是路徑或網址）。
         self.assertEqual(
             p["windows-x86_64"]["signature"], _sig("kikitori_1.2.3_x64-setup.exe")
@@ -285,25 +291,34 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(
             p["linux-x86_64-deb"]["signature"], _sig("kikitori_1.2.3_amd64.deb")
         )
+        # Tauri 的 macOS 更新檔原名沒有版本與架構；簽章是對原名的檔案做的。
+        self.assertEqual(p["darwin-aarch64"]["signature"], _sig("kikitori.app.tar.gz"))
 
     def test_stages_every_release_asset(self) -> None:
         self._build()
         names = {p.name for p in self.stage.iterdir()}
-        self.assertEqual(len(names), 7)  # 3 個檔案 + 3 個 .sig + latest.json
-        # macOS 暫停發布（RELEASED_PLATFORMS）：就算建置產物裡有，也不放上 Release
-        self.assertFalse(any("aarch64" in n for n in names), names)
+        self.assertEqual(len(names), 10)  # 5 個檔案 + 4 個 .sig + latest.json
+        self.assertIn("kikitori_1.2.3_aarch64.dmg", names)
+        self.assertIn("kikitori_1.2.3_aarch64.app.tar.gz", names)
+        # DMG 只給人下載，不經過更新器，沒有簽章檔。
+        self.assertNotIn("kikitori_1.2.3_aarch64.dmg.sig", names)
 
-    def test_macos_is_not_released_while_paused(self) -> None:
-        self.assertNotIn("macos", rel.RELEASED_PLATFORMS)
-        self.assertNotIn("darwin-aarch64", rel.REQUIRED_UPDATER_KEYS)
-        self.assertTrue(all(a.platform != "macos" for a in rel.released_assets()))
-        manifest = self._build()
-        self.assertFalse(any(k.startswith("darwin") for k in manifest["platforms"]))
+    def test_macos_is_released(self) -> None:
+        # 2026-11-09 暫停；v0.5 起以 Preview（實機未驗證）恢復發布。
+        self.assertEqual(rel.RELEASED_PLATFORMS, rel.PLATFORMS)
+        self.assertIn("darwin-aarch64", rel.REQUIRED_UPDATER_KEYS)
+        self.assertTrue(any(a.platform == "macos" for a in rel.released_assets()))
 
     def test_missing_platform_fails(self) -> None:
         for f in (self.artifacts / "bundle-linux").iterdir():
             f.unlink()
         with self.assertRaisesRegex(rel.ReleaseError, "AppImage not found"):
+            self._build()
+
+    def test_missing_macos_fails(self) -> None:
+        for f in (self.artifacts / "bundle-macos").iterdir():
+            f.unlink()
+        with self.assertRaisesRegex(rel.ReleaseError, "aarch64.dmg not found"):
             self._build()
 
     def test_duplicate_file_fails(self) -> None:
@@ -407,11 +422,9 @@ class ReleaseNotesTest(unittest.TestCase):
             "kikitori_1.2.3_x64-setup.exe",
             "kikitori_1.2.3_amd64.AppImage",
             "kikitori_1.2.3_amd64.deb",
+            "kikitori_1.2.3_aarch64.dmg",
         ):
             self.assertIn(f"`{name}`", self.notes)
-        # macOS 暫停發布：下載表與安裝提示都不提
-        self.assertNotIn("aarch64", self.notes)
-        self.assertNotIn("macOS", self.notes)
         # 更新器專用的 tarball 不是給人下載的。
         self.assertNotIn("app.tar.gz", self.notes)
         self.assertIn("latest.json", self.notes)
@@ -422,6 +435,13 @@ class ReleaseNotesTest(unittest.TestCase):
             # Windows：沒有 Authenticode 簽章
             "SmartScreen",
             "More info → Run anyway",
+            # macOS：ad-hoc 簽章、沒有公證；macOS 15 起只能在系統設定「強制打開」
+            "Gatekeeper",
+            "System Settings → Privacy & Security",
+            "Open Anyway",
+            "xattr -dr com.apple.quarantine /Applications/kikitori.app",
+            # 直接在 DMG 或「下載」執行會被 App Translocation 放到唯讀路徑，自動更新會失敗
+            "Applications folder first",
             # Linux AppImage：type2-runtime 需要 /dev/fuse 與 fusermount（fuse3），不需要 libfuse2
             "chmod +x kikitori_1.2.3_amd64.AppImage",
             "`fuse3`",
@@ -442,6 +462,8 @@ class ReleaseNotesTest(unittest.TestCase):
         )
         for fact in (
             "More info → Run anyway",
+            "Open Anyway",
+            "xattr -dr com.apple.quarantine /Applications/kikitori.app",
             "`fuse3`",
             "--appimage-extract-and-run",
             "libfuse2 is not needed",
@@ -450,6 +472,20 @@ class ReleaseNotesTest(unittest.TestCase):
         ):
             self.assertIn(fact, spec)
             self.assertIn(fact.replace("<v>", VERSION), self.notes)
+
+    def test_macos_preview_facts(self) -> None:
+        # 沒有在實機驗證過：下載表與說明都標 Preview，並寫清楚最低版本、晶片與記憶體建議。
+        self.assertIn("| macOS 14+ Apple Silicon (Preview) |", self.notes)
+        mac = self.notes.split("## macOS (Preview)", 1)[1]
+        for fact in (
+            "not been verified on a real Mac yet",
+            "macOS 14 Sonoma or later",
+            "Intel Macs are not supported",
+            "Screen & System Audio Recording",
+            "| 8 GB |",
+            "| 16 GB or more |",
+        ):
+            self.assertIn(fact, mac)
 
     def test_tag_must_match_the_version(self) -> None:
         with self.assertRaisesRegex(rel.ReleaseError, "does not match"):
@@ -634,6 +670,61 @@ class RepoConfigTest(unittest.TestCase):
         # macOS 不做付費簽章：以 ad-hoc 簽章（Apple Silicon 必要）。
         self.assertEqual(conf["bundle"]["macOS"]["signingIdentity"], "-")
 
+    def test_macos_bundle_settings(self) -> None:
+        mac = rel.tauri_config(ROOT)["bundle"]["macOS"]
+        # 引擎的 onnxruntime／numpy wheel 只有 macosx_14_0_arm64，macOS 13 載不起來。
+        self.assertEqual(mac["minimumSystemVersion"], "14.0")
+        # 沒有公證時 hardened runtime 沒有好處，開著又沒有 audio-input entitlement 時麥克風
+        # 會被拒；明確關掉（Tauri 2 預設 true），也就不需要 entitlements。
+        self.assertIs(mac["hardenedRuntime"], False)
+        self.assertNotIn("entitlements", mac)
+
+    def test_opener_allows_only_the_known_urls(self) -> None:
+        # 主視窗只能打開這些網址；macOS 三個隱私設定頁與引擎的錯誤碼對應表一致，翻譯模型的
+        # 授權條款頁與 translate.presets 一致（模型頁的「授權條款」連結，WP3 M9）。
+        from kikitori.capture.errors import MACOS_PRIVACY_SETTINGS_URLS
+        from kikitori.translate.presets import PRESETS
+
+        cap = json.loads(
+            (ROOT / "app" / "src-tauri" / "capabilities" / "main.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        opener = [
+            perm
+            for perm in cap["permissions"]
+            if isinstance(perm, dict) and perm["identifier"] == "opener:allow-open-url"
+        ]
+        self.assertEqual(len(opener), 1)
+        # 範圍是 glob：`[?]` 只比對字面上的 `?`（單獨的 `?` 會比對任何字元）
+        allowed = [entry["url"] for entry in opener[0]["allow"]]
+        self.assertTrue(all("?" not in u.replace("[?]", "") for u in allowed), allowed)
+        self.assertEqual(
+            {u.replace("[?]", "?") for u in allowed},
+            {
+                "https://docs.nvidia.com/cuda/eula/index.html",
+                "https://ollama.com/download",
+                *MACOS_PRIVACY_SETTINGS_URLS.values(),
+                *(p.license_url for p in PRESETS.values() if p.license_url),
+            },
+        )
+        self.assertIn("allow-shortcuts-set-enabled", cap["permissions"])
+
+    def test_macos_info_plist_usage_descriptions(self) -> None:
+        path = ROOT / "app" / "src-tauri" / "Info.plist"
+        info = plistlib.loads(path.read_bytes())
+        for key in (
+            "NSMicrophoneUsageDescription",
+            "NSLocalNetworkUsageDescription",
+            "NSAudioCaptureUsageDescription",
+        ):
+            text = info.get(key)
+            self.assertIsInstance(text, str, key)
+            self.assertTrue(0 < len(text) <= 200, key)
+            self.assertIn("kikitori", text, key)
+        # 只放用途說明；其他鍵由 Tauri 從 tauri.conf.json 產生，不在這裡覆寫。
+        self.assertTrue(all(k.startswith("NS") for k in info), sorted(info))
+
     def test_deb_recommends_cjk_font(self) -> None:
         # 介面與字幕全是中日文；精簡安裝的 Debian／Ubuntu 只有 DejaVu，容器實測整個
         # 介面變成豆腐方塊。建議（不強制）安裝 Noto CJK。
@@ -642,6 +733,32 @@ class RepoConfigTest(unittest.TestCase):
 
     def test_project_version_matches_tauri(self) -> None:
         self.assertEqual(rel.project_version(ROOT), rel.tauri_config(ROOT)["version"])
+
+    def test_readmes_name_the_current_version_and_its_notes(self) -> None:
+        # README 第一段的「目前版本」行要跟著發布更新，並連到這一版的更新說明
+        version = rel.project_version(ROOT)
+        notes = f"docs/release-notes/v{version}.md"
+        self.assertTrue((ROOT / notes).is_file())
+        readmes = sorted(ROOT.glob("README*.md"))
+        self.assertEqual(len(readmes), 13)
+        for path in readmes:
+            with self.subTest(file=path.name):
+                head = path.read_text(encoding="utf-8").splitlines()[:20]
+                line = next((x for x in head if f"]({notes})" in x), None)
+                self.assertIsNotNone(line, f"no link to {notes}")
+                assert line is not None
+                self.assertIn(version, line.split("](")[0])
+
+    def test_current_release_notes_are_not_truncated(self) -> None:
+        # App 內的更新提示（latest.json）超過上限會被截斷：這一版的說明要完整放得下
+        version = rel.project_version(ROOT)
+        body = rel.read_version_notes(ROOT, version)
+        self.assertIsNotNone(body)
+        assert body is not None
+        path = ROOT / "docs" / "release-notes" / f"v{version}.md"
+        self.assertLess(
+            len(path.read_text(encoding="utf-8")), rel.LATEST_NOTES_MAX_CHARS
+        )
 
 
 class CommandLineTest(unittest.TestCase):
@@ -747,7 +864,7 @@ class CommandLineTest(unittest.TestCase):
         )
         self.assertEqual(code, 0, self.err)
         self.assertTrue((self.root / "stage" / "latest.json").is_file())
-        self.assertIn("  linux-x86_64: ", "\n".join(self.out))
+        self.assertIn("  darwin-aarch64: ", "\n".join(self.out))
 
     def _manifest(self, *extra: str) -> int:
         bundle = self.root / "bundle"

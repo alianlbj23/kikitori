@@ -687,6 +687,150 @@ class ValidationTest(ClientTestCase):
         self.assertTrue(content.startswith("将以下文本翻译为繁体中文"))
 
 
+class PrefillTest(ClientTestCase):
+    """T4：已確定的譯文前綴當 assistant prefill，模型只生成後面的部分。"""
+
+    def test_prefix_is_sent_as_the_last_assistant_message(self) -> None:
+        self.server.script.append(completion("的直播！"))
+        out = self.make("qwen3.5:4b").translate(
+            TranslationRequest("今日も配信だよ", "ja", prefix="今天也是")
+        )
+        self.assertEqual(out, "今天也是的直播！")
+        messages = self.server.requests[0].body["messages"]
+        self.assertEqual(messages[-1], {"role": "assistant", "content": "今天也是"})
+        self.assertEqual(messages[-2]["role"], "user")
+
+    def test_stream_yields_the_prefix_plus_the_continuation(self) -> None:
+        self.server.script.append(sse([chunk("的"), chunk("直播！", finish="stop")]))
+        parts = list(
+            self.make("qwen3.5:4b").stream(
+                TranslationRequest("今日も配信だよ", "ja", prefix="今天也是")
+            )
+        )
+        self.assertEqual(parts, ["今天也是的", "今天也是的直播！"])
+
+    def test_trailing_space_of_an_english_prefix(self) -> None:
+        # Ollama 的 renderer 會 TrimSpace：送出去的前綴不帶結尾空白，接回來時以模型看到的
+        # 前綴為準（模型會自己生成開頭的空白），不會變成兩個空白或黏在一起
+        self.server.script.append(completion(" stream today!"))
+        out = self.make("qwen3.5:4b").translate(
+            TranslationRequest("今日も配信", "ja", "en", prefix="Another ")
+        )
+        self.assertEqual(out, "Another stream today!")
+        last = self.server.requests[0].body["messages"][-1]
+        self.assertEqual(last["content"], "Another")
+
+    def test_finished_prefix_without_new_tokens(self) -> None:
+        self.server.script.append(sse([chunk(finish="stop")]))
+        parts = list(
+            self.make("qwen3.5:4b").stream(
+                TranslationRequest("おはよう", "ja", prefix="早安")
+            )
+        )
+        self.assertEqual(parts, ["早安"])
+
+    def test_official_templates_ignore_the_prefix(self) -> None:
+        # HY-MT／Sakura 的官方範本只有一則 user：不 prefill，整句從頭生成
+        self.server.script.append(completion("早安"))
+        out = self.make().translate(TranslationRequest("おはよう", "ja", prefix="早"))
+        self.assertEqual(out, "早安")
+        roles = [m["role"] for m in self.server.requests[0].body["messages"]]
+        self.assertNotIn("assistant", roles)
+
+    def test_blank_prefix_is_not_sent(self) -> None:
+        self.server.script.append(completion("早安"))
+        self.make("qwen3.5:4b").translate(
+            TranslationRequest("おはよう", "ja", prefix="  ")
+        )
+        roles = [m["role"] for m in self.server.requests[0].body["messages"]]
+        self.assertEqual(roles, ["system", "user"])
+
+
+class KeepAliveTest(ClientTestCase):
+    """T1：設定了 `keep_alive` 才送（Ollama 擴充欄位）；伺服器明確拒絕時不帶它重送。"""
+
+    def test_not_sent_by_default(self) -> None:
+        self.server.script.append(completion("早安"))
+        self.make().translate(TranslationRequest("おはよう", "ja"))
+        self.assertNotIn("keep_alive", self.server.requests[0].body)
+
+    def test_sent_in_translate_and_stream(self) -> None:
+        self.server.script += [
+            completion("早安"),
+            sse([chunk("早"), chunk("安", finish="stop")]),
+        ]
+        translator = self.make(keep_alive="30m")
+        translator.translate(TranslationRequest("おはよう", "ja"))
+        list(translator.stream(TranslationRequest("おはよう", "ja")))
+        self.assertEqual(
+            [r.body["keep_alive"] for r in self.server.requests], ["30m", "30m"]
+        )
+
+    def test_rejected_field_is_dropped_and_retried_once(self) -> None:
+        # 嚴格的相容伺服器可能拒絕不認得的欄位：不能因此讓每句翻譯都失敗
+        self.server.script += [
+            error(400, "Unrecognized request argument supplied: keep_alive"),
+            completion("早安"),
+        ]
+        out = self.make(keep_alive="30m").translate(
+            TranslationRequest("おはよう", "ja")
+        )
+        self.assertEqual(out, "早安")
+        first, second = self.server.requests
+        self.assertEqual(first.body["keep_alive"], "30m")
+        self.assertNotIn("keep_alive", second.body)
+        self.assertEqual(self.sleeps, [])
+
+    def test_stream_rejected_field_is_dropped(self) -> None:
+        self.server.script += [
+            error(422, "extra fields not permitted: keep_alive"),
+            sse([chunk("早安", finish="stop")]),
+        ]
+        parts = list(
+            self.make(keep_alive="30m").stream(TranslationRequest("おはよう", "ja"))
+        )
+        self.assertEqual(parts, ["早安"])
+        self.assertNotIn("keep_alive", self.server.requests[1].body)
+
+    def test_rejected_field_is_remembered_by_the_client(self) -> None:
+        # 被拒一次後這個 client 不再送：否則每句翻譯都要多一趟被拒的請求
+        self.server.script += [
+            error(400, "Unrecognized request argument supplied: keep_alive"),
+            completion("早安"),
+            completion("晚安"),
+            sse([chunk("午安", finish="stop")]),
+        ]
+        translator = self.make(keep_alive="30m")
+        translator.translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(
+            translator.translate(TranslationRequest("こんばんは", "ja")), "晚安"
+        )
+        self.assertEqual(
+            list(translator.stream(TranslationRequest("こんにちは", "ja"))), ["午安"]
+        )
+        self.assertEqual(len(self.server.requests), 4)
+        for request in self.server.requests[1:]:
+            self.assertNotIn("keep_alive", request.body)
+        # 另一個 client（例如改了設定後重建）重新嘗試
+        self.server.script.append(completion("早安"))
+        self.make(keep_alive="30m").translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(self.server.requests[-1].body["keep_alive"], "30m")
+
+    def test_other_client_errors_are_not_retried(self) -> None:
+        self.server.script.append(error(400, "bad request"))
+        with self.assertRaises(TranslationHTTPError):
+            self.make(keep_alive="30m").translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_config_validation(self) -> None:
+        for good in ("30m", "1h", "45s", "0", "-1", "300"):
+            with self.subTest(good=good):
+                TranslatorConfig(model="m", keep_alive=good)
+        for bad in ("", "30 m", "30m\n", "forever", "1d", "-5m", 30, True, "9" * 20):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                TranslatorConfig(model="m", keep_alive=bad)  # type: ignore[arg-type]
+
+
 class ConfigValidationTest(unittest.TestCase):
     def test_rejects_bad_values(self) -> None:
         bad: list[dict[str, Any]] = [

@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from kikitori.config import Settings
+from kikitori.engine.download_errors import DOWNLOAD_ERROR_CODES
 from kikitori.remote import protocol as rp
 
 
@@ -49,6 +50,21 @@ class ClientMessageTest(unittest.TestCase):
         self.assertIsInstance(m, rp.Hello)
         self.assertEqual(m.protocol_version, rp.PROTOCOL_VERSION)
         self.assertEqual(m.intent, "session")  # 省略＝session（舊版 A）
+
+    def test_which_app_versions_understand_download_codes(self) -> None:
+        # host.download_progress 的 code 從 0.5 起才有；舊版 A 拒絕不認得的欄位
+        for version, expected in (
+            ("0.5.0", True),
+            ("0.5.1-beta.1", True),
+            ("0.10.0", True),
+            ("1.0.0", True),
+            ("0.4.0", False),
+            ("0.3.1", False),
+            ("dev", False),
+            ("", False),
+        ):
+            with self.subTest(version=version):
+                self.assertEqual(rp.understands_download_codes(version), expected)
 
     def test_hello_intent(self) -> None:
         # compute-capacity 三：probe 只查能力（不佔 GPU）；session 省略不送，舊版 B 照樣接受
@@ -245,6 +261,15 @@ class ManageMessageTest(unittest.TestCase):
             rp.host_download_progress("base", 0, 100, "error", "e" * 5000)
         )
         self.assertEqual(len(failed["error"]), rp.MAX_DETAIL_CHARS)
+        # 沒有代碼時不帶 code 欄位（舊版 A 拒絕不認得的欄位）
+        self.assertNotIn("code", failed)
+        # 0.5 起失敗附上下載錯誤代碼，A 的介面才說得出下一步
+        coded = rp.parse_server(
+            rp.host_download_progress("base", 0, 100, "error", "x", "disk_full")
+        )
+        self.assertEqual(coded["code"], "disk_full")
+        # 與引擎的代碼相同（protocol 不匯入 engine，所以各自列一份）
+        self.assertEqual(rp.DOWNLOAD_ERROR_CODES, DOWNLOAD_ERROR_CODES)
 
     def test_bad_replies_are_violations(self) -> None:
         good = json.loads(rp.host_download_progress("base", 1, 2, "downloading", None))
@@ -258,6 +283,8 @@ class ManageMessageTest(unittest.TestCase):
             json.dumps(dict(good, downloaded_bytes=-1)),
             json.dumps(dict(good, total_bytes=True)),
             json.dumps(dict(good, error=5)),
+            json.dumps(dict(good, state="error", error="x", code=3)),
+            json.dumps(dict(good, state="error", error="x", code="Bad Code!")),
             json.dumps(dict(good, model="../x")),
             json.dumps(dict(good, extra=1)),
             msg(type="host.updated"),
@@ -435,6 +462,17 @@ HOST: dict[str, Any] = {
             "need_mb": 2140,
             "fit": "ok",
             "fit_as_fast": "tight",
+            "speed": {
+                "measured": True,
+                "device": "cuda",
+                "compute_type": "int8_float16",
+                "speed_fit": "ok",
+                "rtf": 0.12,
+                "final_busy": 0.31,
+                "sessions": 4,
+                "measured_at": "2026-12-02T08:00:00+00:00",
+                "estimated_cpu_latency_ms": None,
+            },
         },
         {
             "id": "small",
@@ -442,6 +480,7 @@ HOST: dict[str, Any] = {
             "need_mb": 650,
             "fit": None,
             "fit_as_fast": None,
+            "speed": None,
         },
     ],
     "translation_model": "qwen3.5:9b",
@@ -489,6 +528,63 @@ class HostInfoTest(unittest.TestCase):
         assert isinstance(parsed, dict)
         self.assertEqual([m["fit_as_fast"] for m in parsed["models"]], [None, None])
         self.assertEqual(parsed["models"][0]["fit"], "ok")
+
+    def test_speed_without_measurement_and_from_older_hosts(self) -> None:
+        # hardware.md「速度校正」：沒量過時 measured false、speed_fit null；舊版 B 沒有 speed
+        unmeasured = {
+            "measured": False,
+            "device": "cpu",
+            "compute_type": "int8",
+            "speed_fit": None,
+            "rtf": None,
+            "final_busy": None,
+            "sessions": 0,
+            "measured_at": None,
+            "estimated_cpu_latency_ms": 1360,
+        }
+        host = copy.deepcopy(HOST)
+        host["models"][1]["speed"] = unmeasured
+        self.assertEqual(self.parse(host), host)
+        old = copy.deepcopy(HOST)
+        for model in old["models"]:
+            del model["speed"]
+        parsed = self.parse(old)
+        assert isinstance(parsed, dict)
+        self.assertEqual([m["speed"] for m in parsed["models"]], [None, None])
+
+    def test_a_bad_speed_is_dropped_alone(self) -> None:
+        # 速度只是參考：不合格時只丟那個模型的 speed，辨識模型與記憶體的 fit 照常顯示
+        good = HOST["models"][0]["speed"]
+        for change in (
+            {"measured": "yes"},
+            {"device": "tpu"},
+            {"compute_type": "<b>"},
+            {"speed_fit": "great"},
+            {"rtf": -1},
+            {"rtf": 1001},
+            {"rtf": "fast"},
+            {"final_busy": 1.5},
+            {"sessions": -1},
+            {"sessions": True},
+            {"measured_at": "x" * 65},
+            {"estimated_cpu_latency_ms": -3},
+            # 沒有實測卻宣稱順暢：不可信
+            {"measured": False},
+        ):
+            with self.subTest(change=change):
+                host = copy.deepcopy(HOST)
+                host["models"][0]["speed"] = {**good, **change}
+                with self.assertLogs("kikitori.remote.protocol", "WARNING"):
+                    parsed = self.parse(host)
+                assert isinstance(parsed, dict)
+                self.assertIsNone(parsed["models"][0]["speed"])
+                self.assertEqual(parsed["models"][0]["fit"], "ok")
+        host = copy.deepcopy(HOST)
+        host["models"][0]["speed"] = "fast"
+        with self.assertLogs("kikitori.remote.protocol", "WARNING"):
+            parsed = self.parse(host)
+        assert isinstance(parsed, dict)
+        self.assertIsNone(parsed["models"][0]["speed"])
 
     def test_bad_translation_fields_are_dropped_alone(self) -> None:
         # 翻譯欄位不標示任何辨識模型：只丟那一欄，辨識的部分照常顯示（與 A 的 TS 相同）

@@ -20,6 +20,7 @@
 
 import json
 import logging
+import math
 import re
 import struct
 from collections.abc import Callable, Mapping
@@ -93,6 +94,13 @@ _MAX_STEP_CHARS = 64
 HOST_ERROR_CODES = ERROR_CODES
 """`host.error` 的 code（compute-capacity 七）；A 只接受這些。"""
 DOWNLOAD_STATES = ("downloading", "done", "error")
+DOWNLOAD_ERROR_CODES = ("network", "integrity", "disk_full", "cancelled", "other")
+"""`host.download_progress.code`：與 `engine.download_errors.DOWNLOAD_ERROR_CODES` 相同（本模組不匯入
+engine）。A 收到不認得的代碼時當成 `other`（較新的 B 可能多出新的種類）。"""
+_DOWNLOAD_CODE = re.compile(r"^[a-z_]{1,32}$")
+_DOWNLOAD_CODES_SINCE = (0, 5)
+"""從這個 app 版本起 A 認得 `host.download_progress.code`；更舊的 A 拒絕不認得的欄位。"""
+_LEADING_VERSION = re.compile(r"^(\d+)\.(\d+)")
 _MAX_BYTES = 2**53
 
 
@@ -582,21 +590,42 @@ def host_download_started(model: str) -> str:
     return json.dumps({"type": "host.download_started", "model": model})
 
 
+def understands_download_codes(app_version: str) -> bool:
+    """`hello.app_version` 的 A 認不認得 `host.download_progress.code`（0.5 起）。
+
+    版本號看不懂（例如開發版亂填）時當成不認得：少一個代碼只是說明比較籠統，送了不認得的
+    欄位卻會讓舊版 A 把整個下載當成失敗。
+    """
+    match = _LEADING_VERSION.match(app_version)
+    if match is None:
+        return False
+    return (int(match[1]), int(match[2])) >= _DOWNLOAD_CODES_SINCE
+
+
 def host_download_progress(
-    model: str, downloaded: int, total: int, state: str, error: str | None
+    model: str,
+    downloaded: int,
+    total: int,
+    state: str,
+    error: str | None,
+    code: str | None = None,
 ) -> str:
-    """B 的下載進度（約每秒一則，直到 done／error）。"""
-    return json.dumps(
-        {
-            "type": "host.download_progress",
-            "model": model,
-            "downloaded_bytes": downloaded,
-            "total_bytes": total,
-            "state": state,
-            "error": None if error is None else error[:MAX_DETAIL_CHARS],
-        },
-        ensure_ascii=False,
-    )
+    """B 的下載進度（約每秒一則，直到 done／error）。
+
+    `code`（下載錯誤代碼）只在有值時帶上：呼叫端只對認得它的 A（`understands_download_codes`）
+    傳入。
+    """
+    message: dict[str, Any] = {
+        "type": "host.download_progress",
+        "model": model,
+        "downloaded_bytes": downloaded,
+        "total_bytes": total,
+        "state": state,
+        "error": None if error is None else error[:MAX_DETAIL_CHARS],
+    }
+    if code is not None:
+        message["code"] = code
+    return json.dumps(message, ensure_ascii=False)
 
 
 def _check_status(data: dict[str, Any]) -> None:
@@ -748,9 +777,82 @@ def _host_models(value: object) -> list[dict[str, Any]]:
                 "fit_as_fast": _host_fit(
                     entry.get("fit_as_fast"), f"models[{i}].fit_as_fast"
                 ),
+                "speed": _host_speed(entry.get("speed"), f"models[{i}].speed"),
             }
         )
     return models
+
+
+_MAX_RTF = 1000.0
+_MAX_SESSIONS = 1_000_000
+_MAX_LATENCY_MS = 600_000
+_MAX_TIMESTAMP_CHARS = 64
+
+
+def _host_number(value: object, high: float) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 0 <= value <= high
+    )
+
+
+def _host_speed(value: object, name: str) -> dict[str, Any] | None:
+    """`models[*].speed`：B 的實測速度（hardware.md「效能告知與速度校正」）。
+
+    舊版 B 沒有時 None。不合格時只丟這個模型的 speed（記 warning）：它只是參考，記憶體的
+    `fit` 照常顯示。沒有實測（`measured: false`）卻帶了速度判斷或數字時也不採信。
+    """
+    if value is None:
+        return None
+    try:
+        speed = _host_object(value, name)
+        measured = speed.get("measured")
+        if not isinstance(measured, bool):
+            raise _BadHost(f"{name}.measured must be true or false")
+        device = speed.get("device")
+        if not _is_one_of(device, _HOST_DEVICES):
+            raise _BadHost(f"{name}.device must be one of {list(_HOST_DEVICES)}")
+        fit = speed.get("speed_fit")
+        rtf, busy = speed.get("rtf"), speed.get("final_busy")
+        measured_at = speed.get("measured_at")
+        if measured:
+            if not _is_one_of(fit, _FITS):
+                raise _BadHost(f"{name}.speed_fit must be one of {list(_FITS)}")
+            if not _host_number(rtf, _MAX_RTF) or not _host_number(busy, 1.0):
+                raise _BadHost(f"{name}.rtf or final_busy is out of range")
+            if (
+                not isinstance(measured_at, str)
+                or not 0 < len(measured_at) <= _MAX_TIMESTAMP_CHARS
+                or not measured_at.isprintable()
+            ):
+                raise _BadHost(f"{name}.measured_at is not valid")
+        elif any(v is not None for v in (fit, rtf, busy, measured_at)):
+            raise _BadHost(f"{name} has values without a measurement")
+        estimate = speed.get("estimated_cpu_latency_ms")
+        return {
+            "measured": measured,
+            "device": device,
+            "compute_type": _host_text(
+                speed.get("compute_type"), f"{name}.compute_type", _COMPUTE_TYPE
+            ),
+            "speed_fit": fit,
+            "rtf": rtf,
+            "final_busy": busy,
+            "sessions": _host_int(
+                speed.get("sessions"), f"{name}.sessions", _MAX_SESSIONS
+            ),
+            "measured_at": measured_at,
+            "estimated_cpu_latency_ms": None
+            if estimate is None
+            else _host_int(
+                estimate, f"{name}.estimated_cpu_latency_ms", _MAX_LATENCY_MS
+            ),
+        }
+    except _BadHost as exc:
+        logger.warning("ignoring %s of the compute host's capabilities: %s", name, exc)
+        return None
 
 
 def _host_fit(value: object, name: str) -> str | None:
@@ -829,7 +931,9 @@ def _check_host_reply(data: dict[str, Any]) -> None:
         _fields(data, ("model",))
         check_download_model(data.get("model"))
     elif kind == "host.download_progress":
-        _fields(data, ("model", "downloaded_bytes", "total_bytes", "state", "error"))
+        _fields(
+            data, ("model", "downloaded_bytes", "total_bytes", "state", "error", "code")
+        )
         check_download_model(data.get("model"))
         _int(data.get("downloaded_bytes"), "downloaded_bytes", 0, _MAX_BYTES)
         _int(data.get("total_bytes"), "total_bytes", 0, _MAX_BYTES)
@@ -840,6 +944,11 @@ def _check_host_reply(data: dict[str, Any]) -> None:
             not isinstance(error, str) or len(error) > MAX_DETAIL_CHARS
         ):
             raise ProtocolViolation("host.download_progress.error must be short text")
+        code = data.get("code")
+        if code is not None and (
+            not isinstance(code, str) or not _DOWNLOAD_CODE.fullmatch(code)
+        ):
+            raise ProtocolViolation("host.download_progress.code must be an identifier")
     else:
         raise ProtocolViolation(f"unknown message type {kind[:40]!r}")
 

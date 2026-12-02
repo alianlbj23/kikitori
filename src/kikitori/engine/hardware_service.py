@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from kikitori.asr.registry import MODELS
 from kikitori.config import Settings
 from kikitori.engine.services import HardwareProvider, ModelCatalog
 from kikitori.hardware import (
@@ -26,7 +27,16 @@ from kikitori.hardware import (
     recommend,
     validate_combination,
 )
+from kikitori.hardware.speed import SpeedStore, model_speed
 from kikitori.pipeline.types import Mode
+from kikitori.remote.capacity import (
+    available_mb,
+    combined_need_mb,
+    final_compute_type,
+    fit_for,
+    local_translation_mb,
+    resolve_device,
+)
 from kikitori.translate.presets import PRESETS, normalize_model_name
 
 TRANSLATION_BYTES_PER_GB = 1000**3
@@ -204,6 +214,7 @@ class HardwareService:
         *,
         cache_secs: float = DETECTION_CACHE_SECS,
         clock: Callable[[], float] = time.monotonic,
+        speed: SpeedStore | None = None,
     ) -> None:
         """
         Args:
@@ -211,7 +222,10 @@ class HardwareService:
             catalog: ASR 模型清單（判斷哪些已下載）。
             cache_secs: 偵測結果的重用時間。
             clock: 單調時鐘（測試可注入）。
+            speed: 這台電腦的實測速度（`models.list` 每個模型的 `speed`、`hardware.detect`
+                的 `speed`）；None 時一律「尚未實測」。
         """
+        self._speed = speed
         self._provider = provider
         self._catalog = catalog
         self._cache_secs = cache_secs
@@ -260,7 +274,13 @@ class HardwareService:
     def report(self, settings: Settings) -> dict[str, Any]:
         """`hardware.detect`：一律重新偵測。"""
         info, rec = self.recommendation(settings, fresh=True)
-        return {"hardware": info.to_dict(), "recommendation": rec.to_dict()}
+        measured = [] if self._speed is None else self._speed.records()
+        return {
+            "hardware": info.to_dict(),
+            "recommendation": rec.to_dict(),
+            # 這台電腦實際跑過的速度（被動校正，hardware.md「效能告知與速度校正」）
+            "speed": [r.to_dict() for r in measured],
+        }
 
     def preview(self, settings: Settings) -> dict[str, Any]:
         """`settings.preview_recommendation`：重用近期的偵測結果，不存檔。"""
@@ -270,7 +290,33 @@ class HardwareService:
     def models_list(self, settings: Settings) -> dict[str, Any]:
         """`models.list`：`models_overview()` 加上第一版的翻譯欄位（只增不改）。"""
         info, rec = self.recommendation(settings)
-        overview = self._provider.models_overview(info, rec)
+        overview = dict(self._provider.models_overview(info, rec))
+        # 每個辨識模型在這台會用的裝置與精度上「已實測／尚未實測」（hardware.md「速度校正」）
+        device = resolve_device(settings, rec.final_asr.device)
+        compute_type = final_compute_type(settings, device)
+        # 記憶體夠不夠（與運算主機的 HostInfo 同一套公式）：介面的「記憶體」標籤，與速度分開
+        available = available_mb(
+            info, device, local_translation_mb(settings) if device == "cuda" else 0
+        )
+
+        def fit(model: object, slot: str) -> str | None:
+            if not isinstance(model, str) or model not in MODELS:
+                return None
+            if slot == "final":
+                need = combined_need_mb(settings, device, final=model)
+            else:
+                need = combined_need_mb(settings, device, fast=model)
+            return fit_for(need, available)
+
+        overview["asr"] = [
+            {
+                **entry,
+                "speed": self._model_speed(entry.get("id"), device, compute_type),
+                "fit": fit(entry.get("id"), "final"),
+                "fit_as_fast": fit(entry.get("id"), "fast"),
+            }
+            for entry in overview.get("asr", [])
+        ]
         server = info.translation_server
         translation = dict(overview["translation"])
         translation.update(
@@ -280,6 +326,17 @@ class HardwareService:
             presets=legacy_presets(server.models),
         )
         return {**overview, "translation": translation}
+
+    def _model_speed(
+        self, model: object, device: str, compute_type: str
+    ) -> dict[str, Any]:
+        model_id = str(model)
+        record = (
+            None
+            if self._speed is None
+            else self._speed.get(model_id, device, compute_type)
+        )
+        return model_speed(model_id, device, compute_type, record)
 
     def validate(self, settings: Settings) -> dict[str, Any]:
         """`models.validate`：以目前硬體檢查設定中的模型組合。"""

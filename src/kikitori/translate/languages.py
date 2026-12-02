@@ -155,5 +155,37 @@ def validate_request(
     context = context[-max_context_lines:] if max_context_lines > 0 else ()
     if not isinstance(request.background, str):
         raise InvalidRequestError("background must be str")
+    history = _validate_history(request.history, max_context_lines)
+    if not isinstance(request.prefix, str):
+        raise InvalidRequestError("prefix must be str")
 
-    return TranslationRequest(text, source, target, context, request.background.strip())
+    # prefix 原樣保留：英文前綴結尾的空白有意義，送出時由翻譯器處理
+    return TranslationRequest(
+        text,
+        source,
+        target,
+        context,
+        request.background.strip(),
+        history,
+        request.prefix,
+    )
+
+
+def _validate_history(history: object, max_turns: int) -> tuple[tuple[str, str], ...]:
+    """去頭尾空白、略過原文或譯文是空白的輪次、只留最後 `max_turns` 輪。"""
+    if not isinstance(history, (tuple, list)):
+        raise InvalidRequestError("history must be a tuple of (source, translation)")
+    turns: list[tuple[str, str]] = []
+    for turn in history:
+        if (
+            not isinstance(turn, (tuple, list))
+            or len(turn) != 2
+            or not all(isinstance(part, str) for part in turn)
+        ):
+            raise InvalidRequestError(
+                "history must contain (source, translation) pairs of str"
+            )
+        source, translation = turn[0].strip(), turn[1].strip()
+        if source and translation:
+            turns.append((source, translation))
+    return tuple(turns[-max_turns:]) if max_turns > 0 else ()

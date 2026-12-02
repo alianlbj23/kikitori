@@ -10,9 +10,9 @@ Spracherkennung (Whisper) und Übersetzung (lokales Ollama) laufen auf Ihrem eig
 Der Hauptanwendungsfall sind **japanische VTuber-Livestreams** (mit BGM, Spielgeräuschen und Stream-Jargon); Modellempfehlungen und Parameter wurden anhand der Messungen dieses Projekts abgestimmt.
 Beliebige andere Kombinationen der 20 Sprachen funktionieren ebenfalls.
 
-- Plattformen: Windows 10/11 x64 (wichtigste getestete Plattform), Linux x64. macOS (Apple Silicon) wurde noch nicht auf einem echten Mac getestet, daher gibt es vorerst kein macOS-Installationsprogramm.
+- Plattformen: Windows 10/11 x64 (wichtigste getestete Plattform), Linux x64, macOS 14 oder neuer auf Apple Silicon (Preview: noch nicht auf einem echten Mac geprüft; Intel-Macs werden nicht unterstützt)
 - Lizenz: MIT (für die Modelle gelten eigene Lizenzen, siehe „Lizenzen“)
-- Aktuelle Version: 0.3.1 ([Änderungen](docs/release-notes/v0.3.1.md))
+- Aktuelle Version: 0.5.0 ([Änderungen](docs/release-notes/v0.5.0.md))
 
 ## Funktionen
 
@@ -68,7 +68,8 @@ kikitori erkennt die Hardware und übernimmt die Kombination automatisch; die Ta
 | NVIDIA unter 4 GB | base | small | qwen3.5:4b |
 | Keine NVIDIA-GPU, RAM ≥ 16 GB, 5 oder mehr Kerne | base (CPU) | small (CPU) | qwen3.5:4b |
 | Keine NVIDIA-GPU, weniger RAM oder höchstens 4 Kerne | tiny (CPU) | base (CPU) | qwen3.5:4b |
-| Mac (Apple Silicon) | base (CPU) | small (CPU) | Je nach Größe des Unified Memory (16 GB: qwen3.5:9b) |
+| Mac (Apple Silicon), 8 GB | tiny (CPU) | base (CPU) | Besser auf einem anderen Computer oder nur Originale (qwen3.5:4b läuft, aber der Mac lagert während der Videowiedergabe stark aus) |
+| Mac (Apple Silicon), 16 GB oder mehr | base (CPU) | small (CPU) | qwen3.5:9b |
 
 - Die Präzisionen int8_float16 und float16 lieferten in Messungen dieselbe Erkennungsqualität (kein signifikanter Unterschied), int8_float16 braucht aber nur etwa die Hälfte des Grafikspeichers. Teilen sich Erkennung und Übersetzungsmodell die Grafikkarte, gibt kikitori dem Übersetzungsmodell den Vorrang, damit es eine Stufe größer sein kann.
 - Downloadgröße der Erkennungsmodelle: large-v3-turbo 1.62 GB, large-v3 3.09 GB, small 487 MB, base 148 MB, tiny 78 MB. Übersetzungsmodelle: qwen3.5:9b ca. 6.6 GB, qwen3.5:4b ca. 3.3 GB.
@@ -81,6 +82,7 @@ kikitori erkennt die Hardware und übernimmt die Kombination automatisch; die Ta
 ## Erste Schritte
 
 1. Laden Sie den Installer von [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) herunter (Installationshinweise für jede Plattform stehen auf der Release-Seite: SmartScreen-/Gatekeeper-Warnungen wegen fehlender Signatur, fuse3 und Schriftarten unter Linux).
+   - macOS: Ziehen Sie kikitori zuerst in „Programme“ und öffnen Sie es von dort (sonst schlagen automatische Updates fehl). Beim ersten Start meldet macOS 15 oder neuer, dass kikitori nicht überprüft werden konnte: Schließen Sie die Meldung und klicken Sie in Systemeinstellungen → Datenschutz & Sicherheit auf „Trotzdem öffnen“ (Open Anyway). Auf einem Mac läuft die Spracherkennung nur auf der CPU; kikitori zeigt nach der ersten Sitzung die gemessene Geschwindigkeit an.
 2. Zum Übersetzen installieren Sie [Ollama](https://ollama.com/download) und lassen es im Hintergrund laufen. Findet kikitori es nicht, bietet es „Ollama installieren“ oder „Nur Original anzeigen“ an.
 3. Öffnen Sie kikitori. Beim ersten Start wird die für Ihre Hardware empfohlene Kombination automatisch übernommen.
 4. Wählen Sie in den Einstellungen unter „Sprachen“ Hörsprache und Untertitelsprache. Danach werden nur die empfohlene Kombination und die Downloadgröße angezeigt; **es wird nicht sofort heruntergeladen**.
@@ -124,12 +126,12 @@ Es wird kein Netzwerkport geöffnet, deshalb gibt es keine Lösung über eine OB
 
 | Windows / Linux | macOS | Aktion |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | Klickdurchlässigkeit des Untertitelfensters umschalten |
-| Ctrl+Alt+J | ⌘+Option+J | „Übersetzung anzeigen“ umschalten |
-| Ctrl+Alt+U | ⌘+Option+U | Untertitelfenster (und OBS-Textdatei) leeren; das Transkript bleibt unberührt |
-| Ctrl+Alt+P | ⌘+Option+P | Untertitelfenster anhalten/fortsetzen; das Transkript läuft normal weiter |
-| Ctrl+Alt+H | ⌘+Option+H | Die letzten 10 Sätze kurz im Untertitelfenster anzeigen |
-| Ctrl+Alt+R | ⌘+Option+R | Beim Dolmetschen „Bitte noch einmal sagen“ in der Sprache des Gegenübers im Untertitelfenster anzeigen |
+| Ctrl+Alt+K | ⌃+Option+K | Klickdurchlässigkeit des Untertitelfensters umschalten |
+| Ctrl+Alt+J | ⌃+Option+J | „Übersetzung anzeigen“ umschalten |
+| Ctrl+Alt+U | ⌃+Option+U | Untertitelfenster (und OBS-Textdatei) leeren; das Transkript bleibt unberührt |
+| Ctrl+Alt+P | ⌃+Option+P | Untertitelfenster anhalten/fortsetzen; das Transkript läuft normal weiter |
+| Ctrl+Alt+H | ⌃+Option+H | Die letzten 10 Sätze kurz im Untertitelfenster anzeigen |
+| Ctrl+Alt+R | ⌃+Option+R | Beim Dolmetschen „Bitte noch einmal sagen“ in der Sprache des Gegenübers im Untertitelfenster anzeigen |
 
 Tastenkürzel, die von anderen Programmen belegt sind, werden auf der Seite „Transkript“ als nicht verfügbar gekennzeichnet; die übrigen Tastenkürzel sind davon nicht betroffen. Unter Linux Wayland lassen sich globale Tastenkürzel möglicherweise gar nicht registrieren.
 

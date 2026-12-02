@@ -15,6 +15,7 @@ import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from kikitori.languages import UnknownLanguageError, get_language, normalize_language
@@ -67,8 +68,9 @@ def _migrate_v2_to_v3(data: dict[str, Any]) -> dict[str, Any]:
 MIGRATIONS: dict[int, Migration] = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
 """`MIGRATIONS[n]` 把版本 n 的設定 dict 轉成版本 n + 1。"""
 
-AsrDevice = Literal["auto", "cpu", "cuda"]
-ASR_DEVICES: tuple[AsrDevice, ...] = ("auto", "cpu", "cuda")
+AsrDevice = Literal["auto", "cpu", "cuda", "mps"]
+ASR_DEVICES: tuple[AsrDevice, ...] = ("auto", "cpu", "cuda", "mps")
+"""`mps` 是 Apple Metal（CTranslate2 4.9 起，實驗性）：只在明確選擇時使用，無法使用時 asr 退回 CPU。"""
 AUTO_LANGUAGE = "auto"
 """`source_language` 的「自動偵測」（範圍限語言清單內的 Whisper 語言）。"""
 
@@ -134,7 +136,8 @@ class AsrSettings:
     Attributes:
         fast_model: 即時路徑的模型。
         final_model: 完整路徑的模型。
-        device: "auto" 有可用的 CUDA 就用，否則 CPU。
+        device: "auto" 有可用的 CUDA 就用，否則 CPU。"mps"（Apple Silicon，實驗性）用 Apple
+            Metal，失敗時退回 CPU；"auto" 不會選 mps，Apple Silicon 的推薦仍是 CPU。
         fast_compute_type: 即時路徑的 CTranslate2 精度；None 依實際裝置用 asr 的預設值。
         final_compute_type: 完整路徑的精度；同上。
         fast_cpu_threads: 即時路徑在 CPU 上的執行緒數；None 為自動
@@ -180,10 +183,13 @@ class TranslationSettings:
             並不可靠。推薦組合目前只用沒有地區限制的 Qwen3.5（`RECOMMENDATION_TIERS`），
             所以實際只影響手動選用這些模型時的驗證警告，不阻止使用者手動選用。
         keep_warm_secs: session 執行中翻譯請求停了這麼多秒，就對本機翻譯伺服器送一次
-            預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載，OpenAI 相容端點
-            無法指定 keep_alive）。0 關閉；遠端服務一律不送。
+            預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載；新版 Ollama 已由請求帶的
+            keep_alive 保留，這是給舊版的後備）。0 關閉；遠端服務一律不送。
         enabled: False 時只顯示原文：pipeline 不呼叫翻譯伺服器，也不預熱、不保溫。
         glossary: 術語表設定；每句只把原文出現的詞放進提示詞。
+        multi_turn: 完整路徑改用多輪對話式翻譯（T3）：前幾句的原文與譯文當對話歷史。
+        partial_prefill: 即時翻譯以這句已穩定的譯文前綴當 assistant prefill（T4）；只對
+            本機服務生效（靠 Ollama renderer 的行為）。
         session_info: 本場資訊（v0.3 G5）：主播名、遊戲名、直播說明…，翻譯時只供參考；
             去頭尾空白、只留換行以外不含控制字元、最多 `MAX_SESSION_INFO_CHARS` 字。
     """
@@ -195,6 +201,8 @@ class TranslationSettings:
     api_key_env: str = DEFAULT_API_KEY_ENV
     allow_restricted: bool = False
     keep_warm_secs: int = 240
+    multi_turn: bool = False
+    partial_prefill: bool = False
     glossary: GlossarySettings = field(default_factory=GlossarySettings)
     session_info: str = ""
 
@@ -245,10 +253,24 @@ class SpeakerSettings:
     count: int | None = None
 
 
+@dataclass(frozen=True)
+class ShortcutSettings:
+    """全域快速鍵（`docs/specs/ui.md`「全域快速鍵」）。
+
+    Attributes:
+        enabled: False 時 app 不註冊任何全域快速鍵（讓給別的程式，或 macOS 的 ⌃⌥ 與
+            VoiceOver 衝突時）。引擎只保存；套用由主視窗呼叫 Tauri 的
+            `shortcuts_set_enabled`。
+    """
+
+    enabled: bool = True
+
+
 COMPUTE_MODES: tuple[str, ...] = ("local", "remote")
-COMPUTE_PORT_RANGE = (1024, 65535)
-# 監聽埠＋1 是配對埠，所以監聽埠最大 65534
+# 監聽埠＋1 是配對埠，所以監聽埠最大 65534；要連的埠就是對方的監聽埠，範圍相同
+# （介面兩個欄位也是 1024–65534）
 COMPUTE_LISTEN_PORT_RANGE = (1024, 65534)
+COMPUTE_PORT_RANGE = COMPUTE_LISTEN_PORT_RANGE
 DEFAULT_COMPUTE_PORT = 47100
 MAX_COMPUTE_HOST_CHARS = 253
 # 主機名稱或 IP（IPv4、IPv6、Tailscale 的 MagicDNS 名稱）：只有英數字、點、連字號、冒號；
@@ -317,6 +339,7 @@ class Settings:
     furigana: FuriganaSettings = field(default_factory=FuriganaSettings)
     speakers: SpeakerSettings = field(default_factory=SpeakerSettings)
     compute: ComputeSettings = field(default_factory=ComputeSettings)
+    shortcuts: ShortcutSettings = field(default_factory=ShortcutSettings)
     subtitle: dict[str, Any] = field(default_factory=dict)
     ui: dict[str, Any] = field(default_factory=dict)
 
@@ -356,6 +379,8 @@ class Settings:
                 "api_key_env": self.translation.api_key_env,
                 "allow_restricted": self.translation.allow_restricted,
                 "keep_warm_secs": self.translation.keep_warm_secs,
+                "multi_turn": self.translation.multi_turn,
+                "partial_prefill": self.translation.partial_prefill,
                 "session_info": self.translation.session_info,
                 "glossary": {
                     "builtin": self.translation.glossary.builtin,
@@ -392,6 +417,7 @@ class Settings:
                 "listen_host": self.compute.listen_host,
                 "listen_port": self.compute.listen_port,
             },
+            "shortcuts": {"enabled": self.shortcuts.enabled},
             "subtitle": copy.deepcopy(self.subtitle),
             "ui": copy.deepcopy(self.ui),
         }
@@ -426,6 +452,25 @@ class Settings:
                 f"got {patch['schema_version']!r}"
             )
         return Settings.from_dict(_deep_merge(self.to_dict(), patch))
+
+
+NEW_INSTALL_SUBTITLE: Mapping[str, Any] = MappingProxyType(
+    {"original_scale_percent": 72}
+)
+"""新安裝（還沒有設定檔）時 `subtitle` 的初值。
+
+`subtitle` 是介面原樣保存的物件，引擎不解讀；這裡只放「新安裝和舊設定檔沒有這個欄位時
+不一樣」的值。字幕視窗的原文大小（譯文的百分比）舊預設 62%，有注音的日文偏小（v0.5
+X-18），新安裝改成 72%；舊設定檔沒有這個欄位時介面仍用 62%，已在用的人畫面不變。
+"""
+
+
+def new_install_settings() -> Settings:
+    """還沒有設定檔時使用的設定：預設值加上新安裝才有的初值（`NEW_INSTALL_SUBTITLE`）。
+
+    設定檔存在但無效時不用它（那是使用者存過的設定，用 `Settings()`）。
+    """
+    return Settings(subtitle=dict(NEW_INSTALL_SUBTITLE))
 
 
 def migrate(
@@ -670,6 +715,8 @@ def _parse_translation(data: Mapping[str, Any]) -> TranslationSettings:
             "api_key_env",
             "allow_restricted",
             "keep_warm_secs",
+            "multi_turn",
+            "partial_prefill",
             "glossary",
             "session_info",
         ),
@@ -708,8 +755,13 @@ def _parse_translation(data: Mapping[str, Any]) -> TranslationSettings:
             f"{KEEP_WARM_RANGE[0]}–{KEEP_WARM_RANGE[1]}, got {keep_warm_secs}"
         )
     enabled = _boolean(section.get("enabled", default.enabled), "translation.enabled")
+    switches = {
+        name: _boolean(section.get(name, getattr(default, name)), f"translation.{name}")
+        for name in ("multi_turn", "partial_prefill")
+    }
     return TranslationSettings(
         **values,
+        **switches,
         enabled=enabled,
         allow_restricted=allow_restricted,
         keep_warm_secs=keep_warm_secs,
@@ -895,6 +947,15 @@ def _parse_speakers(data: Mapping[str, Any]) -> SpeakerSettings:
     )
 
 
+def _parse_shortcuts(data: Mapping[str, Any]) -> ShortcutSettings:
+    """`shortcuts`：缺少時用預設值（開）。新段落有預設值，不升 schema。"""
+    default = ShortcutSettings()
+    section = _section(data, "shortcuts", ("enabled",))
+    return ShortcutSettings(
+        enabled=_boolean(section.get("enabled", default.enabled), "shortcuts.enabled")
+    )
+
+
 def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
     """`compute`：缺少時用預設值（本機、不接受連線）。新段落有預設值，不升 schema。"""
     default = ComputeSettings()
@@ -929,7 +990,9 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
         ),
         host=host,
         port=_integer(
-            section.get("port", default.port), "compute.port", *COMPUTE_PORT_RANGE
+            _legacy_port(section.get("port", default.port), default),
+            "compute.port",
+            *COMPUTE_PORT_RANGE,
         ),
         server_enabled=_boolean(
             section.get("server_enabled", default.server_enabled),
@@ -949,6 +1012,21 @@ _RETIRED_COMPUTE_KEYS = ("remote_fast_model", "remote_final_model")
 
 開發中的版本寫過這兩欄：讀到時忽略、下次存檔就消失，不讓整份設定因為「未知欄位」讀不進來。
 """
+
+
+_LEGACY_MAX_PORT = 65535
+"""v0.5 之前 `compute.port` 的上限。"""
+
+
+def _legacy_port(value: object, default: ComputeSettings) -> object:
+    """舊設定檔的 `port` 是 65535（當時合法）：用預設值，不讓整份設定因此讀不進來。
+
+    65535 的運算主機配不了對（配對埠會超出範圍），所以這個值本來就連不上；與
+    `_legacy_listen_port` 相同的處理。其他值照常驗證。
+    """
+    if type(value) is int and value == _LEGACY_MAX_PORT:
+        return default.port
+    return value
 
 
 def _legacy_listen_port(section: Mapping[str, Any], default: ComputeSettings) -> int:
@@ -1090,6 +1168,7 @@ _TOP_LEVEL = (
     "furigana",
     "speakers",
     "compute",
+    "shortcuts",
     "subtitle",
     "ui",
 )
@@ -1112,6 +1191,7 @@ def _parse(data: Mapping[str, Any]) -> Settings:
         furigana=_parse_furigana(data),
         speakers=_parse_speakers(data),
         compute=_parse_compute(data),
+        shortcuts=_parse_shortcuts(data),
         subtitle=_parse_opaque(data, "subtitle"),
         ui=_parse_opaque(data, "ui"),
     )

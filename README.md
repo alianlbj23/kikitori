@@ -10,9 +10,9 @@ Speech recognition (Whisper) and translation (local Ollama) both run on your own
 The main use case is **watching Japanese VTuber livestreams** (with BGM, game sound effects and livestream slang); the recommended models and parameters were tuned from this project's own measurements.
 Any other combination of the 20 supported languages works too.
 
-- Platforms: Windows 10/11 x64 (main tested platform), Linux x64. macOS (Apple Silicon) has not been tested on a real Mac yet, so no macOS installer is offered for now.
+- Platforms: Windows 10/11 x64 (main tested platform), Linux x64, macOS 14+ on Apple Silicon (Preview: not yet verified on a real Mac; Intel Macs are not supported)
 - License: MIT (models have their own licenses, see "License")
-- Current version: 0.3.1 ([release notes](docs/release-notes/v0.3.1.md))
+- Current version: 0.5.0 ([release notes](docs/release-notes/v0.5.0.md))
 
 ## Features
 
@@ -68,7 +68,8 @@ kikitori detects and applies these automatically; the table only shows what you 
 | NVIDIA under 4 GB | base | small | qwen3.5:4b |
 | No NVIDIA GPU, RAM ≥ 16 GB, 5 or more cores | base (CPU) | small (CPU) | qwen3.5:4b |
 | No NVIDIA GPU, less RAM or 4 cores or fewer | tiny (CPU) | base (CPU) | qwen3.5:4b |
-| Mac (Apple Silicon) | base (CPU) | small (CPU) | Depends on unified memory size (qwen3.5:9b at 16 GB) |
+| Mac (Apple Silicon), 8 GB | tiny (CPU) | base (CPU) | Better on another computer, or originals only (qwen3.5:4b runs, but the Mac swaps heavily while a video plays) |
+| Mac (Apple Silicon), 16 GB or more | base (CPU) | small (CPU) | qwen3.5:9b |
 
 - In our measurements, int8_float16 and float16 give the same recognition quality (no significant difference), but int8_float16 uses about half the VRAM; when the GPU is shared with the translation model, kikitori prefers to let the translation model be one size larger.
 - Speech recognition model downloads: large-v3-turbo 1.62 GB, large-v3 3.09 GB, small 487 MB, base 148 MB, tiny 78 MB. Translation models: qwen3.5:9b about 6.6 GB, qwen3.5:4b about 3.3 GB.
@@ -81,6 +82,7 @@ kikitori detects and applies these automatically; the table only shows what you 
 ## Getting started
 
 1. Download the installer from [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) (installation notes for each platform are on the Release page: SmartScreen/Gatekeeper warnings for unsigned builds, fuse3 and fonts on Linux).
+   - macOS: drag kikitori into Applications first and open it from there (otherwise automatic updates fail). On the first launch macOS 15 or later says it could not verify kikitori: close that dialog, then click "Open Anyway" in System Settings → Privacy & Security. Speech recognition runs on the CPU on a Mac; kikitori shows the measured speed after your first session.
 2. To translate, install [Ollama](https://ollama.com/download) and keep it running in the background. If kikitori can't detect it, it offers "Install Ollama" or "Show originals only".
 3. Open kikitori. On first launch it automatically applies the recommended combination for your hardware.
 4. Under "Languages" on the Settings page, choose the listening language and the subtitle language. This only shows the recommended combination and download size; **nothing is downloaded yet**.
@@ -124,12 +126,12 @@ No network port is opened, so there is no approach using an OBS "Browser" source
 
 | Windows / Linux | macOS | Action |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | Toggle click-through for the subtitle window |
-| Ctrl+Alt+J | ⌘+Option+J | Toggle "Show translation" |
-| Ctrl+Alt+U | ⌘+Option+U | Clear the subtitle window (and the OBS text file); the transcript is not affected |
-| Ctrl+Alt+P | ⌘+Option+P | Pause/resume the subtitle window; the transcript keeps recording as usual |
-| Ctrl+Alt+H | ⌘+Option+H | Briefly show the last 10 lines in the subtitle window |
-| Ctrl+Alt+R | ⌘+Option+R | While interpreting, show "Please say that again" in the other person's language in the subtitle window |
+| Ctrl+Alt+K | ⌃+Option+K | Toggle click-through for the subtitle window |
+| Ctrl+Alt+J | ⌃+Option+J | Toggle "Show translation" |
+| Ctrl+Alt+U | ⌃+Option+U | Clear the subtitle window (and the OBS text file); the transcript is not affected |
+| Ctrl+Alt+P | ⌃+Option+P | Pause/resume the subtitle window; the transcript keeps recording as usual |
+| Ctrl+Alt+H | ⌃+Option+H | Briefly show the last 10 lines in the subtitle window |
+| Ctrl+Alt+R | ⌃+Option+R | While interpreting, show "Please say that again" in the other person's language in the subtitle window |
 
 A shortcut taken by another program is marked as unavailable on the Transcript page; the other shortcuts are not affected. On Linux Wayland, global shortcuts may not be registered at all.
 

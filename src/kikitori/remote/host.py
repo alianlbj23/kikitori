@@ -31,6 +31,7 @@ from kikitori.config import (
     SettingsStore,
     default_settings_path,
 )
+from kikitori.hardware.speed import SpeedStore, speed_path_for
 from kikitori.remote.capacity import (
     HostCapacity,
     HostCapacitySource,
@@ -90,7 +91,9 @@ REQUEST_TIMEOUT = 120.0
 VRAM_QUERY_TIMEOUT = 2.0
 """按 s 時查顯示卡記憶體最多等多久：卡住時寧可這次不顯示。"""
 
-_FIT_LABELS = {"ok": "跑得動", "tight": "可能吃緊", "over": "超出負荷"}
+_FIT_LABELS = {"ok": "記憶體夠用", "tight": "記憶體可能吃緊", "over": "記憶體超出負荷"}
+"""`fit` 只看記憶體（compute-capacity 二）；速度另外看 `speed`（hardware.md「速度校正」）。"""
+_SPEED_LABELS = {"ok": "實測順暢", "tight": "實測可能跟不上", "over": "實測跟不上"}
 
 VramFn = Callable[[], tuple[int, int] | None]
 """目前顯示卡記憶體 `(已用, 總量)`（MiB）；沒有 NVIDIA 或查不到時 None。"""
@@ -115,23 +118,72 @@ def fingerprint(spki: bytes) -> str:
     return " ".join(text[i : i + 4] for i in range(0, len(text), 4))
 
 
-def local_addresses() -> list[str]:
-    """這台電腦可以監聽的私有網段與 Tailscale 位址（不含 127.0.0.1 與 0.0.0.0）。"""
-    routed: list[str] = []
-    for probe in _PROBES:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.connect((probe, 9))
-                routed.append(sock.getsockname()[0])
-        except OSError:
-            continue  # 沒有往那邊的路由（例如沒裝 Tailscale）
-    named: list[str] = []
+NAME_RESOLVE_TIMEOUT = 2.0
+"""最多等這台電腦名稱的解析多久（秒）。macOS 的主機名稱是 `xxx.local`，解析走 mDNS，解析
+不到時約 35 秒才放棄（2026-11-25 CI 的 macOS python job：42 段 30–70 秒的空檔合計 1,573 秒，
+佔 28 分鐘的 92%，都在會呼叫 `RemoteService.status()` 的遠端測試）。"""
+
+
+def _probe_route(target: str) -> str | None:
+    """往 `target` 時作業系統會用的本機位址；沒有路由時 None。UDP connect 不送出封包。"""
     try:
-        for info in socket.getaddrinfo(socket.gethostname(), None):
-            named.append(str(info[4][0]))
-    except OSError as exc:
-        logger.info("cannot resolve this computer's own name: %s", exc)
-    return reachable_addresses(routed, named)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target, 9))
+            return str(sock.getsockname()[0])
+    except OSError:
+        return None  # 沒有往那邊的路由（例如沒裝 Tailscale）
+
+
+def _resolve_own_name() -> list[str]:
+    return [str(info[4][0]) for info in socket.getaddrinfo(socket.gethostname(), None)]
+
+
+def _resolve_with_timeout(
+    resolve: Callable[[], list[str]], timeout: float
+) -> list[str]:
+    """在背景執行緒做名稱解析，最多等 `timeout` 秒；失敗或逾時回傳空清單（記 log）。
+
+    `getaddrinfo` 本身沒有逾時參數；逾時後背景執行緒（daemon）自己結束，不擋住呼叫端。
+    """
+    result: queue.Queue[list[str] | BaseException] = queue.Queue(maxsize=1)
+
+    def run() -> None:
+        try:
+            result.put(resolve())
+        except Exception as exc:  # noqa: BLE001 — 交給呼叫端記錄，不讓執行緒默默死掉
+            result.put(exc)
+
+    threading.Thread(target=run, name="resolve-own-name", daemon=True).start()
+    try:
+        outcome = result.get(timeout=timeout)
+    except queue.Empty:
+        logger.info(
+            "resolving this computer's own name timed out after %.1f s", timeout
+        )
+        return []
+    if isinstance(outcome, BaseException):
+        logger.info("cannot resolve this computer's own name: %s", outcome)
+        return []
+    return outcome
+
+
+def local_addresses(
+    *,
+    probe: Callable[[str], str | None] = _probe_route,
+    resolve: Callable[[], list[str]] = _resolve_own_name,
+    timeout: float = NAME_RESOLVE_TIMEOUT,
+) -> list[str]:
+    """這台電腦可以監聽的私有網段與 Tailscale 位址（不含 127.0.0.1 與 0.0.0.0）。
+
+    UDP 探測已找到可用位址時就不解析這台電腦的名稱：`reachable_addresses()` 這時本來就不用
+    名稱解析的結果，而 macOS 上它可能卡住數十秒（`NAME_RESOLVE_TIMEOUT`）。`probe`、`resolve`
+    給測試替換。
+    """
+    routed = [a for a in (probe(target) for target in _PROBES) if a]
+    preferred = reachable_addresses(routed, [])
+    if preferred:
+        return preferred
+    return reachable_addresses(routed, _resolve_with_timeout(resolve, timeout))
 
 
 def _usable(address: str) -> bool:
@@ -229,8 +281,13 @@ class ComputeHost:
         self.identity = identity
         self.trust = trust
         self.app_version = app_version
+        # 與 GUI 共用同一個設定資料夾，所以實測速度也共用同一份 speed.json
+        self.speed = SpeedStore(speed_path_for(store.path))
         self.capacity: HostCapacitySource = capacity or HostCapacity(
-            self.reload_settings, detect=default_detect, downloaded=default_downloaded
+            self.reload_settings,
+            detect=default_detect,
+            downloaded=default_downloaded,
+            speed=self.speed,
         )
         self.vram = vram
         self.download_asr = download_asr
@@ -290,6 +347,7 @@ class ComputeHost:
             app_version=self.app_version,
             capacity=self.capacity,
             manager=self.manager(out),
+            speed=self.speed,
         )
         self.server.start()
 
@@ -445,8 +503,13 @@ class _HeadlessManager:
             logger.exception("downloading %s for another computer failed", model)
             self._host.end_download(model)
             self._say(f"  {model}：下載失敗（{exc}）")
-            # 例外原文可能含這台的檔案路徑：回給那台只用通用字句（完整原因在上面的 log）
-            progress(0, total, "error", DOWNLOAD_FAILED_DETAIL)
+            # 例外原文可能含這台的檔案路徑：回給那台只用通用字句（完整原因在上面的 log）；
+            # 代碼不含個資，讓那台說得出下一步（清出空間、重新下載…）
+            # 延後匯入：kikitori.engine 套件匯入時會回頭匯入本模組（engine.remote_service）
+            from kikitori.engine.download_errors import classify_download_error
+
+            code = classify_download_error(exc, cancelled=cancel.is_set())
+            progress(0, total, "error", DOWNLOAD_FAILED_DETAIL, code)
             return
         self._host.end_download(model)
         self._say(f"  {model}：完成")
@@ -959,7 +1022,8 @@ def choose_model(
     for i, model in enumerate(models, 1):
         tags = [
             f"約 {model['need_mb'] / 1024:.1f} GB {memory}",
-            _FIT_LABELS.get(model["fit"], "不確定跑不跑得動"),
+            _FIT_LABELS.get(model["fit"], "不確定記憶體夠不夠"),
+            *_speed_tags(model.get("speed")),
             "已下載" if model["downloaded"] else "未下載",
         ]
         if model["id"] == recommended:
@@ -999,6 +1063,20 @@ def choose_model(
         return False
     out(f"已設定完整辨識模型：{model_id}（下一場字幕開始生效）。")
     return True
+
+
+def _speed_tags(speed: object) -> list[str]:
+    """「選擇模型」的速度標示：實測過才說順不順；沒有時只給估計值（並標明是估計）。"""
+    if not isinstance(speed, dict):
+        return []
+    if speed.get("measured"):
+        label = _SPEED_LABELS.get(str(speed.get("speed_fit")), "")
+        return [f"{label}（{speed.get('sessions', 0)} 場）"] if label else []
+    tags = ["速度尚未實測"]
+    estimate = speed.get("estimated_cpu_latency_ms")
+    if isinstance(estimate, int) and estimate > 0:
+        tags.append(f"估計每句約 {estimate / 1000:.1f} 秒")
+    return tags
 
 
 def _download_model(

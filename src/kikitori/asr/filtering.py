@@ -15,8 +15,13 @@
 預設片語表在 `hallucination_lexicon.py`：`experiments/hallucination_lexicon/` 對 19 個
 Whisper 語言實測、人工分類的 `lexicon.json`（`{語言: {"hard": [...], "soft": [...]}}`）的
 Python 版本。更新片語時改 `lexicon.json` 並重新產生該檔案。
+
+每秒字元數（CPS，`cps_outlier()`）是另一個無參考特徵（Interspeech 2026 的英語研究中最強的單一
+特徵），但在日文 vtuber_eval 上量不出區分力（見 `docs/specs/asr.md`「CPS」），所以**不在**
+`rejection_reason()` 裡：pipeline 只用它記 debug log，累積實際直播的分布。
 """
 
+import math
 import unicodedata
 import zlib
 from collections.abc import Collection, Mapping
@@ -234,4 +239,80 @@ def rejection_reason(
         and no_speech > config.soft_no_speech_threshold
     ):
         return "known_hallucination"
+    return None
+
+
+@dataclass(frozen=True)
+class CpsBounds:
+    """一個語言的 CPS（每秒字元數）合理範圍。
+
+    Attributes:
+        min_cps: 低於此值算「過低」（長時間只輸出一兩個字，常見於非語音上的幻覺）。
+        max_cps: 高於此值算「過高」（短時間輸出一整句，常見於字幕套話）。
+        min_seconds_low: 片段至少這麼長才判斷過低：短句本來就可能只有一兩個字。
+        min_seconds_high: 片段至少這麼長才判斷過高：極短片段的秒數誤差讓 CPS 雜訊很大。
+
+    Raises:
+        ValueError: 數值不是非負有限數，或 `min_cps > max_cps`。
+    """
+
+    min_cps: float = 0.0
+    max_cps: float = math.inf
+    min_seconds_low: float = 0.0
+    min_seconds_high: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in ("min_cps", "min_seconds_low", "min_seconds_high"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value >= 0):
+                raise ValueError(f"{name} must be a non-negative number, got {value}")
+        if math.isnan(self.max_cps) or self.max_cps < self.min_cps:
+            raise ValueError(
+                f"max_cps must be >= min_cps, got {self.max_cps} < {self.min_cps}"
+            )
+
+
+JA_CPS_BOUNDS = CpsBounds(
+    min_cps=0.75, max_cps=20.0, min_seconds_low=4.0, min_seconds_high=1.0
+)
+"""日文（字元數）。vtuber_eval 既有結果（registry 模型的 15 個設定、通過現行過濾的 25,578 段）：
+正常辨識的 CPS 中位 4.9、最大 11.5，所以 20 留了很大餘裕；過低端 0.75／4 秒是誤殺與召回的折衷
+（抓到 9/957 個幻覺、同時會擋掉 112/24,621 段真實語音的輸出），區分力不足以進過濾。"""
+
+DEFAULT_CPS_BOUNDS: Mapping[str, CpsBounds] = MappingProxyType({"ja": JA_CPS_BOUNDS})
+"""依 Whisper 語言碼的 CPS 範圍；只有實測過的語言。以單字計的語言不能直接套用字元數。"""
+
+
+def chars_per_second(text: str, seconds: float) -> float:
+    """每秒字元數：`normalize_for_match()` 後的字元數（不含標點、空白）÷ 秒數。
+
+    Raises:
+        ValueError: `seconds` 不是正的有限數。
+    """
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise ValueError(f"seconds must be a positive number, got {seconds}")
+    return len(normalize_for_match(text)) / seconds
+
+
+def cps_outlier(
+    text: str,
+    seconds: float,
+    language: str,
+    bounds: Mapping[str, CpsBounds] = DEFAULT_CPS_BOUNDS,
+) -> str | None:
+    """CPS 超出該語言範圍時回傳 "cps_low"／"cps_high"，否則 None。
+
+    沒有該語言的範圍、或片段短於判斷所需的最短秒數時一律 None。
+
+    Raises:
+        ValueError: `seconds` 不是正的有限數。
+    """
+    entry = bounds.get(_language_key(language))
+    cps = chars_per_second(text, seconds)
+    if entry is None:
+        return None
+    if seconds >= entry.min_seconds_low and cps < entry.min_cps:
+        return "cps_low"
+    if seconds >= entry.min_seconds_high and cps > entry.max_cps:
+        return "cps_high"
     return None

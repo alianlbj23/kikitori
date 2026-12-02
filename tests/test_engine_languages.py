@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
-from kikitori.config import Settings, SettingsStore
+from kikitori.config import Settings, SettingsStore, new_install_settings
 from kikitori.engine.io import MessageWriter
 from kikitori.engine.server import EngineServer
 from kikitori.engine.services import (
@@ -157,7 +157,7 @@ class PreviewLanguagesTest(EngineCase):
             {"source_language": "ko", "target_language": "es"},
         )["result"]
         self.assertFalse(path.exists())
-        self.assertEqual(self.services.settings_store.get(), Settings())
+        self.assertEqual(self.services.settings_store.get(), new_install_settings())
         self.assertEqual(result["languages"]["source_language"], "ko")
         self.assertEqual(result["settings"]["target_language"], "es")
         self.assertTrue(result["differs"])
@@ -601,13 +601,16 @@ class PullTranslationTest(EngineCase):
             self.request("models.pull_translation", {"model": FAKE_SLOW_PULL}),
             "download_in_progress",
         )
-        with self.assertLogs("kikitori.engine.server", "ERROR"):
+        # 取消不是錯誤：記 info（不附 traceback），事件的 code 是 cancelled
+        with self.assertLogs("kikitori.engine.server", "INFO") as logs:
             self.server.close()
+        self.assertTrue(any("cancelled" in line for line in logs.output), logs.output)
         cancelled = self.event(
             "download_progress",
             lambda d: d["model"] == FAKE_SLOW_PULL and d["state"] == "error",
         )
         self.assertIn("cancel", cancelled["error"])
+        self.assertEqual(cancelled["code"], "cancelled")
 
     def test_invalid_model_names(self) -> None:
         for params in (
@@ -644,8 +647,9 @@ class PullTranslationTest(EngineCase):
         ):
             response = self.request("models.download", {"model": FAKE_SLOW_PULL})
         self.assertIn("result", response)
-        with self.assertLogs("kikitori.engine.server", "ERROR"):
+        with self.assertLogs("kikitori.engine.server", "INFO") as logs:
             self.server.close()  # 取消還在跑的慢速下載
+        self.assertTrue(any("cancelled" in line for line in logs.output), logs.output)
 
 
 if __name__ == "__main__":

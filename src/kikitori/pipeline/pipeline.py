@@ -22,6 +22,7 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
+from kikitori.asr.filtering import chars_per_second, cps_outlier
 from kikitori.asr.types import Transcript
 from kikitori.capture.types import AudioSource
 from kikitori.pipeline.corrections import Correction, Corrections
@@ -42,7 +43,7 @@ from kikitori.pipeline.metrics import (
     SplitLevelMeter,
 )
 from kikitori.pipeline.scheduler import FinalQueue, Job, LatestSlot
-from kikitori.pipeline.stability import PartialStability
+from kikitori.pipeline.stability import PartialStability, prefill_prefix
 from kikitori.pipeline.types import (
     LogCallback,
     PipelineComponents,
@@ -164,7 +165,8 @@ class Pipeline:
         self._emit_lock = threading.Lock()
         self._last_final_id = 0
         self._partial_shown: set[int] = set()
-        self._history: deque[tuple[str, str]] = deque(
+        # 完整字幕的（原文語言, 原文, 譯文語言, 譯文）；譯文為空表示這句沒有翻譯（T3 不用它）
+        self._history: deque[tuple[str, str, str, str]] = deque(
             maxlen=max(config.context_lines, 1)
         )
 
@@ -251,6 +253,7 @@ class Pipeline:
             background_level_dbfs=background,
             final_busy=self._busy.ratio(),
             rtf=self._rtf.median(),
+            finals=self._rtf.count(),
         )
 
     @property
@@ -545,6 +548,7 @@ class Pipeline:
             decision.target,
             self._context(decision.source),
             self._config.session_info,
+            prefix=self._prefill(),
         )
         emitted = False
         try:
@@ -629,6 +633,7 @@ class Pipeline:
             logger.debug("final %d filtered: %s", job.utterance_id, reason)
             self._emit_cleared(job)
             return
+        self._observe_cps(job, transcript)
         original = self._original(transcript)
         voice = self._voice(job)
         decision = self._route(transcript.language)
@@ -640,6 +645,7 @@ class Pipeline:
                 decision.target,
                 self._context(decision.source),
                 self._config.session_info,
+                self._turns(decision.source, decision.target),
             )
             try:
                 translation = self._components.final_translator.translate(request)
@@ -657,6 +663,26 @@ class Pipeline:
             final=True,
             voice=voice,
         )
+
+    @staticmethod
+    def _observe_cps(job: Job, transcript: Transcript) -> None:
+        """完整結果的每秒字元數超出語言範圍時記 debug log（Q3），不影響字幕。
+
+        日文 vtuber_eval 上 CPS 抓到的幻覺太少、誤殺又比抓到的多（`docs/specs/asr.md`「CPS」），
+        所以不放進過濾；留下 log 才能從實際直播累積分布，日後再評估。只記長度與秒數。
+        """
+        seconds = len(job.audio) / SAMPLE_RATE
+        if seconds <= 0:
+            return
+        reason = cps_outlier(transcript.text, seconds, transcript.language)
+        if reason is not None:
+            logger.debug(
+                "final %d: %s (%.2f chars/s, %.1f s)",
+                job.utterance_id,
+                reason,
+                chars_per_second(transcript.text, seconds),
+                seconds,
+            )
 
     def _voice(self, job: Job) -> int | None:
         """影片翻譯模式的說話者標籤；關閉、口譯模式或這個 session 已經失敗過時 None。
@@ -704,14 +730,37 @@ class Pipeline:
         if self._config.context_lines == 0:
             return None
         with self._emit_lock:
-            lines = [text for _, text in self._history]
+            lines = [text for _, text, _, _ in self._history]
         return " ".join(lines) or None
 
     def _context(self, source: str) -> tuple[str, ...]:
         if self._config.context_lines == 0:
             return ()
         with self._emit_lock:
-            return tuple(text for lang, text in self._history if lang == source)
+            return tuple(text for lang, text, _, _ in self._history if lang == source)
+
+    def _turns(self, source: str, target: str) -> tuple[tuple[str, str], ...]:
+        """T3：同一個翻譯方向、有譯文的前幾句（原文, 譯文）；關閉時空的。"""
+        if not self._config.multi_turn_translation or self._config.context_lines == 0:
+            return ()
+        with self._emit_lock:
+            return tuple(
+                (text, translation)
+                for lang, text, to, translation in self._history
+                if lang == source and to == target and translation
+            )
+
+    def _prefill(self) -> str:
+        """T4：這句目前顯示的即時譯文中已穩定的前綴；關閉或還沒有穩定的部分時空字串。
+
+        只由即時 worker 呼叫（`PartialStability` 不需要鎖）。已穩定但翻錯的部分沒機會修正，
+        由完整路徑整句重翻補救。
+        """
+        if not self._config.partial_prefill:
+            return ""
+        return prefill_prefix(
+            self._stability.translation, self._stability.translation_stable
+        )
 
     def _original(self, transcript: Transcript) -> str:
         config = self._config
@@ -789,7 +838,15 @@ class Pipeline:
                 self._fast_no_speech.pop(job.utterance_id, None)
                 self._partial_shown.discard(job.utterance_id)
                 if self._config.context_lines and original:
-                    self._history.append((base_language(source_language), original))
+                    translated = translation if decision.action == "translate" else ""
+                    self._history.append(
+                        (
+                            base_language(source_language),
+                            original,
+                            decision.target,
+                            translated,
+                        )
+                    )
             elif job.utterance_id <= self._last_final_id:
                 return False
             else:

@@ -60,6 +60,9 @@ body {
   transition: opacity 120ms;
   color: #fff;
   font-size: 12px;
+  /* A plate behind 「拖曳移動」, not just a 1 px shadow: readable over any video (X-18). */
+  background: rgb(16 22 44 / 0.55);
+  border-radius: 6px 6px 0 0;
 }
 
 .frame.is-interactive:hover .handle,
@@ -403,6 +406,17 @@ body {
 
 .frame.is-history .lines {
   display: none;
+}
+
+/* The status line sits top-left, away from the pause badge (top-right). */
+.status-line {
+  right: auto;
+  left: 10px;
+  max-width: calc(100% - 20px);
+}
+
+.status-line[data-status="interrupted"] {
+  background: rgb(150 30 50 / 0.9);
 }
 
 .badge[hidden],

@@ -18,6 +18,9 @@ function model(id: string, over: Partial<AsrModel> = {}): AsrModel {
     vram_int8_mb: null,
     recommended_for: [],
     disk_bytes: 490_000_000,
+    speed: null,
+    fit: null,
+    fit_as_fast: null,
     ...over,
   };
 }

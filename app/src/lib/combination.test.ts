@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   Latest,
   NVIDIA_EULA_URL,
+  TRANSLATION_LICENSE_URLS,
+  canOpenTranslationLicense,
   afterGpuRuntimeInstalled,
   canOpenLicenseUrl,
   canSave,
@@ -71,16 +73,38 @@ describe("canOpenLicenseUrl", () => {
   });
 });
 
+describe("canOpenTranslationLicense", () => {
+  it("opens only the presets' license pages", () => {
+    expect(canOpenTranslationLicense("https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE")).toBe(true);
+    expect(canOpenTranslationLicense("https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE#x")).toBe(false);
+    expect(canOpenTranslationLicense("https://example.com/")).toBe(false);
+    expect(canOpenTranslationLicense(null)).toBe(false);
+  });
+});
+
 describe("opener permission", () => {
-  it("is scoped to exactly the URLs the UI opens (NVIDIA EULA, Ollama download page)", async () => {
+  it("is scoped to exactly the URLs the UI opens (NVIDIA EULA, Ollama download page, macOS privacy panes)", async () => {
     const capability = (await import("../../src-tauri/capabilities/main.json")).default as {
       permissions: Array<string | { identifier: string; allow?: Array<{ url?: string }> }>;
     };
     const opener = capability.permissions.filter(
       (p) => (typeof p === "string" ? p : p.identifier).startsWith("opener:"),
     );
+    // The macOS privacy panes (docs/specs/capture.md); the scope is a glob, so `[?]` matches a literal "?".
+    const pane = (name: string) => `x-apple.systempreferences:com.apple.preference.security[?]Privacy_${name}`;
     expect(opener).toEqual([
-      { identifier: "opener:allow-open-url", allow: [{ url: NVIDIA_EULA_URL }, { url: OLLAMA_DOWNLOAD_URL }] },
+      {
+        identifier: "opener:allow-open-url",
+        allow: [
+          { url: NVIDIA_EULA_URL },
+          { url: OLLAMA_DOWNLOAD_URL },
+          { url: pane("Microphone") },
+          { url: pane("ScreenCapture") },
+          { url: pane("LocalNetwork") },
+          // The translation presets' license pages (M9), and nothing else.
+          ...TRANSLATION_LICENSE_URLS.map((url) => ({ url })),
+        ],
+      },
     ]);
   });
 });

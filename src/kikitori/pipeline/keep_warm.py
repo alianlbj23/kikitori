@@ -2,8 +2,9 @@
 
 位於 pipeline 層的背景工作：`factory.attach_keep_warm()` 建立它並把兩個翻譯器包成
 `ActivityTranslator`（每次翻譯都算活動），`Pipeline.start()` 啟動、pipeline 以任何方式
-結束時停止。為什麼需要：Ollama 預設閒置 5 分鐘就卸載模型，而 OpenAI 相容端點不能指定
-`keep_alive`；影片長時間沒有對白之後，下一句的即時翻譯會因為模型重新載入而逾時。
+結束時停止。為什麼需要：Ollama 預設閒置 5 分鐘就卸載模型；影片長時間沒有對白之後，下一句的即時翻譯
+會因為模型重新載入而逾時。新版 Ollama 由翻譯請求帶的 `keep_alive`（`factory.LOCAL_KEEP_ALIVE`）
+保留模型，這裡是給不認得該欄位的舊版 Ollama 的後備。
 
 本模組不知道翻譯細節，只呼叫注入的 `ping`；時間與等待也都可注入，測試不必真的睡。
 """

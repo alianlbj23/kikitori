@@ -9,7 +9,7 @@
 
 ## 前提假設
 
-1. 硬體偵測只用標準庫與 `ctypes`（不加 psutil）；GPU 只偵測 NVIDIA（CTranslate2 只支援 CUDA）。Apple Silicon 只判斷是否為 M 系列，ASR 一律 CPU（CTranslate2 在 macOS 沒有 GPU 後端）。
+1. 硬體偵測只用標準庫與 `ctypes`（不加 psutil）；GPU 只偵測 NVIDIA（CTranslate2 只支援 CUDA）。Apple Silicon 只判斷是否為 M 系列，ASR 推薦一律 CPU（CTranslate2 4.9 的 Apple Metal 後端是實驗性的、未在實機量測；使用者可手動選 `mps`，見「組合驗證」與 `asr.md`「Apple Metal」）。
 2. 翻譯 LLM 由使用者自行安裝在 OpenAI 相容伺服器（預設本機 Ollama）；伺服器在本機時，LLM 與 ASR 共用同一張 GPU 的 VRAM。
 3. cuBLAS 12 不隨安裝檔散布；由使用者在 UI 按鈕觸發下載（見「GPU 執行環境」）。
 4. 推薦只是預設值，使用者可在設定頁覆寫；覆寫的組合由 `validate_combination()` 回報錯誤與警告，是否阻擋由 UI 決定。
@@ -38,6 +38,7 @@
 | `recommend.py` | 推薦與覆寫驗證（純函式） | `recommend()`、`validate_combination()`、`cpu_threads_per_model()` |
 | `gpu_runtime.py` | cuBLAS wheel 下載安裝 | `install_gpu_runtime()`、`gpu_runtime_status()`、`installed_runtime_dir()`、`GpuRuntimeError` |
 | `overview.py` | `models.list` 的總覽 | `models_overview()` |
+| `speed.py` | 被動速度校正（見「效能告知與速度校正」） | `SpeedSampler`、`SpeedStore`、`SpeedRecord`、`speed_fit()`、`model_speed()`、`speed_path_for()` |
 | `__init__.py` | 對外匯出 | `hardware_report()`（`hardware.detect` 的完整結果） |
 
 ```python
@@ -67,6 +68,7 @@ def hardware_report(*, base_url=..., api_key_env=..., cuda_library_dirs=(), allo
 | OS 版本 | `platform.release()`／`version()` | `/etc/os-release` 的 `PRETTY_NAME` + 核心版本 | `platform.mac_ver()` |
 | CPU 型號 | 登錄檔 `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\ProcessorNameString` | `/proc/cpuinfo` 的 `model name`（ARM：`Model`／`Hardware`） | `sysctlbyname("machdep.cpu.brand_string")` |
 | 實體核心 | `GetLogicalProcessorInformationEx(RelationProcessorCore)` 的筆數 | `/proc/cpuinfo` 不重複的 (physical id, core id)；沒有時用 `/sys/devices/system/cpu/cpu*/topology` | `hw.physicalcpu` |
+| 效能核（`performance_cores`） | — | — | `hw.perflevel0.physicalcpu`（Apple Silicon；Intel Mac、舊系統沒有，0 或大於實體核心時當作沒有） |
 | 邏輯核心 | `os.cpu_count()` | 同左 | `hw.logicalcpu` |
 | RAM 總量／可用 | `GlobalMemoryStatusEx` | `/proc/meminfo` 的 `MemTotal`／`MemAvailable` | `hw.memsize`；可用＝`vm_stat` 的 (free + inactive + speculative) × page size（timeout 3 s） |
 | NVIDIA GPU | `nvidia-smi`（PATH → `%SystemRoot%\System32` → `%ProgramFiles%\NVIDIA Corporation\NVSMI`） | `nvidia-smi`（PATH → `/usr/bin`） | 不偵測 |
@@ -137,7 +139,10 @@ def hardware_report(*, base_url=..., api_key_env=..., cuda_library_dirs=(), allo
 | `nvidia_lt4gb` | VRAM < 3584 | `base` cuda int8_float16 | `small` cuda int8_float16 |
 | `cpu` | 無可用 GPU，RAM ≥ 15 GiB 且實體核心 > 4 | `base` cpu int8 | `small` cpu int8 |
 | `cpu_low` | 無可用 GPU，RAM < 15 GiB、核心 ≤ 4 或 RAM 未知 | `tiny` cpu int8 | `base` cpu int8 |
-| `apple_silicon` | macOS Apple Silicon | `base` cpu int8 | `small` cpu int8（未實測） |
+| `apple_silicon` | macOS Apple Silicon，統一記憶體 ≥ 15 GiB | `base` cpu int8 | `small` cpu int8（未實測） |
+| `apple_silicon`（記憶體少） | macOS Apple Silicon，統一記憶體 < 15 GiB（8 GB 機種；原因 `apple_low_memory`） | `tiny` cpu int8 | `base` cpu int8 |
+
+- CPU 等級的執行緒（`cpu_threads_per_model()`）：（效能核數，沒有時實體核心數）÷ 2，最少 1、最多 8；Apple Silicon 只算效能核（見「效能告知與速度校正」）。
 
 - compute capability 6.1（Pascal）時 GPU 等級的精度一律 `int8`。
 - ASR 需要的 VRAM（`asr_vram_need_mb()`：registry 數值，fp16 用 `approx_gpu_vram_mb`、int8 類用 `approx_gpu_vram_int8_mb`，
@@ -224,8 +229,8 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 
 | 類別 | 檢查 |
 |---|---|
-| errors | 不是物件；未知的 ASR id；`device` 不是 auto／cpu／cuda；`compute_type` 不是 CTranslate2 認得的值；`cpu_threads` 不是 0–256 整數；選 cuda 但沒有 NVIDIA GPU、GPU 不支援（平台、驅動、compute capability）或缺 cuBLAS；翻譯模型名稱不是 1–200 字的可列印字串 |
-| warnings | `auto` 時 GPU 不可用而會用 CPU；CPU 上用 float16 等 CPU 不支援的精度（CTranslate2 會自動轉型）；compute capability < 7.0 用 float16／int8_float16；CPU 上用 medium 以上；ASR 模型未下載；即時模型比完整模型大；兩條路徑都是 no_speech 不可用的模型；ASR + 翻譯合計超過「VRAM − 1024」；CPU 上 ASR 超過一半 RAM；翻譯模型不在伺服器上；非商用授權；地區限制（`allow_restricted=False`）；本機伺服器上即時與完整翻譯用不同模型（換模型 1.5–18 s） |
+| errors | 不是物件；未知的 ASR id；`device` 不是 auto／cpu／cuda／mps；選 mps 但不是 Apple Silicon；`compute_type` 不是 CTranslate2 認得的值；`cpu_threads` 不是 0–256 整數；選 cuda 但沒有 NVIDIA GPU、GPU 不支援（平台、驅動、compute capability）或缺 cuBLAS；翻譯模型名稱不是 1–200 字的可列印字串 |
+| warnings | 選 mps（Apple Silicon 上：實驗性、失敗退回 CPU；int8 系列精度會以 float16 執行）；`auto` 時 GPU 不可用而會用 CPU；CPU 上用 float16 等 CPU 不支援的精度（CTranslate2 會自動轉型）；compute capability < 7.0 用 float16／int8_float16；CPU 上用 medium 以上；ASR 模型未下載；即時模型比完整模型大；兩條路徑都是 no_speech 不可用的模型；ASR + 翻譯合計超過「VRAM − 1024」；CPU 上 ASR 超過一半 RAM；翻譯模型不在伺服器上；非商用授權；地區限制（`allow_restricted=False`）；本機伺服器上即時與完整翻譯用不同模型（換模型 1.5–18 s） |
 
 ## 訊息碼
 
@@ -258,6 +263,7 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | `asr_large_v3_remote_translation` | `final_model` str | Translation does not run on this computer, so final subtitles use {final_model} (similar quality, reliable no_speech, about 0.33 s per sentence) | 翻譯不在這張卡上（遠端伺服器或不需要翻譯）：8 GB 以上等級兩條路徑都用 float16（Milestone 16 起本機翻譯時完整路徑也是 large-v3，只是可能用 int8_float16） |
 | `asr_apple_silicon` | `fast_model` str, `final_model` str | Apple Silicon: speech recognition runs on the CPU on macOS; {fast_model} for live subtitles, {final_model} for final subtitles | Apple Silicon：ASR 在 CPU |
 | `asr_apple_silicon_untested` | — | Apple Silicon latency has not been measured yet; using the same models as a CPU with 16 GB of RAM or more | Apple Silicon 延遲未實測，比照 CPU ≥ 16 GB |
+| `apple_low_memory` | `ram_gb` float | {ram_gb:.1f} GB of unified memory is less than 16 GB: lighter speech recognition models leave room for the system and video playback | Apple Silicon 統一記憶體 < 16 GB（8 GB 機種）：即時 tiny、完整 base（等級仍回報 `apple_silicon`）；出現時不附 `asr_apple_silicon_untested` |
 | `asr_cpu` | `fast_model` str, `final_model` str | Speech recognition runs on the CPU (16 GB of RAM or more): {fast_model} for live subtitles, {final_model} for final subtitles | 沒有可用 GPU、RAM ≥ 16 GB：CPU 等級 |
 | `asr_cpu_large_models_slow` | — | medium and larger models need 3.6 s or more per sentence on a CPU, too slow for live subtitles | medium 以上在 CPU 太慢 |
 | `asr_cpu_low` | `fast_model` str, `final_model` str | Lightweight models keep latency and memory low: {fast_model} for live subtitles, {final_model} for final subtitles | 低階 CPU 等級的模型（前面另有 `cpu_low_ram`／`cpu_few_cores`／`cpu_info_incomplete` 說明原因） |
@@ -301,6 +307,7 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | `translation_server_unreachable` | `base_url` str | Cannot connect to the translation server {base_url} (is Ollama running?); installed models cannot be checked | 連不上翻譯伺服器（Ollama 沒開？） |
 | `translation_model_list_unavailable` | `error` str | Cannot get the translation server's model list: {error} | 伺服器有回應但拿不到模型清單（`error` 為英文診斷） |
 | `low_ram_for_translation` | — | Less than 8 GB of RAM: running the translation model and speech recognition together may not fit | RAM < 8 GB，翻譯模型與 ASR 可能放不下 |
+| `apple_low_memory_translation` | — | Translating on this Mac too may run out of memory while a video plays; letting another computer translate (compute host or translation server) or showing originals only is lighter | Apple Silicon < 16 GB 且推薦本機翻譯時的警告（照推 qwen3.5:4b，不自動關翻譯） |
 | `translation_model_not_installed` | `model` str | The recommended translation model {model} is not installed yet | 推薦的翻譯模型還沒裝（Ollama 可用 `models.pull_translation` 下載） |
 | `translation_model_exceeds_budget` | `model` str, `model_gb` float, `budget_gb` float | {model} needs about {model_gb:.1f} GB, more than the {budget_gb:.1f} GB available; Ollama will run part of it on the CPU, which is slower | 模型權重大於可用 VRAM，Ollama 會部分用 CPU |
 | `translation_unsupported` | `source_language` str, `target_language` str | No recommended translation model supports {source_language} -> {target_language} | 這個 VRAM 等級沒有推薦模型支援這個語言組合（`translation_status=unsupported`）；`source_language` 可能是 "auto" |
@@ -312,10 +319,11 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | `combination_not_object` | — | The model combination must be an object | `models.validate` 的組合不是物件 |
 | `asr_path_not_object` | `path` str | {path} must be an object | `fast_asr`／`final_asr` 不是物件 |
 | `asr_model_unknown` | `path` str, `model` str, `available` str | {path}: unknown speech recognition model {model} (available: {available}) | 未知的 ASR 模型（`available` 為逗號分隔的 id） |
-| `asr_device_invalid` | `path` str | {path}: device must be auto, cpu or cuda | `device` 不是 auto／cpu／cuda |
+| `asr_device_invalid` | `path` str | {path}: device must be auto, cpu, cuda or mps | `device` 不是 auto／cpu／cuda／mps |
 | `asr_compute_type_not_string` | `path` str | {path}: compute_type must be a string or null | `compute_type` 不是字串或 null |
 | `asr_cpu_threads_invalid` | `path` str | {path}: cpu_threads must be an integer from 0 to 256 | `cpu_threads` 不是 0–256 的整數 |
 | `asr_cuda_no_gpu` | `path` str | {path}: CUDA is selected but no NVIDIA GPU was found | 選了 CUDA 但沒有 NVIDIA GPU |
+| `asr_mps_not_apple_silicon` | `path` str | {path}: Apple Metal (mps) is selected but this computer is not a Mac with Apple Silicon | 選了 mps 但不是 Apple Silicon（R1，2026-12） |
 | `asr_cuda_platform_unsupported` | `path` str | {path}: CUDA is selected but CTranslate2 has no CUDA build for this platform (Windows and Linux x86-64 only) | 選了 CUDA 但平台不支援（同 `cuda_platform_unsupported` 加 `path`） |
 | `asr_cuda_driver_too_old` | `path` str, `driver_version` str, `min_driver` int | {path}: CUDA is selected but NVIDIA driver {driver_version} is too old (CUDA 12 needs {min_driver} or newer) | 選了 CUDA 但驅動太舊 |
 | `asr_cuda_compute_capability_unknown` | `path` str | {path}: CUDA is selected but the GPU's compute capability is unknown (the driver may be too old) | 選了 CUDA 但讀不到 compute capability |
@@ -329,6 +337,8 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | code | params | English（`message`） | 意義 |
 |---|---|---|---|
 | `asr_auto_uses_cpu` | `path` str | {path}: auto will use the CPU (the GPU cannot run speech recognition now) | `device=auto` 時實際會用 CPU |
+| `asr_mps_experimental` | `path` str | {path}: Apple Metal (mps) is experimental and has not been measured on a Mac yet; if it fails, speech recognition uses the CPU | 選了 mps（Apple Silicon 上）：實驗性、失敗時退回 CPU |
+| `asr_mps_compute_type_fallback` | `path` str, `compute_type` str | {path}: Apple Metal runs {compute_type} as float16 (int8 is slower on current Apple GPUs) | mps 上選了 int8 系列精度，CTranslate2 改用 float16 |
 | `asr_compute_type_cpu_fallback` | `path` str, `compute_type` str | {path}: the CPU does not support {compute_type}; CTranslate2 will use another type (usually float32, slower) | CPU 不支援這個精度，CTranslate2 自動改用其他精度 |
 | `asr_compute_type_gpu_fallback` | `path` str, `compute_type` str, `compute_capability` str | {path}: compute capability {compute_capability} does not support {compute_type}; CTranslate2 will use float32 or int8_float32 (slower, more VRAM) | GPU 不支援這個精度（compute capability < 7.0） |
 | `asr_model_slow_on_cpu` | `path` str, `model` str | {path}: {model} needs 3.6 s or more per sentence on a CPU; subtitles will lag noticeably | medium 以上在 CPU 每句 3.6 s 以上 |
@@ -480,7 +490,9 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 {
   "asr": [{"id": "small", "size_bytes": 487…, "downloaded": true, "license": "MIT", "speed_tier": "medium",
            "no_speech_reliable": true, "cpu_ram_mb": 950, "vram_mb": 1000, "vram_int8_mb": 650,
-           "recommended_for": ["fast"]}, …],
+           "recommended_for": ["fast"],
+           "speed": {"measured": false, "device": "cpu", "compute_type": "int8", "speed_fit": null, "rtf": null,
+                     "final_busy": null, "sessions": 0, "measured_at": null, "estimated_cpu_latency_ms": 1360}}, …],
   "gpu_runtime": {"id": "gpu-runtime", "supported": true, "installed": true, "package": "nvidia-cublas-cu12",
                   "version": "12.8.4.1", "path": "…", "download_bytes": 567544208, "installed_bytes": 788443006,
                   "license": "NVIDIA CUDA Toolkit End User License Agreement", "license_url": "https://docs.nvidia.com/cuda/eula/index.html",
@@ -494,12 +506,16 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 }
 ```
 
+`asr[*].speed` 由引擎（`HardwareService.models_list`）加上：這台實際跑過的速度，見「效能告知與速度校正」。
+`asr[*].fit`／`fit_as_fast`（v0.5 WP3）：只看記憶體的 `ok`／`tight`／`over`，與運算主機 `HostInfo` 同一套公式（`remote/capacity.py` 的
+`combined_need_mb`＋`available_mb`＋`fit_for`：這個模型當完整／即時模型、搭配目前設定的另一路；CUDA 扣掉同卡上的本機翻譯模型）；
+不在 registry 的模型或不知道可用量時 null。介面的「記憶體夠／吃緊／不夠」標籤用它，與速度標籤分開。
 `translation.models` 為 translate 預設組與伺服器上已安裝模型的聯集；`installed` 在伺服器連不上時為 null；不認得的模型 `known=false`、授權欄位為 null。
 `label` 是模型名稱（不含任何語言的說明）；`models.pull_translation` 完成後引擎清掉偵測快取，下一次 `models.list` 的 `installed` 就會是 true。
 
 ## 引擎整合（Milestone 6 已接線，協定細節見 `pipeline-engine.md`）
 
-- `hardware.detect` → `detect(base_url=s.translation.base_url, api_key_env=s.translation.api_key_env, cuda_library_dirs=s.asr.cuda_library_dirs)` + `recommend(info, allow_restricted=s.translation.allow_restricted)`，與 `hardware_report()` 相同的 `{"hardware": HardwareInfo.to_dict(), "recommendation": ModelCombination.to_dict()}`（拆開呼叫是為了快取 `HardwareInfo` 給下面三個方法重用）；`hardware` 保留舊欄位 `cpu_count`、`ram_bytes`、`gpus`、`apple_silicon`、`os`、`os_version`、`machine`。在引擎的背景工作執行緒上執行，不佔用讀 stdin 的執行緒。
+- `hardware.detect` → `detect(base_url=s.translation.base_url, api_key_env=s.translation.api_key_env, cuda_library_dirs=s.asr.cuda_library_dirs)` + `recommend(info, allow_restricted=s.translation.allow_restricted)`，與 `hardware_report()` 相同的 `{"hardware": HardwareInfo.to_dict(), "recommendation": ModelCombination.to_dict()}`（拆開呼叫是為了快取 `HardwareInfo` 給下面三個方法重用）；`hardware` 保留舊欄位 `cpu_count`、`ram_bytes`、`gpus`、`apple_silicon`、`os`、`os_version`、`machine`；v0.5 起另有頂層 `speed`（這台的實測速度清單）與 `hardware.cpu.performance_cores`。在引擎的背景工作執行緒上執行，不佔用讀 stdin 的執行緒。
 - `models.list` → `models_overview(info, recommend(info))`，另保留第一版的 `translation.base_url／installed／error／presets`。
 - `models.download {"model": "gpu-runtime", "accept_license": true}`（`GPU_RUNTIME_ID`）→ `install_gpu_runtime(progress=..., cancel=...)`，進度用同一個 `download_progress` 事件（`model = "gpu-runtime"`）。沒有 `accept_license: true` 時回 `license_not_accepted`（訊息含 EULA 網址）；`engine.shutdown` 時取消。
 - 推薦一律帶語言：`HardwareService.recommendation(settings)` → `recommend(info, allow_restricted=…, languages=language_selection(settings))`，
@@ -562,6 +578,166 @@ cuBLAS 安裝前同一台機器得到 `tier: "cpu"`（base／small CPU int8、�
 
 GPU 執行環境實裝：下載 567,544,208 bytes 約 60 s、SHA-256 相符，解出 `cublas64_12.dll`、`cublasLt64_12.dll`、`License.txt`；之後 `load_transcriber("small", device="cuda", compute_type="float16", cuda_library_dirs=info.cublas.library_dirs)` 2.1 s 載入（含暖機），2 s 噪音辨識 0.10 s。
 
+## 效能告知與速度校正（v0.5，所有平台；macOS 主動告知）
+
+> 2026-12-02（WP5）。使用者要求「Mac 要跟其他版本一樣，但效能評估要先告知使用者」。修訂後的決策：**不做主動測速**（沒有 `hardware.speed_probe`），改用每場 session 實際的 `rtf`／`final_busy` 被動校正；**沒有實測就不說「順暢」**，只說記憶體夠不夠；registry 的 CPU 延遲只能當「估計」顯示。介面（第一次卡片、模型頁、開始前確認、負荷區塊的一行連結）由主線 WP3 依本節實作。
+
+### 原則
+
+1. **速度只認實測**：這台電腦跑過的 session 才算數（`hardware/speed.py`）。沒量過的組合 `speed.measured = false`、`speed_fit = null`，介面不得顯示「順暢」「跑得動（速度）」之類的正面速度判斷，只顯示記憶體判斷（`fit`、`cpu_ram_mb`）。
+2. **估計要標示**：`estimated_cpu_latency_ms`（registry 的 `approx_cpu_latency_ms`，Ryzen 7 5700X、CPU int8、8 執行緒的每次呼叫延遲中位數）只在裝置是 CPU 時有值；顯示時一律加「估計」，只能用來說「可能很慢」，不能用來說「順暢」。
+3. **使用者選擇優先**：速度判斷只提醒與確認，不擋（與 compute-capacity「八」一致）。
+4. **所有平台同一套**：Windows／Linux 的 CPU 與 CUDA 也記錄；macOS（`apple_silicon`）只是第一次啟動時主動跳出卡片。
+
+### 被動校正：資料怎麼來
+
+- **量什麼**：完整辨識路徑的 `rtf`（最近 10 句「計算秒數 ÷ 音訊秒數」的中位數）與 `final_busy`（最近 30 秒的忙碌比例），也就是負荷圖用的同一份 metrics（compute-capacity「一」）。量的是「與即時路徑同時跑」的實際狀況；即時路徑每次呼叫的延遲沒有量，所以**即時模型一律當「還沒測過」**：介面判斷即時模型時不得拿它當完整模型的紀錄（`app/src/lib/perf.ts` 的 `fastPathSpeed`；只留 CPU 估計值並標「估計」），開始前確認也只看完整模型。
+- **怎麼取樣**：`MetricsReporter` 每送一次 metrics，就把同一份 `PipelineMetrics` 交給 `SpeedRecorder.observe()`（`engine/events.py`）。一場結束時（`idle`／`error` 狀態送出前、metrics 停止之後）`SpeedRecorder.save()`：
+  - 有完整辨識資料的 metrics 少於 `MIN_SAMPLES = 30` 個（約 30 秒）、完成的完整辨識少於 `MIN_FINALS = 5` 句（`PipelineMetrics.finals`，整場累計；只說了一兩句時 rtf 只是那一兩句、忙碌度幾乎是 0，會把太慢的模型量成順暢），或從沒有 `rtf`：這場不算（記 info）。
+  - 這場的代表值：`rtf` 取最後一次回報（本身已是中位數）；`final_busy` 取整場的 90 百分位（說話稀疏的時段不拉低，也不取偶發尖峰）。
+- **誰會記**：本機 session（`EngineServer`）與這台替別台跑的 session（`RemoteServer`，GUI 與無介面主機都是）。A 用遠端運算時不記（A 這台沒有辨識；那是 B 的速度，記在 B）。只記實際載入的 Whisper：transcriber 沒有 `device`／`compute_type`（`KIKITORI_ENGINE_FAKE` 的假元件）時不記，假速度不會寫進使用者的設定資料夾。
+- **鍵**：（完整辨識模型 id, 實際裝置 `cpu`／`cuda`, 實際精度）。`asr.device = auto` 時用實際載入的裝置。
+- **合併**：每個鍵保留最近 `RECENT_SESSIONS = 5` 場，回報它們的中位數；完整路徑實際的執行緒數（`cpu_threads`：設定值，自動時是 `auto_cpu_threads()` 算出的值；CUDA 時 null）變了就從這場重新累積（`sessions` 也從 1 算起）。寫檔在 store 的鎖內；GUI 與無介面主機同時記錄同一個資料夾時以最後寫入的為準。
+- **存哪**：設定資料夾的 `speed.json`（與 `settings.json` 同一層，`speed_path_for()`），`write_json_atomic` 寫入。讀不到、不是 JSON、版本不是 1：整份忽略（記 warning），下次覆寫；個別不合格的紀錄逐筆丟掉。存不進去只記 warning（速度校正是輔助；error 會變成介面上的錯誤提醒），這次執行期間仍回報新值；`save()` 本身失敗、observer 出錯也一樣只記 warning。不含任何字幕內容或路徑以外的個資。
+
+```jsonc
+// speed.json
+{"version": 1, "records": [
+  {"model": "small", "device": "cpu", "compute_type": "int8",
+   "cpu_threads": 2,             // 完整路徑實際的執行緒數（自動時算出的值；CUDA 為 null）
+   "fast_model": "base",         // 最近一場同時跑的即時模型（只供參考）
+   "rtf": 0.31, "final_busy": 0.42,   // 最近幾場的中位數
+   "sessions": 3,                // 這個執行緒數下量過幾場
+   "measured_at": "2026-12-02T08:00:00+00:00",
+   "recent": [[0.30, 0.40], [0.35, 0.50], [0.31, 0.42]]}   // 最多 5 場，舊的在前
+]}
+```
+
+### 速度等級 `speed_fit`
+
+取兩者較差的（門檻與 `app/src/lib/load.ts` 的負荷等級一致）：
+
+| 等級 | 條件 | 介面用語（建議） |
+|---|---|---|
+| `ok` | `rtf < 0.7` 且 `final_busy < 0.7` | 順暢（實測） |
+| `tight` | `rtf ≥ 0.7` 或 `final_busy ≥ 0.7` | 可能跟不上（實測） |
+| `over` | `rtf ≥ 1.0` 或 `final_busy ≥ 0.9` | 跟不上（實測） |
+| `null` | 沒有實測 | 不顯示速度判斷，只顯示記憶體判斷 |
+
+### 協定欄位（只增不改；舊介面忽略未知欄位）
+
+- **`models.list`**：`asr[*].speed`（`model_speed()`）。查詢用這台**會用**的裝置（`asr.device`，`auto` 依推薦）與完整路徑精度（`asr.final_compute_type`，null 用預設）：
+
+  ```jsonc
+  "speed": {
+    "measured": false,                 // true＝這台跑過這個（模型, 裝置, 精度）
+    "device": "cpu", "compute_type": "int8",
+    "speed_fit": null,                 // ok／tight／over；measured=false 時一定是 null
+    "rtf": null, "final_busy": null,   // measured=false 時一定是 null
+    "sessions": 0, "measured_at": null,
+    "estimated_cpu_latency_ms": 1360   // 只有 CPU；CUDA 或不認得的模型為 null。顯示要標「估計」
+  }
+  ```
+- **`hardware.detect`**：頂層新增 `speed: [SpeedRecord.to_dict()…]`（`speed.json` 的全部紀錄，形狀同上方檔案的 `records`），給模型頁「這台電腦的實測速度」與第一次卡片用。`hardware.cpu` 新增 `performance_cores`（Apple Silicon 的效能核數，其他 null，見下）。
+- **`HostInfo.models[*].speed`**（compute-capacity「二」）：同 `models.list` 的形狀，是 **B** 的實測（B 會用的裝置與精度）。`fit`／`fit_as_fast` 仍然只看記憶體。A 端（`remote/protocol.py` 的 `_host_speed`，TS 端由 WP3 在 `remote.ts` 補）逐欄驗證：`measured` 布林、`device` cpu／cuda、`compute_type` 格式、`measured=true` 時 `speed_fit` 是三者之一且 `rtf` 0–1000、`final_busy` 0–1、`measured_at` ≤ 64 字可列印；`measured=false` 卻帶了速度或數字時不採信；`sessions` 0–1,000,000；`estimated_cpu_latency_ms` 0–600,000 或 null。不合格只丟那個模型的 `speed`（記 warning），不影響其他欄位；舊版 B 沒有 `speed` → null（介面當「尚未實測」）。
+- **registry**：`ModelSpec.approx_cpu_latency_ms`：tiny 230、base 475、small 1360、medium 3590、large-v3-turbo 5155、large-v3 6310（`experiments/asr_benchmark` 即時與完整兩種解碼的平均）。
+
+### 何時更新
+
+- 一場 session 結束（`status idle／error`）時寫入；之後的 `models.list`、`hardware.detect`、`remote.host_info` 就看得到。介面在 session 結束後若停在模型頁，重新取一次 `models.list` 即可刷新標籤。
+- 第一次啟動一定是「尚未實測」：第一次卡片只能依記憶體與等級下結論（見下）。
+
+### Apple Silicon 的推薦（本次一併修改）
+
+- 統一記憶體 < 15 GiB（標稱 8 GB）：即時 `tiny`、完整 `base`（等級仍回報 `apple_silicon`），原因 `apple_low_memory`；翻譯照推 qwen3.5:4b（不偷偷關翻譯），但本機翻譯時加警告 `apple_low_memory_translation`（建議交給另一台電腦或只顯示原文）。≥ 15 GiB 不變（base／small＋依預算的翻譯模型，16 GB 時 qwen3.5:9b）。
+- CPU 執行緒：`cpu_threads_per_model()` 在有 `performance_cores`（`sysctl hw.perflevel0.physicalcpu`）時只算效能核（M1／M2 的 4P＋4E → 每個模型 2 執行緒；M2 Pro 8P → 4）；讀不到或值不合理（0、大於實體核心）時退回原本的實體核心算法。確切分配待 Mac 實機基準修正。
+
+### 介面（給主線 WP3；本 WP 不改 `app/src`）
+
+**標籤規則（模型選單、模型頁、運算主機的模型選單共用）**
+
+| `speed.measured` | `speed_fit` | 顯示 |
+|---|---|---|
+| true | ok | 「順暢（實測）」 |
+| true | tight | 「可能跟不上（實測）」 |
+| true | over | 「太慢（實測）」＋選中時一行原因 |
+| false | null | 只顯示記憶體：`fit` ok／tight／over →「記憶體夠」「記憶體吃緊」「記憶體不夠」；CPU 時可加小字「估計每句約 {sec} 秒」（必須有「估計」二字）；另加「還沒測過」 |
+
+WP3 實作（`app/src/lib/perf.ts`）：模型頁的表格與運算主機「還沒下載的模型」用上表；**選單**（運算主機的辨識模型）只標
+「建議」與問題「⚠ 可能吃緊」「⚠ 超出負荷」（記憶體 `fit` 或完整模型的實測速度），沒問題的模型不加字（M13）。
+首次卡片多一種結論：推薦的完整模型實測 `tight` →「可以用，但會慢一點」。開始前確認只看**實測**太慢的**完整**模型（即時模型
+沒有自己的紀錄，當「還沒測過」），估計值不跳確認（只在模型頁標「估計」）。模型頁表格中只當即時模型用的那一列也顯示「還沒測過」。
+
+- 「建議」標籤照舊（`recommended_for`）；記憶體與速度是兩個獨立標籤，不合併成一個「跑得動」。
+
+**① 第一次啟動卡片**（`is_new` 且 `hardware.apple_silicon`；在 `settings.apply_recommendation` **之前**，不是會自己消失的提醒）
+
+- 一句結論（依序判斷，取第一個成立的）：
+  1. 推薦組合含 `apple_low_memory`，或推薦的完整模型已實測 `over` → **「建議搭配另一台電腦」**
+  2. 推薦的完整模型已實測 `ok`（重裝時 `speed.json` 還在）→ **「可以順暢使用」**
+  3. 其他（包括第一次、尚未實測）→ **「記憶體足夠；速度會在第一次使用後確認」**（只講記憶體，不說「可以用」或順暢）
+- 一顆主要按鈕：**「使用建議組合」**（＝`settings.apply_recommendation {"only_if_new": true}`；8 GB 時就是輕量組合）。次要的文字連結：「怎麼搭配另一台電腦」（跳設定頁「多台電腦一起用」並展開）。
+- 「詳細」（`<details>`，預設收合）：晶片與記憶體（`cpu.model`、`performance_cores`、`memory.total_bytes`）、建議組合的模型代號、每個模型的記憶體／速度標籤、「辨識在 Mac 上只用處理器；翻譯（Ollama）用 Mac 的 GPU」。
+- 記住：`ui.performance_notice_seen = <app 版本>`（`settings.ui` 不透明物件）；Mac 的「關於」頁與卡片都標「Preview：尚未在實機驗證」，附「複製診斷資訊」。
+
+**② 模型頁**：「這台電腦」區塊下方「實測速度」：列出 `hardware.detect.speed`（模型・裝置・精度・順暢／可能跟不上／跟不上・N 場・日期）；沒有紀錄時一句「還沒有實測：開始一次字幕後，這裡會顯示實際速度」。模型選單用上方標籤規則。
+
+**③ 開始前確認**（按「開始」、本機模式時）：下列任一成立就跳確認對話框，否則直接開始。
+- 完整模型 `speed.measured && speed_fit == "over"`；或
+- 裝置是 CPU、尚未實測，且估計值偏慢：即時模型 `estimated_cpu_latency_ms > 700` 或完整模型 `> 2000`（文案要寫「估計」）。
+- 按鈕：「仍要開始」（主要）、「改用建議組合」；勾選「這個組合不要再問」記在 `ui.performance_confirmed_combo`（組合雜湊），組合改了再問。
+
+**④ 執行中**：不另外跳提醒。負荷區塊在等級 `over` 持續 60 秒時，下方多一行連結「跟不上？看看怎麼改善」→ 模型頁（每場最多出現一次；停止後消失）。
+
+**⑤ 權限被拒（macOS）**：錯誤碼 `screen_recording_permission_denied`／`microphone_permission_denied`（`capture.md`「權限被拒」）各自一句說明＋按鈕「打開系統設定」（`opener` 開 `MACOS_PRIVACY_SETTINGS_URLS` 對應的網址，只有 `engine.info.platform == "macos"` 時顯示按鈕）。
+
+### locale 字串（WP3 實作；zh-TW＋en，其他 11 種語言先放英文）
+
+| key | zh-TW | en |
+|---|---|---|
+| `perf.card.title` | 這台 Mac 的效能 | Performance on this Mac |
+| `perf.verdict.smooth` | 可以順暢使用 | Runs smoothly |
+| `perf.verdict.unmeasured` | 記憶體足夠；速度會在第一次使用後確認 | Enough memory; the speed is confirmed after your first session |
+| `perf.verdict.pairWithAnother` | 建議搭配另一台電腦 | Best paired with another computer |
+| `perf.card.useRecommended` | 使用建議組合 | Use the recommended setup |
+| `perf.card.howToPair` | 怎麼搭配另一台電腦 | How to use another computer |
+| `perf.card.details` | 詳細 | Details |
+| `perf.card.cpuOnly` | 在 Mac 上，語音辨識只用處理器（CPU）；翻譯（Ollama）會用 Mac 的 GPU。 | On a Mac, speech recognition runs on the processor (CPU); translation (Ollama) uses the Mac's GPU. |
+| `perf.card.chip` | {chip}・{cores} 核（{performance} 效能核）・{gb} GB 記憶體 | {chip} · {cores} cores ({performance} performance) · {gb} GB memory |
+| `perf.preview` | Preview：尚未在實機驗證 | Preview: not yet verified on a real Mac |
+| `perf.copyDiagnostics` | 複製診斷資訊 | Copy diagnostic info |
+| `perf.label.smooth` | 順暢（實測） | Smooth (measured) |
+| `perf.label.tight` | 可能跟不上（實測） | May fall behind (measured) |
+| `perf.label.over` | 跟不上（實測） | Falls behind (measured) |
+| `perf.label.unmeasured` | 尚未實測 | Not measured yet |
+| `perf.label.memoryOk` | 記憶體夠 | Enough memory |
+| `perf.label.memoryTight` | 記憶體吃緊 | Memory is tight |
+| `perf.label.memoryOver` | 記憶體不夠 | Not enough memory |
+| `perf.label.estimate` | 估計每句約 {sec} 秒 | Estimated {sec} s per sentence |
+| `perf.models.title` | 實測速度 | Measured speed |
+| `perf.models.empty` | 還沒有實測：開始一次字幕後，這裡會顯示實際速度。 | Nothing measured yet: start subtitles once and the real speed shows up here. |
+| `perf.models.row` | {model}・{device}・{verdict}・{sessions} 場 | {model} · {device} · {verdict} · {sessions} sessions |
+| `perf.overReason` | {model} 在這台電腦上實測跟不上，字幕會延遲或跳句。建議改用較小的模型，或讓另一台電腦處理。 | {model} fell behind on this computer, so subtitles lag or skip lines. Try a smaller model or let another computer do the work. |
+| `perf.confirm.title` | 這個組合在這台電腦上可能跟不上 | This setup may fall behind on this computer |
+| `perf.confirm.measured` | 完整字幕：{model}（實測跟不上） | Final subtitles: {model} (fell behind when measured) |
+| `perf.confirm.estimated` | {path}：{model}（估計每句約 {sec} 秒） | {path}: {model} (estimated {sec} s per sentence) |
+| `perf.confirm.effect` | 字幕會明顯延遲，句子可能被跳過。 | Subtitles will lag noticeably and lines may be skipped. |
+| `perf.confirm.start` | 仍要開始 | Start anyway |
+| `perf.confirm.useRecommended` | 改用建議組合 | Use the recommended setup |
+| `perf.confirm.dontAsk` | 這個組合不要再問 | Don't ask again for this setup |
+| `perf.running.link` | 跟不上？看看怎麼改善 | Falling behind? See how to improve it |
+| `status.code.screen_recording_permission_denied` | kikitori 需要「螢幕與系統錄音」權限才能聽到影片的聲音（只錄聲音，不錄畫面）。請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」打開 kikitori，再重新開始。更新後若開關是開的卻沒有聲音，請關掉再打開一次。 | kikitori needs the "Screen & System Audio Recording" permission to hear the video (only audio is recorded). Turn on kikitori in System Settings → Privacy & Security → Screen & System Audio Recording, then start again. If it is on but there is no sound after an update, turn it off and on again. |
+| `status.code.microphone_permission_denied` | kikitori 沒有使用麥克風的權限。請到「系統設定 → 隱私權與安全性 → 麥克風」打開 kikitori（Windows：設定 → 隱私權與安全性 → 麥克風），再重新開始。 | kikitori is not allowed to use the microphone. Turn on kikitori in System Settings → Privacy & Security → Microphone (Windows: Settings → Privacy & security → Microphone), then start again. |
+| `permission.openSettings` | 打開系統設定 | Open System Settings |
+| `engine.apple_low_memory` | 統一記憶體 {ram_gb} GB 不到 16 GB：辨識改用較輕的模型，留空間給系統與播放影片 | {ram_gb} GB of unified memory is less than 16 GB: lighter speech recognition models leave room for the system and video playback |
+| `engine.apple_low_memory_translation` | 同時在這台 Mac 翻譯，播放影片時記憶體可能不夠；讓另一台電腦翻譯（運算主機或翻譯伺服器），或只顯示原文，會比較輕鬆 | Translating on this Mac too may run out of memory while a video plays; letting another computer translate (compute host or translation server) or showing originals only is lighter |
+| `settings.shortcuts.enabled` | 使用全域快速鍵 | Use global shortcuts |
+| `settings.shortcuts.help` | 關掉後 kikitori 不再佔用這些按鍵（例如和其他程式或 VoiceOver 衝突時） | When off, kikitori releases these keys (for example when they clash with another app or VoiceOver) |
+| `transcript.shortcutsOff` | 全域快速鍵已關閉（設定頁可打開） | Global shortcuts are off (turn them on in Settings) |
+
+- `engine.*` 兩筆：加進 `app/src/locales/*.ts` 後重跑 `app/dev/extract_message_codes.py` 更新 `lib/testdata/engine-message-codes.json`（本 WP 沒有重產，所以 `engine-codes.test.ts` 目前不要求它們；介面在補上之前會顯示引擎送來的英文 `message`）。
+- 錯誤碼兩筆：`app/src/lib/format.ts` 的 `STATUS_CODE` 加對應；沒補之前介面顯示引擎的英文說明（`status.errorDetail`）。
+
 ## Commands
 
 ```text
@@ -591,7 +767,7 @@ Lint：uv run ruff check
 
 ## 已知限制與待驗證
 
-- **macOS／Linux 未在實機執行**：sysctl（ctypes `sysctlbyname`）、`vm_stat`、`/proc`、sysfs、Linux 的 cuBLAS 搜尋與 `.so` 預載、`CREATE_NO_WINDOW` 以外的 subprocess 行為只有單元測試。Apple Silicon 與 CPU 等級的延遲、Apple 統一記憶體預算公式都未實測。
+- **macOS／Linux 未在實機執行**：sysctl（ctypes `sysctlbyname`）、`vm_stat`、`/proc`、sysfs、Linux 的 cuBLAS 搜尋與 `.so` 預載、`CREATE_NO_WINDOW` 以外的 subprocess 行為只有單元測試。Apple Silicon 與 CPU 等級的延遲、Apple 統一記憶體預算公式都未實測；Apple Silicon 只用效能核的執行緒分配、8 GB 機種改用 tiny／base 也沒有實機數據（被動速度校正會在使用者第一次使用後補上這台的實測）。
 - Linux 只搜尋固定目錄與 `LD_LIBRARY_PATH`，不讀 ldconfig 快取；系統裝在其他目錄的 cuBLAS 會被當成沒有（但 CTranslate2 仍可能載入成功）。
 - cuBLAS 只檢查檔案存在、不實際載入；版本或架構不符時要到 `load_transcriber()` 才會失敗（`auto` 會退回 CPU）。
 - 多 GPU 時以 VRAM 最大的一張估計；若 `CUDA_VISIBLE_DEVICES`／`CUDA_DEVICE_ORDER` 讓 CTranslate2 用到別張，推薦可能不準。

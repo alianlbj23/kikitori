@@ -17,9 +17,11 @@
  * like `validate.ts`).
  */
 
+import { isDownloadErrorCode, type DownloadErrorCode } from "./download-error";
 import { describeStatusError } from "./format";
 import { t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
+import { parseModelSpeed, type ModelSpeed } from "./perf";
 import type { EngineState, GpuUsage } from "./types";
 import { ValidationError } from "./validate";
 
@@ -44,9 +46,13 @@ export interface ComputeSettings {
 }
 
 export const DEFAULT_COMPUTE_PORT = 47100;
-export const COMPUTE_PORT_RANGE: readonly [number, number] = [1024, 65535];
 /** The listening port's range: pairing listens on the next port, so 65535 itself is out. */
 export const LISTEN_PORT_RANGE: readonly [number, number] = [1024, 65534];
+/**
+ * The port this computer connects to is the compute host's listening port: the same
+ * range (the engine's `compute.port` too, since v0.5; an old 65535 reads as the default).
+ */
+export const COMPUTE_PORT_RANGE: readonly [number, number] = LISTEN_PORT_RANGE;
 export const MAX_HOST_CHARS = 253;
 /** Same character set as the engine (`_COMPUTE_HOST`) and Rust: no scheme, path, spaces or credentials. */
 const HOST_PATTERN = /^[A-Za-z0-9.:-]+$/;
@@ -228,7 +234,11 @@ export function parseListenPort(raw: string): number | null {
   return n !== null && isValidListenPort(n) ? n : null;
 }
 
-/** Checks the form; `requireHost` is for 配對 (saving an empty host means "not set"). */
+/**
+ * Checks the form; `requireHost` is for 配對 (saving an empty host means "not set").
+ * The port is the compute host's listening port, so it has the same range as the
+ * one typed there (S13): pairing uses the port after it, and 65535 has none.
+ */
 export function validateRemoteForm(form: RemoteForm, requireHost: boolean): RemoteFormErrors {
   const errors: RemoteFormErrors = {};
   const host = form.host.trim();
@@ -237,15 +247,18 @@ export function validateRemoteForm(form: RemoteForm, requireHost: boolean): Remo
   } else if (!isValidHost(host)) {
     errors.host = t("validation.remoteHost", { max: MAX_HOST_CHARS });
   }
-  if (parsePort(form.port) === null) {
-    errors.port = t("validation.remotePort", { min: COMPUTE_PORT_RANGE[0], max: COMPUTE_PORT_RANGE[1] });
-  }
+  if (parseListenPort(form.port) === null) errors.port = portRangeError();
   return errors;
+}
+
+/** The same words and range for both port fields (S13). */
+export function portRangeError(): string {
+  return t("validation.remotePort", { min: LISTEN_PORT_RANGE[0], max: LISTEN_PORT_RANGE[1] });
 }
 
 /** Patch for `settings.set`; call only after `validateRemoteForm` passed. */
 export function remoteFormPatch(form: RemoteForm): Record<string, unknown> {
-  return { compute: { host: form.host.trim(), port: parsePort(form.port) ?? DEFAULT_COMPUTE_PORT } };
+  return { compute: { host: form.host.trim(), port: parseListenPort(form.port) ?? DEFAULT_COMPUTE_PORT } };
 }
 
 /** The form holds something other than the saved settings. */
@@ -298,6 +311,36 @@ export function formatDigits(digits: string): string {
 
 const SPKI_PATTERN = /^[0-9a-f]{64}$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{4}( [0-9a-f]{4}){0,15}$/;
+
+/**
+ * The names the paired lists show, by `spki` (item 9): two computers with the
+ * same name (ignoring case and spaces) get the fingerprint's first four
+ * characters after it, so 移除 is clearly about the right one. A blank name is
+ * `unnamed` (and counts as a repeat of other blank names).
+ */
+export function trustedNames(entries: readonly TrustedEntry[], unnamed: string): Map<string, string> {
+  const shown = (e: TrustedEntry) => (e.name.trim() === "" ? unnamed : e.name.trim());
+  const key = (e: TrustedEntry) => shown(e).toLocaleLowerCase();
+  const counts = new Map<string, number>();
+  for (const e of entries) counts.set(key(e), (counts.get(key(e)) ?? 0) + 1);
+  return new Map(
+    entries.map((e) => {
+      const name = shown(e);
+      if ((counts.get(key(e)) ?? 0) < 2) return [e.spki, name];
+      const short = e.fingerprint.replace(/\s+/g, "").slice(0, 4);
+      return [e.spki, t("common.parenthetical", { text: name, note: short })];
+    }),
+  );
+}
+
+/**
+ * Failures of `remote_host_info` that are an expected state, not a fault
+ * (N8): not paired yet, the compute host off or busy. The page says them in
+ * plain words; they are not console errors.
+ */
+export function isExpectedHostInfoFailure(code: string | null): boolean {
+  return code === "remote_not_paired" || code === "remote_unreachable" || code === "remote_not_configured" || code === "remote_busy";
+}
 
 /**
  * A SPKI hash (64 hex) as the contract's fingerprint: the first 16 bytes in
@@ -394,6 +437,8 @@ export interface HostDownloadProgress {
   total_bytes: number;
   state: "downloading" | "done" | "error";
   error: string | null;
+  /** `error` only: the kind of failure from a 0.5+ compute host (lib/download-error.ts); null otherwise. */
+  code: DownloadErrorCode | null;
 }
 
 /** `serving.session`: another computer's subtitles running here; never their text. */
@@ -625,6 +670,8 @@ function parseHostDownload(o: Obj, p: string): HostDownloadProgress {
     total_bytes: count(o, "total_bytes", p, Number.MAX_SAFE_INTEGER),
     state: state as HostDownloadProgress["state"],
     error: optBoundedStr(o, "error", p, MAX_ERROR_CHARS),
+    // A code from a newer engine, or on another state, is "not said": the download itself is still reported.
+    code: state === "error" && isDownloadErrorCode(o.code) ? o.code : null,
   };
 }
 
@@ -683,7 +730,12 @@ export interface PairDialog {
   message: string | null;
   /** A command for the current step is in flight; the step's buttons wait. */
   busy: boolean;
+  /** Server: when the 5-minute window opened (ms, the caller's clock); null before it is open. */
+  openedAt: number | null;
 }
+
+/** How long the compute host accepts a new computer after 允許新的電腦配對 (engine PAIRING_WINDOW_SECS). */
+export const PAIRING_WINDOW_MS = 5 * 60 * 1000;
 
 /** The steps an engine reports for each role (T13 `PairingState`). */
 const ROLE_STEPS: Readonly<Record<PairingRole, readonly PairingStep[]>> = {
@@ -693,7 +745,17 @@ const ROLE_STEPS: Readonly<Record<PairingRole, readonly PairingStep[]>> = {
 
 /** The dialog right after the user pressed 配對 / 允許新的電腦配對, before the command answers. */
 export function openPairDialog(role: PairingRole, target: string | null = null): PairDialog {
-  return { role, phase: "starting", target, digits: null, peerName: null, code: null, message: null, busy: true };
+  return {
+    role,
+    phase: "starting",
+    target,
+    digits: null,
+    peerName: null,
+    code: null,
+    message: null,
+    busy: true,
+    openedAt: null,
+  };
 }
 
 export function isPairDialogFinished(d: PairDialog): boolean {
@@ -722,16 +784,28 @@ export function applyPairingEvent(d: PairDialog | null, ev: PairingState): PairD
   };
 }
 
-/** The command that started or answered a step was accepted; the engine's events take it from here. */
-export function pairCommandDone(d: PairDialog | null): PairDialog | null {
+/**
+ * The command that started or answered a step was accepted; the engine's events
+ * take it from here. `now` starts the server's 5-minute countdown.
+ */
+export function pairCommandDone(d: PairDialog | null, now: number | null = null): PairDialog | null {
   if (!d || isPairDialogFinished(d)) return d;
-  return { ...d, busy: false, phase: d.phase === "starting" ? "waiting" : d.phase };
+  // The engine's "waiting" event may come before the command's answer: the window opened all the same.
+  return {
+    ...d,
+    busy: false,
+    phase: d.phase === "starting" ? "waiting" : d.phase,
+    openedAt: d.role === "server" && d.openedAt === null ? now : d.openedAt,
+  };
 }
 
-/** A pairing command was rejected (`message` is what to show). */
-export function pairCommandFailed(d: PairDialog | null, message: string): PairDialog | null {
+/**
+ * A pairing command was rejected: `message` is what to show, `code` the engine's
+ * error code when there is one (it picks the way out, e.g. 選擇網路).
+ */
+export function pairCommandFailed(d: PairDialog | null, message: string, code: string | null = null): PairDialog | null {
   if (!d || isPairDialogFinished(d)) return d;
-  return { ...d, phase: "failed", code: null, message, busy: false };
+  return { ...d, phase: "failed", code, message, busy: false };
 }
 
 /** The user answered a step (yes/no, digits); its buttons wait for the engine. */
@@ -739,7 +813,54 @@ export function pairAnswering(d: PairDialog | null): PairDialog | null {
   return d && !isPairDialogFinished(d) ? { ...d, busy: true } : d;
 }
 
-export type PairAction = "yes" | "no" | "submit" | "cancel" | "close";
+/**
+ * The dialog's buttons. `retry` starts the same pairing again, `reopen` opens the
+ * compute host's window for another 5 minutes, `edit_address` and
+ * `choose_address` close the dialog and go to the field to fix, `use_host`
+ * switches this computer to 「用另一台電腦處理」 (S6).
+ */
+export type PairAction =
+  | "yes"
+  | "no"
+  | "submit"
+  | "cancel"
+  | "close"
+  | "retry"
+  | "reopen"
+  | "edit_address"
+  | "choose_address"
+  | "use_host";
+
+/** Every action, in the order the dialog's buttons are built once and reused (X-05). */
+export const PAIR_ACTIONS: readonly PairAction[] = [
+  "use_host",
+  "retry",
+  "reopen",
+  "choose_address",
+  "edit_address",
+  "submit",
+  "yes",
+  "no",
+  "cancel",
+  "close",
+];
+
+/** The main button of a set: it is drawn as primary, and focus starts there. */
+export function primaryPairAction(actions: readonly PairAction[]): PairAction | null {
+  const order: PairAction[] = ["use_host", "submit", "yes", "retry", "reopen", "choose_address", "close", "cancel"];
+  return order.find((a) => actions.includes(a)) ?? actions[0] ?? null;
+}
+
+/** What the caller knows besides the dialog's state. */
+export interface PairDialogContext {
+  /** Server: where the other computer connects (this computer's listen address and port). */
+  listenHost: string | null;
+  listenPort: number | null;
+  /** The caller's clock, for the server's countdown. */
+  now: number;
+  /** Client: this computer already sends its audio to a compute host (no 「改用這台運算主機」). */
+  usingHost: boolean;
+}
 
 export interface PairDialogView {
   title: string;
@@ -748,9 +869,27 @@ export interface PairDialogView {
   digits: string | null;
   /** Show the 6-digit input (server, `enter_digits`). */
   digitsInput: boolean;
+  /** Server, waiting: the three steps on the other computer (S5). */
+  steps: string[] | null;
+  /** Server, waiting: the address and port to type on the other computer, shown large. */
+  address: { host: string; port: string } | null;
+  /** Server, waiting: "剩下 4:59"; null otherwise. */
+  countdown: string | null;
   actions: PairAction[];
   tone: "info" | "ok" | "bad";
   busy: boolean;
+}
+
+/** "4:59" (minutes:seconds, never below 0:00). */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Milliseconds left of the server's window; null when it is not open. */
+export function pairWindowLeft(d: PairDialog, now: number): number | null {
+  if (d.role !== "server" || d.openedAt === null || d.phase !== "waiting") return null;
+  return Math.max(0, PAIRING_WINDOW_MS - (now - d.openedAt));
 }
 
 const FAILURE_TEXT: Readonly<Record<PairingFailure, StringKey>> = {
@@ -783,21 +922,43 @@ function peerLabel(d: PairDialog): string {
   return d.peerName && d.peerName.trim() !== "" ? d.peerName : t("pair.unknownPeer");
 }
 
-export function pairDialogView(d: PairDialog): PairDialogView {
+const NO_CONTEXT: PairDialogContext = { listenHost: null, listenPort: null, now: 0, usingHost: false };
+
+/** The buttons of a failed pairing: always a way to try again or fix it, never only 關閉 (S6, X-05). */
+function failedActions(d: PairDialog): PairAction[] {
+  if (d.role === "client") return ["retry", "edit_address", "close"];
+  if (d.code === "remote_no_listen_host") return ["choose_address", "close"];
+  if (d.code === "expired" || d.code === "pairing_closed") return ["reopen", "close"];
+  return ["retry", "close"];
+}
+
+export function pairDialogView(d: PairDialog, ctx: PairDialogContext = NO_CONTEXT): PairDialogView {
   const title = t(d.role === "client" ? "pair.titleClient" : "pair.titleServer");
-  const base = { title, digits: null, digitsInput: false, busy: d.busy };
+  const base = { title, digits: null, digitsInput: false, steps: null, address: null, countdown: null, busy: d.busy };
   switch (d.phase) {
     case "starting":
-    case "waiting":
+    case "waiting": {
+      if (d.role === "client") {
+        return {
+          ...base,
+          text: t("pair.connecting", { host: d.target ?? t("pair.unknownPeer") }),
+          actions: ["cancel"],
+          tone: "info",
+        };
+      }
+      const left = pairWindowLeft(d, ctx.now);
+      const address =
+        ctx.listenHost && ctx.listenPort !== null ? { host: ctx.listenHost, port: String(ctx.listenPort) } : null;
       return {
         ...base,
-        text:
-          d.role === "client"
-            ? t("pair.connecting", { host: d.target ?? t("pair.unknownPeer") })
-            : t("pair.waitingServer"),
+        text: t("pair.waitingServer"),
+        steps: [t("pair.stepOpen"), t("pair.stepAddress"), t("pair.stepPair")],
+        address,
+        countdown: left === null ? null : t("pair.remaining", { time: formatCountdown(left) }),
         actions: ["cancel"],
         tone: "info",
       };
+    }
     case "show_digits":
       return {
         ...base,
@@ -819,13 +980,16 @@ export function pairDialogView(d: PairDialog): PairDialogView {
     case "done":
       return {
         ...base,
-        text: d.role === "client" ? t("pair.doneClient") : t("pair.doneServer", { name: peerLabel(d) }),
-        actions: ["close"],
+        text:
+          d.role === "client"
+            ? t(ctx.usingHost ? "pair.doneClientUsing" : "pair.doneClient")
+            : t("pair.doneServer", { name: peerLabel(d) }),
+        actions: d.role === "client" && !ctx.usingHost ? ["use_host", "close"] : ["close"],
         tone: "ok",
         busy: false,
       };
     case "failed":
-      return { ...base, text: d.message ?? pairFailureText(d.code), actions: ["close"], tone: "bad", busy: false };
+      return { ...base, text: d.message ?? pairFailureText(d.code), actions: failedActions(d), tone: "bad", busy: false };
   }
 }
 
@@ -895,7 +1059,7 @@ export function computeRailView(c: ComputeSettings, rttMs: number | null, status
   }
   const server = status?.server ?? null;
   if (server?.error) {
-    return { hint: t("compute.hintServeError", { error: server.error }), error: true, rtt: null, action: null };
+    return { hint: t("compute.hintServeError", { error: serverErrorText(server.error) }), error: true, rtt: null, action: null };
   }
   const peer = server?.peer ?? null;
   if (peer) {
@@ -917,9 +1081,24 @@ export function serverPeerText(peer: ServerPeer | null): string {
   return t(peer.state === "connected" ? "serve.peerConnected" : "serve.peerWaiting", { name: peer.name });
 }
 
+/**
+ * The engine's `server.error` in the interface language (S3). The engine writes
+ * it in English for its log ("no listen address is set", "cannot listen on
+ * 10.0.0.2:47100: …"); the known shapes get a sentence that says what to do,
+ * anything else a general one: the English text is never shown.
+ */
+export function serverErrorText(error: string): string {
+  if (error === "no listen address is set") return t("serve.errorNoAddress");
+  const notAllowed = /^(\S+) is not a private-network or Tailscale address$/.exec(error);
+  if (notAllowed) return t("serve.errorNotAllowed", { address: notAllowed[1] ?? "" });
+  const cannotListen = /^cannot listen on (\S+?):? /.exec(error);
+  if (cannotListen) return t("serve.errorCannotListen", { address: cannotListen[1] ?? "" });
+  return t("serve.errorOther");
+}
+
 /** Text of the compute host's listening state. */
 export function serverStateText(server: RemoteServerStatus): string {
-  if (server.error) return t("serve.error", { error: server.error });
+  if (server.error) return t("serve.error", { error: serverErrorText(server.error) });
   if (server.listening) return t("serve.listening", { address: formatHostPort(server.listen_host, server.port) });
   return t("serve.notListening");
 }
@@ -973,6 +1152,12 @@ export interface HostModel {
    * host that does not report it.
    */
   fit_as_fast: ModelFit | null;
+  /**
+   * The compute host's measured speed for this model (hardware.md 效能告知): a
+   * separate label from `fit`, which is memory only. null from older compute
+   * hosts or when malformed (lib/perf.ts parseModelSpeed): read as not measured.
+   */
+  speed: ModelSpeed | null;
 }
 
 /** `remote.host_info` → `host`: what the compute host can run, asked before connecting. */
@@ -1089,6 +1274,8 @@ function hostModel(v: unknown, path: string): HostModel {
     need_mb: megabytes(o, "need_mb", path),
     fit: modelFit(o, "fit", path),
     fit_as_fast: modelFit(o, "fit_as_fast", path),
+    // Only this model's speed is dropped when malformed, like the engine's `_host_speed`.
+    speed: parseModelSpeed(o.speed),
   };
 }
 
@@ -1209,4 +1396,37 @@ export function hostInfoErrorText(code: string | null, fallback: string): string
   return code !== null && (HOST_INFO_CODES as readonly string[]).includes(code)
     ? describeStatusError(code, null)
     : fallback;
+}
+
+/** What the compute host line offers when it could not be asked (R6): never a dead end. */
+export type HostInfoAction = "pair" | "refresh" | "use_local" | "settings";
+
+/**
+ * The buttons under a failed compute host probe: pair when it does not know
+ * this computer, try again or work here when it cannot be reached, the
+ * settings when nothing is set up; otherwise try again.
+ */
+export function hostInfoActions(code: string | null): HostInfoAction[] {
+  switch (code) {
+    case "remote_not_paired":
+      return ["pair", "refresh"];
+    case "remote_unreachable":
+      return ["refresh", "use_local"];
+    case "remote_not_configured":
+      return ["settings"];
+    default:
+      return ["refresh"];
+  }
+}
+
+/** The short line for the failures that have a button to fix them; null = the full sentence (hostInfoErrorText). */
+export function hostInfoShortError(code: string | null, host: string): string | null {
+  switch (code) {
+    case "remote_not_paired":
+      return t("host.notPaired", { host });
+    case "remote_unreachable":
+      return t("host.unreachable", { host });
+    default:
+      return null;
+  }
 }

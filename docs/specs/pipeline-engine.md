@@ -177,7 +177,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 
 ### 前文
 
-- 完整路徑保存最近 `context_lines` 句**已送出的完整原文**（含語言）。翻譯的 `context` 只放與本句同語言的前文（口譯模式兩種語言交錯時，另一種語言的句子會干擾提示詞）；`asr_prompt_context=True` 且為 `media` 模式時，同一批前文以空白串接當 ASR prompt；`interpret` 模式一律不帶（兩種語言交錯，前文會把語言偵測拉向上一位說話者）。
+- 完整路徑保存最近 `context_lines` 句**已送出的完整原文**（含語言；2026-12 起也存譯文語言與譯文，給 `multi_turn_translation` 的歷史用）。翻譯的 `context` 只放與本句同語言的前文（口譯模式兩種語言交錯時，另一種語言的句子會干擾提示詞）；`asr_prompt_context=True` 且為 `media` 模式時，同一批前文以空白串接當 ASR prompt；`interpret` 模式一律不帶（兩種語言交錯，前文會把語言偵測拉向上一位說話者）。
 - 即時路徑不帶 ASR prompt（`asr.md`：即時路徑不帶 prompt），翻譯 context 與完整路徑相同。
 
 ### 非語音過濾
@@ -258,6 +258,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
     }
   },
   "pipeline": {"partial_interval_ms": 700, "no_speech_threshold": 0.6, "context_lines": 3, "asr_prompt_context": true},
+  "shortcuts": {"enabled": true},
   "subtitle": {},
   "ui": {}
 }
@@ -274,14 +275,16 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `*.max_secs` | 數字，[1, 30]，且大於 `pause_secs` |
 | `*.device_id` | `null`（預設裝置）或 1–512 字元的字串 |
 | `asr.fast_model`／`final_model` | 1–100 字元，只含英數與 `._-`（不在這裡檢查 registry：設定不依賴 asr 實作；載入時才報「未知模型」） |
-| `asr.device` | `auto` \| `cpu` \| `cuda`；兩條路徑共用（asr 在同一行程 CUDA 失敗一次就不再試，分開設定沒有意義；hardware 的推薦也一律兩條路徑同一裝置） |
+| `asr.device` | `auto` \| `cpu` \| `cuda` \| `mps`（Apple Metal，實驗性，R1：只在手動選擇時使用，Metal 不可用或失敗時 asr 退回 CPU 並記 warning；`auto` 不選它；factory 與 `auto` 一樣依序載入兩個模型）；兩條路徑共用（asr 在同一行程 CUDA 失敗一次就不再試，分開設定沒有意義；hardware 的推薦也一律兩條路徑同一裝置） |
 | `asr.fast_compute_type`／`final_compute_type` | `null`（asr 依實際裝置的預設：CPU int8、CUDA float16）或 CTranslate2 精度名稱（`int8`、`int8_float32`、`int8_float16`、`int8_bfloat16`、`int16`、`float16`、`bfloat16`、`float32`） |
 | `asr.fast_cpu_threads`／`final_cpu_threads` | `null`（自動：`device="cuda"` 時 0＝CTranslate2 預設；否則 `hardware.auto_cpu_threads()`＝`min(8, 實體核心 // 2)`，兩條路徑同時在 CPU 上也不超過實體核心數）或整數 [1, 256] |
 | `asr.cuda_library_dirs` | 最多 16 個絕對路徑（使用者自行指定的 cuBLAS 12 目錄）；kikitori 下載的 GPU 執行環境不必列入，factory 建立元件時自動加在後面 |
 | `translation.*` | 交給 `TranslatorConfig` 驗證（`base_url` 必須 http/https、模型名稱非空、`api_key_env` 是合法變數名稱）；模型名稱另限 200 字元 |
 | `translation.enabled` | 布林，預設 **true**；false = 只顯示原文：pipeline 不呼叫翻譯器、factory 不預熱也不保溫 |
 | `translation.allow_restricted` | 布林，預設 **false**：是否推薦有地區限制授權的翻譯模型（HY-MT 的授權不適用於歐盟、英國、南韓）。引擎不知道使用者所在地、用語系猜地區不可靠，推薦了不能用的授權會讓使用者在不知情下違約，所以預設不推薦；UI 在設定頁讓使用者確認「我不在歐盟／英國／南韓」後再設為 true。只影響 `recommend()` 與 `models.validate` 的警告，不阻止手動選用 |
-| `translation.keep_warm_secs` | 整數，預設 **240**：0（關閉定期保溫；執行中開啟翻譯時仍在背景預熱一次）或 [10, 3600]。session 執行中翻譯請求停了這麼多秒，就對本機翻譯服務送一次預熱請求，讓模型不被卸載（見「ASR 接縫」的 `attach_keep_warm()`）。預設值低於 Ollama 預設的 `keep_alive` 5 分鐘；伺服器改過 `OLLAMA_KEEP_ALIVE` 時要設得比它短。遠端服務一律不送。新欄位有預設值，舊的 schema 2 檔案照樣讀得進來，所以**不升 schema** |
+| `translation.keep_warm_secs` | 整數，預設 **240**：0（關閉定期保溫；執行中開啟翻譯時仍在背景預熱一次）或 [10, 3600]。session 執行中翻譯請求停了這麼多秒，就對本機翻譯服務送一次預熱請求，讓模型不被卸載（見「ASR 接縫」的 `attach_keep_warm()`）。預設值低於 Ollama 預設的 `keep_alive` 5 分鐘，給不認得請求裡 `keep_alive` 欄位的舊版 Ollama 當後備（新版由請求帶的 30 分鐘保留，見 `attach_keep_warm()`）。遠端服務一律不送。新欄位有預設值，舊的 schema 2 檔案照樣讀得進來，所以**不升 schema** |
+| `translation.multi_turn` | 布林，預設 **false**（T3，2026-12）：完整路徑的翻譯請求帶前幾句同方向的（原文, 譯文）當多輪對話歷史（`TranslationRequest.history`，最多 `pipeline.context_lines` 輪；只有 generic 格式使用）。translate_eval 在 zh_speech 上沒有變好，所以預設關（`translate.md`「多輪對話式翻譯」）。缺少時用預設值，**不升 schema** |
+| `translation.partial_prefill` | 布林，預設 **false**（T4，2026-12）：即時翻譯以這句已穩定的譯文前綴當 assistant prefill（`TranslationRequest.prefix`，不停在拼音文字的單字中間）；只對 loopback 翻譯服務生效。閃爍與生成量少 15–22%，但 ja→en 的即時譯文品質顯著下降，所以預設關（`translate.md`「即時路徑 assistant prefill」）。缺少時用預設值，**不升 schema** |
 | `translation.glossary` | 物件，只能有 `builtin`、`entries`（Milestone 16，`translate.md`「術語表」）。缺少時用預設值 `{"builtin": true, "entries": []}`；新欄位有預設值，**不升 schema**（與 `keep_warm_secs` 相同） |
 | `furigana` | 物件，只能有 `enabled`（布林，預設 **false**）：日文原文字幕標振假名（`furigana.md`）。缺少時用預設值，**不升 schema**（與 `translation.glossary` 相同）；執行中切換用 `session.set_furigana` |
 | `translation.glossary.builtin` | 布林，預設 **true**：原文是日語、譯文是 zh-TW／zh-CN／en／ko 時，使用內建的直播用語術語表（53 個詞條） |
@@ -293,7 +296,8 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `pipeline.no_speech_threshold` | 數字，[0, 1] |
 | `pipeline.context_lines` | 整數，[0, 10] |
 | `pipeline.asr_prompt_context` | 布林 |
-| `subtitle` | 任意 JSON 物件，引擎不解讀、原樣保存給 UI（字型、位置、顏色…）；巢狀 ≤ 5 層、序列化後 ≤ 16 KiB、不得有 NaN／Infinity |
+| `shortcuts` | 物件，只能有 `enabled`（布林，預設 **true**）：是否註冊全域快速鍵（`ui.md`「全域快速鍵」）。引擎只保存；主視窗讀到後呼叫 Tauri 的 `shortcuts_set_enabled`。缺少時用預設值，**不升 schema** |
+| `subtitle` | 任意 JSON 物件，引擎不解讀、原樣保存給 UI（字型、位置、顏色…）；巢狀 ≤ 5 層、序列化後 ≤ 16 KiB、不得有 NaN／Infinity。新安裝（還沒有設定檔）的初值是 `{"original_scale_percent": 72}`（`NEW_INSTALL_SUBTITLE`，2026-12 v0.5）：舊設定檔沒有這個欄位時介面照舊用 62，已在用的人的字幕視窗不變（`ui.md`「閱讀版面」） |
 | `ui` | UI 自己的狀態，限制與 `subtitle` 相同、引擎不解讀。目前只有 `dismissed_recommendations`（「不要再提醒」過的推薦指紋，最多 10 個，見 `settings.preview_recommendation`）。schema 2 之後新增、有預設值 `{}`，**不升 schema**（與 `keep_warm_secs` 相同） |
 
 - ASR 預設為「沒有 GPU 也跑得動」的組合（`asr.md` 的 `cpu` 等級——RAM ≥ 15 GiB 且實體核心 > 4：即時 `base`、完整 `small`），hardware 偵測之後推薦覆寫。
@@ -308,6 +312,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
   - **2 → 3**（多國語言）：補 `source_language: "ja"`、`translation.enabled: true`（已有時保留），其他欄位原樣保留；v2 的 `target_language`（zh-TW）與 `partner_language`（ja／en）在 v3 仍合法。注意 v2 的影片翻譯會在 ja／en 間自動偵測，遷移後固定聽日語；聽英文的使用者要改成 `en` 或 `auto`。
   - **1 → 2**（Milestone 6）：`asr.compute_type` 拆成 `asr.fast_compute_type` 與 `asr.final_compute_type`（v1 的值複製到兩邊）。新增的 `asr.fast_cpu_threads`、`asr.final_cpu_threads`（null）與 `translation.allow_restricted`（false）用預設值。v1 的欄位名稱在 v2 是未知欄位（`settings.set {"asr": {"compute_type": …}}` 回 `invalid_settings`）。
 - 寫：先寫同目錄的暫存檔（UTF-8、縮排 2、`ensure_ascii=False`）、`flush` + `fsync`，再 `os.replace` 成正式檔名，中途失敗刪掉暫存檔並往上拋 `OSError`。
+- 檔案不存在時的設定是 `new_install_settings()`（預設值＋新安裝才有的 `subtitle` 初值）；檔案存在但無效時是 `Settings()`。
 - `SettingsStore.is_new`：`load()` 時檔案不存在、且之後沒有成功的 `update()` → True（第一次執行）；檔案存在但無效 → False（那是使用者存過的設定，不自動覆寫）；`load()` 之前 → False。`update_if_new(patch)`：只在 `is_new` 時寫入，否則不動並回傳 None——檢查與寫入在同一把鎖內。
 - `SettingsStore`（執行緒安全）：`load()` 讀檔；檔案無效時保留預設值並回傳警告，**不覆寫**原檔；之後第一次 `update()` 存檔前把無效檔案改名為 `settings.json.invalid`（保留給使用者檢查）。`update(partial)`：深度合併（物件遞迴合併、其他值整個取代）→ 驗證 → 存檔 → 更新記憶體；驗證失敗時檔案與記憶體都不變。
 
@@ -335,6 +340,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `device_not_found` | 裝置 id 格式錯誤或不存在 |
 | `capture_unavailable` | 這台機器無法擷取（`BackendUnavailableError`） |
 | `capture_error`／`permission_denied`／`device_lost` | `devices.list`／`session.start` 的其他擷取錯誤 |
+| `screen_recording_permission_denied`／`microphone_permission_denied` | 權限被拒且分得出是哪一種（`capture.md`「權限被拒」；macOS 依錯誤碼開對應的系統設定頁） |
 | `unknown_model` | `models.download` 的模型不在清單中（ASR id 或 `gpu-runtime`）；`models.delete` 的模型不是 registry 內的 ASR 模型（含 `gpu-runtime`） |
 | `model_not_downloaded` | `models.delete`：模型沒有下載完成（只有續傳殘留也算沒下載）。也是 `session.start` 的 `status error` code |
 | `model_in_use` | `models.delete`：模型正被使用——執行中或載入中的 session（含已停止、載入執行緒還沒結束的），或同一個 ASR 模型的下載正在進行（下載的登記在送出最後的 `download_progress` `done`／`error` **之前**撤銷，收到 `done` 後立即刪除不會得到這個錯誤） |
@@ -354,12 +360,13 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | 方法 | 參數 | 結果 |
 |---|---|---|
 | `engine.info` | — | `{"name": "kikitori-engine", "version", "protocol_version": 1, "platform": "windows"\|"macos"\|"linux"\|<其他>, "machine", "python_version", "fake": bool}` |
-| `hardware.detect`（背景） | — | `{"hardware": HardwareInfo, "recommendation": ModelCombination}`，形狀見下方與 `hardware.md`；一律重新偵測 |
-| `models.list`（背景） | — | `{"asr": [...], "gpu_runtime": {...}, "translation": {...}}`，見下方 |
+| `hardware.detect`（背景） | — | `{"hardware": HardwareInfo, "recommendation": ModelCombination, "speed": [...]}`，形狀見下方與 `hardware.md`；一律重新偵測。`speed` 是這台的實測速度（`hardware.md`「效能告知與速度校正」） |
+| `models.list`（背景） | — | `{"asr": [...], "gpu_runtime": {...}, "translation": {...}}`，見下方；`asr[*].speed` 是這台會用的裝置與精度上「已實測／尚未實測」 |
 | `models.download` | `{"model": <ASR id>}` 或 `{"model": "gpu-runtime", "accept_license": true}` | `{"model", "started": true}`；在背景下載，進度以 `download_progress` 事件回報 |
 | `models.validate`（背景） | `{"settings"?: 部分設定物件}` | `{"ok": bool, "errors": [訊息], "warnings": [訊息]}`（訊息為 `{code, params, message}`，見 `hardware.md`「訊息碼」） |
 | `models.pull_translation`（背景） | `{"model": 翻譯模型名稱}` | `{"model", "started": true}`；翻譯伺服器是 Ollama 時在背景下載，進度以 `download_progress`（`kind: "translation"`）回報 |
 | `models.delete`（F7） | `{"model": <ASR id>}` | `{"model", "freed_bytes": int}`；刪除已下載的 ASR 模型（見下方） |
+| `models.cancel_download`（v0.5 WP3） | `{"model": 名稱, "kind"?: "asr"\|"gpu_runtime"\|"translation"\|"furigana"\|"speaker"}` | `{"model", "cancelled": bool}`；設定進行中下載的取消旗標（與 `engine.shutdown` 同一機制），下載執行緒在下一個區塊前停止，最後的 `download_progress` 是 `state: "error"`、`code: "cancelled"`。沒有在下載時 `cancelled: false`（不是錯誤：按下取消時下載可能剛好結束）。`kind` 省略時取消所有同名的下載；`model` 1–200 字，否則 `invalid_params` |
 | `languages.list` | — | `{"languages": [{code, english_name, native_name, whisper_code, rtl, no_space, asr_quality}]}` |
 | `devices.list` | — | `{"devices": [DeviceInfo]}` |
 | `settings.get` | — | `{"settings": {...}, "path": 設定檔路徑, "is_new": bool, "revision": int}` |
@@ -457,7 +464,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `subtitle` | `SubtitleUpdate` 的全部欄位 + `session_id`；即時字幕（`is_final=false`）另有 `stable_chars: int`、**沒有** `latency_ms`；完整字幕另有 `latency_ms: int \| null`、**沒有** `stable_chars`（F2／F4） |
 | `metrics`（F4） | `{"session_id": int, "level_dbfs": float, "backlog": int, "latency_ms_median": int \| null}`，session 執行中約每秒一則（見下方） |
 | `status` | `{"state": "idle"\|"loading"\|"running"\|"error", "detail": 字串 \| null, "session_id": int \| null, "code": 字串 \| null, "data"?: 物件}`（`data` 只在有內容時出現：`translation_model_missing` 的 `{"models"}`，與 `loading` 的載入進度 `{"step", "done", "total"}`） |
-| `download_progress` | `{"model", "kind": "asr"\|"gpu_runtime"\|"translation"\|"furigana", "downloaded_bytes", "total_bytes", "state": "downloading"\|"done"\|"error", "error": 字串 \| null}` |
+| `download_progress` | `{"model", "kind": "asr"\|"gpu_runtime"\|"translation"\|"furigana"\|"speaker", "downloaded_bytes", "total_bytes", "state": "downloading"\|"done"\|"error", "error": 字串 \| null, "code": "network"\|"integrity"\|"disk_full"\|"cancelled"\|"other" \| null}` |
 | `log` | `{"level": "debug"\|"info"\|"warning"\|"error", "message"}` |
 
 - 引擎啟動完成後先送一筆 `status idle`。
@@ -467,7 +474,8 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
   開裝置失敗、引擎結束）**之前**停止並 join（送出與停止共用一把鎖），所以結束狀態之後不會再有這個 session 的 `metrics`。例外：送出卡住（stdout
   管線塞滿）超過 `METRICS_JOIN_TIMEOUT = 1.0` 秒時記 warning 後不再等，那一則可能落在結束狀態之後（UI 依 `session_id` 忽略）；pipeline 已結束時執行緒也會
   自己結束（不會遺留）。載入中（`loading`）不送。`latency_ms_median` 為 null 表示還沒有完整字幕。`EngineServer(metrics_interval=…)` 可改間隔（測試用）。
-- `status error` 的 `code`：`model_not_downloaded`、`unknown_model`、`translation_model_missing`（`data: {"models": [...]}`，見 `session.start`）、`device_not_found`、`permission_denied`、`device_lost`、`capture_unavailable`、`capture_error`、`pipeline_error`、`load_error`。session 執行中的錯誤依 `Pipeline.error`：擷取錯誤（`CaptureError` 子類別，例如錄音中拔掉 USB 裝置的 `DeviceLostError`）用與 `session.start` 相同的擷取 code，其他是 `pipeline_error`。明確指定 `asr.device="cuda"` 而同一行程 CUDA 曾失敗時，asr 丟出的 `RuntimeError` 訊息（要求重啟引擎）原樣放在 `load_error` 的 `detail`。
+- `status error` 的 `code`：`model_not_downloaded`、`unknown_model`、`translation_model_missing`（`data: {"models": [...]}`，見 `session.start`）、`device_not_found`、`permission_denied`、`screen_recording_permission_denied`、`microphone_permission_denied`、`device_lost`、`capture_unavailable`、`capture_error`、`pipeline_error`、`load_error`。session 執行中的錯誤依 `Pipeline.error`：擷取錯誤（`CaptureError` 子類別，例如錄音中拔掉 USB 裝置的 `DeviceLostError`）用與 `session.start` 相同的擷取 code，其他是 `pipeline_error`。明確指定 `asr.device="cuda"` 而同一行程 CUDA 曾失敗時，asr 丟出的 `RuntimeError` 訊息（要求重啟引擎）原樣放在 `load_error` 的 `detail`。
+- `download_progress` 的 `code`（v0.5 WP3，`engine/download_errors.py`）：只有 `state: "error"` 時有值，其他時候 null。依例外的類別、errno／winerror 與例外鏈分類——取消旗標已設定或 `DownloadCancelledError`／`PullCancelledError` → `cancelled`；`InsufficientDiskSpaceError`、`ENOSPC`／`EDQUOT`、winerror 39／112，或 Ollama 回報 `no space left on device`／`not enough space on the disk` → `disk_full`；`ModelIntegrityError`（雜湊不符，殘檔已刪）→ `integrity`；其餘 `ModelDownloadError`、`OllamaUnreachableError`、`ConnectionError`、`TimeoutError`、`URLError`、`HTTPException` → `network`；其他 → `other`。介面依代碼說一句白話＋下一步，`error` 原文只放「詳細資料」；舊引擎沒有 `code` 時介面以 `error` 字串比對當後備（`app/src/lib/download-error.ts`）。取消記 info（不附 traceback），其他失敗記 error。
 - `download_progress` 節流：每 0.25 秒或每 1% 最多一筆；開始（0）與結束（`done`／`error`）一定送。`kind`（Milestone 13 新增）分辨同名的 ASR 模型與翻譯模型：`asr`（`models.download` 的 ASR 模型）、`gpu_runtime`（`model` 為 `"gpu-runtime"`）、`translation`（`models.pull_translation`）。
 - `log`：`kikitori` logger 的 INFO 以上同時寫 stderr 與 `log` 事件（訊息由各模組產生，翻譯模組已遮蔽金鑰；引擎自己不記錄設定中的環境變數值）。
 - `subtitle`／`status` 帶 `session_id`，UI 可丟掉舊 session 的遲到事件。`state`、`code`、`session_id`、`error` 是相對架構規格的**新增欄位**（只增不改）。
@@ -635,7 +643,7 @@ UI 流程見 `ui.md`「自動推薦」。
 - `delete_asr_model(model_id, cache_dir=None) -> int`（F7）：`MODEL_POOL.evict_under(<快取>/<id>)` 後 `delete_model()`，刪除後（成功或失敗）再 `evict_under` 一次（刪除期間結束的 session 可能剛把物件放回池中）；未知 → `UnknownModelError`、沒下載 → `FileNotFoundError`。
 - `release_asr_models()`：引擎結束時 `MODEL_POOL.clear()`（`EngineServices.release_models`）。
 - `build_session_components(settings, mode, *, progress=None, cancelled=None)`：engine 實際用的建立函式。先 `build_components()` 載入 ASR（兩個模型並行），再呼叫 `warm_up_translation()`，兩者都完成才回傳（session 維持 `loading`），最後 `attach_keep_warm()`。`progress(step, done, total)` 每完成一步呼叫一次（在呼叫端的執行緒上；`total` 為 2，`will_warm_up()` 時為 3）；回報丟出例外時已載入的元件以 `release_components()` 放回模型池再往上拋。ASR 載入完時 `cancelled` 已被設定就不預熱（預熱最久要等 60 秒逾時，還會讓 Ollama 為已停止的 session 佔用顯示記憶體）。預熱刻意不與 ASR 並行：兩個行程同時在 GPU 上配置記憶體時，Ollama 估算的可用顯示記憶體會過時（驗收時 llama-server 以 CUDA 錯誤 `shared object initialization failed` 當掉，`9a7fe9a`）；模型已在 Ollama 上時預熱只要約 0.1 s（實測中位數），並行也省不了多少，只有冷啟動（約 3–4 s）才有差，而那正是會撞上上述問題的情況。`warm_up_translation()` 只對 loopback 位址的翻譯服務送一句短翻譯（完整路徑的模型先、即時路徑的模型若不同再送；`read_timeout` 60 秒、不重試），讓 Ollama 先把模型載入——它閒置 5 分鐘就卸載模型，冷啟動 4–10 秒，不預熱時第一句的即時翻譯會逾時、前幾句的完整字幕延後 8–16 秒（2026-11-05 端到端驗收實測）。失敗只記 warning。
-- `attach_keep_warm(components, settings, mode)`：**執行中的保溫**。開場預熱之後，影片長時間沒有對白時翻譯請求會停下來，Ollama 閒置 5 分鐘仍會卸載模型，下一句的即時翻譯又會逾時；OpenAI 相容端點不能指定 `keep_alive`，所以由引擎定期送請求。翻譯服務在 loopback 位址且 `translation.keep_warm_secs > 0` 時，兩個翻譯器包成 `keep_warm.ActivityTranslator`（每次 `translate`／`stream` 的開始與結束回報給 `KeepWarm.begin()`／`end()`；有請求進行中時不算閒置，所以不會和比間隔還久的翻譯並行送保溫），並在 `PipelineComponents.keep_warm` 放一個 `keep_warm.KeepWarm`：背景執行緒（daemon）在閒置滿 `keep_warm_secs` 秒時呼叫 `ping_translation_models()`——與開場預熱相同的請求（`read_timeout` 60 秒、不重試、`max_tokens` 32）——請求本身也算活動，所以安靜期間每 `keep_warm_secs` 秒一次。`Pipeline.start()` 開好來源後、啟動 worker 之前啟動（來源一下就讀完時 capture 執行緒可能在 `start()` 返回前就結束 pipeline，之後才啟動就沒人停止它）、pipeline 以任何方式結束（`stop()`、來源讀完、錯誤）時停止；`stop()` 不等進行中的請求（最多是它的讀取逾時，之後不再送）。失敗（`TranslationError`）記 warning、其他例外（程式錯誤）記 error 與 traceback，兩者共用限流：30 分鐘內重複的失敗只記 debug，恢復時記 info；都不影響 session。每次送出記一行 info（`translation idle for … s; sending a keep-warm request`）。遠端服務時原樣回傳，不包裝也不送請求。設為 0 時翻譯器不包裝、不定期送請求，`keep_warm` 換成 `keep_warm.WarmUpOnEnable`：只在執行中開啟翻譯（從關閉變成開啟）時於背景 daemon 執行緒預熱一次（同時只有一個預熱在進行；失敗只記 warning），因為以「只顯示原文」開始的 session 沒有開場預熱。逐步模式（測試、smoke）不啟動。**只顯示原文**（`translation.enabled=false`，Milestone 14）時保溫是「不動作」的（`KeepWarm(active=False)`）：不建立執行緒、不送任何請求；執行中開啟翻譯（`Pipeline.set_translation_enabled(True)` → `KeepWarm.set_active(True)`）時才建立執行緒並先在背景預熱一次（以「開啟翻譯後」的設定組請求），之後照常保溫；再關閉就停止送請求。翻譯器在 session 開始時就要包好（活動才記得到），所以不能等開啟時才建立。不需要翻譯的語言組合（影片翻譯、收聽與字幕同一個 Whisper 語言）仍原樣回傳。
+- `attach_keep_warm(components, settings, mode)`：**執行中的保溫**。開場預熱之後，影片長時間沒有對白時翻譯請求會停下來，Ollama 閒置 5 分鐘仍會卸載模型，下一句的即時翻譯又會逾時；翻譯器對本機服務的每個請求都帶 `keep_alive: "30m"`（`factory.LOCAL_KEEP_ALIVE`，T1；`create_translators()` 與 `ping_translation_models()` 都帶，遠端服務不帶），新版 Ollama 因此在 30 分鐘沒有請求後才卸載；舊版 Ollama 會忽略這個欄位，所以仍由引擎定期送請求當後備。翻譯服務在 loopback 位址且 `translation.keep_warm_secs > 0` 時，兩個翻譯器包成 `keep_warm.ActivityTranslator`（每次 `translate`／`stream` 的開始與結束回報給 `KeepWarm.begin()`／`end()`；有請求進行中時不算閒置，所以不會和比間隔還久的翻譯並行送保溫），並在 `PipelineComponents.keep_warm` 放一個 `keep_warm.KeepWarm`：背景執行緒（daemon）在閒置滿 `keep_warm_secs` 秒時呼叫 `ping_translation_models()`——與開場預熱相同的請求（`read_timeout` 60 秒、不重試、`max_tokens` 32）——請求本身也算活動，所以安靜期間每 `keep_warm_secs` 秒一次。`Pipeline.start()` 開好來源後、啟動 worker 之前啟動（來源一下就讀完時 capture 執行緒可能在 `start()` 返回前就結束 pipeline，之後才啟動就沒人停止它）、pipeline 以任何方式結束（`stop()`、來源讀完、錯誤）時停止；`stop()` 不等進行中的請求（最多是它的讀取逾時，之後不再送）。失敗（`TranslationError`）記 warning、其他例外（程式錯誤）記 error 與 traceback，兩者共用限流：30 分鐘內重複的失敗只記 debug，恢復時記 info；都不影響 session。每次送出記一行 info（`translation idle for … s; sending a keep-warm request`）。遠端服務時原樣回傳，不包裝也不送請求。設為 0 時翻譯器不包裝、不定期送請求，`keep_warm` 換成 `keep_warm.WarmUpOnEnable`：只在執行中開啟翻譯（從關閉變成開啟）時於背景 daemon 執行緒預熱一次（同時只有一個預熱在進行；失敗只記 warning），因為以「只顯示原文」開始的 session 沒有開場預熱。逐步模式（測試、smoke）不啟動。**只顯示原文**（`translation.enabled=false`，Milestone 14）時保溫是「不動作」的（`KeepWarm(active=False)`）：不建立執行緒、不送任何請求；執行中開啟翻譯（`Pipeline.set_translation_enabled(True)` → `KeepWarm.set_active(True)`）時才建立執行緒並先在背景預熱一次（以「開啟翻譯後」的設定組請求），之後照常保溫；再關閉就停止送請求。翻譯器在 session 開始時就要包好（活動才記得到），所以不能等開啟時才建立。不需要翻譯的語言組合（影片翻譯、收聽與字幕同一個 Whisper 語言）仍原樣回傳。
 - `build_components(settings, mode, *, on_loaded=None) -> PipelineComponents`（v0.2.x：`device` 為 "cuda"／"cpu" 且兩條路徑各載入一個模型時，兩個模型各用一條執行緒**同時載入**，"auto" 仍依序——理由、CTranslate2 原始碼依據與實測見 `asr.md`「載入時間」；載入任何模型前先以 `_require_downloaded()` 檢查兩個模型在清單中且已下載。任一個載入失敗時等另一個結束、`close()` 放回模型池，再丟出錯誤，即時路徑的錯誤優先、其他失敗記 error log；`on_loaded("asr_fast"|"asr_final")` 依完成順序在呼叫端的執行緒上呼叫，丟出例外時兩個模型照樣放回模型池）：`SileroVad`、兩個 transcriber（各自的 `*_compute_type`、`*_cpu_threads`，共用 `device` 與 cuBLAS 目錄；Milestone 16：模型、精度、執行緒數都相同時只載入一次——`workers=2`、完整路徑用 `with_options()`，兩條路徑共用一份權重仍可並行，見 `hardware.md`「兩條路徑共用一份權重」）、兩個 `OpenAICompatibleTranslator`（即時路徑 `max_retries=0`、`read_timeout=10 s`：重試只會讓即時字幕更晚；完整路徑用翻譯模組預設值；Milestone 16：共用依 `translation.glossary` 建立的 `Glossary`，並各自包上 `ContextFallbackTranslator`——譯文像是翻出前文時不帶前文重翻一次，見 `translate.md`「前文處理」）、filter。
 
 ## Tech Stack

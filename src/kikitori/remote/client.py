@@ -1259,6 +1259,15 @@ class HostDownload:
                         "error",
                     )
                 }
+                # 下載錯誤代碼（0.5 起的 B 才送）；較新的 B 多出的種類當成 other
+                code = reply.get("code")
+                progress["code"] = (
+                    None
+                    if code is None
+                    else code
+                    if code in rp.DOWNLOAD_ERROR_CODES
+                    else "other"
+                )
                 last = progress
                 if self._cancelled.is_set():
                     return
@@ -1280,6 +1289,8 @@ class HostDownload:
                 "total_bytes": last["total_bytes"],
                 "state": "error",
                 "error": error[: rp.MAX_DETAIL_CHARS],
+                # 連不上或回覆不合格：不知道 B 的下載是怎麼了
+                "code": None,
             }
         )
 

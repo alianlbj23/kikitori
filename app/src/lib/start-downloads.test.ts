@@ -41,7 +41,7 @@ function progress(
   total = 100,
   error: string | null = null,
 ): DownloadProgressEvent {
-  return { model, kind, downloaded_bytes: done, total_bytes: total, state, error };
+  return { model, kind, downloaded_bytes: done, total_bytes: total, state, error, code: null };
 }
 
 /** Lets the rejected engine calls settle. */
@@ -106,9 +106,14 @@ describe("downloads before starting", () => {
       { kind: "asr", model: "large-v3-turbo", sizeBytes: 1 },
     ]);
     flow.onProgress(progress("asr", "small", "done"));
-    flow.onProgress(progress("asr", "large-v3-turbo", "error", 5, 100, "OSError: disk full"));
+    flow.onProgress(progress("asr", "large-v3-turbo", "error", 5, 100, "OSError: [Errno 28] No space left on device"));
     expect(flow.state.phase).toBe("failed");
-    expect(flow.state.items[1]!.error).toBe("OSError: disk full");
+    // M3: the item keeps the plain sentence with the next step, not the engine's words.
+    expect(flow.state.items[1]!.error).toBe("硬碟空間不足。清出空間後按「重新下載」。");
+    // N3: the sentence and the button use the same word.
+    const failed = startDownloadsView(flow.state, "")!;
+    expect(failed.retryLabel).toBe("重新下載");
+    expect(failed.message).toContain("「重新下載」");
     expect(flow.active).toBe(false);
     expect(starts).not.toHaveBeenCalled();
 
@@ -148,6 +153,8 @@ describe("downloads before starting", () => {
     const view = startDownloadsView(flow.state, "http://localhost:11434/v1")!;
     expect(view.tone).toBe("bad");
     expect(view.canRetry).toBe(true);
+    // Nothing to download again here: the server is asked again.
+    expect(view.retryLabel).toBe("Retry");
     expect(view.message).toContain("http://localhost:11434/v1");
     if (blocker === "pull_unsupported") expect(view.message).toContain("qwen3.5:9b");
     if (blocker === "server_unreachable") expect(view.message).toContain("ollama serve");
@@ -213,7 +220,7 @@ describe("download panel text", () => {
     expect(view.items[0]).toEqual({
       label: "Speech recognition model small",
       percent: 50,
-      text: "50%, 242 MB of 484 MB",
+      text: "50%, 242\u00A0MB of 484\u00A0MB",
       tone: "busy",
     });
     expect(view.items[1]).toMatchObject({ label: "Translation model qwen3.5:9b", text: "Preparing the download" });

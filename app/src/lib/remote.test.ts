@@ -19,8 +19,11 @@ import {
   formatDigits,
   formatFingerprint,
   formatHostPort,
+  hostInfoActions,
   hostInfoErrorText,
+  hostInfoShortError,
   hostSummary,
+  isExpectedHostInfoFailure,
   isPairDialogFinished,
   isPairingDigits,
   isValidHost,
@@ -32,6 +35,11 @@ import {
   pairCommandDone,
   pairCommandFailed,
   pairDialogView,
+  PAIRING_WINDOW_MS,
+  formatCountdown,
+  portRangeError,
+  primaryPairAction,
+  serverErrorText,
   pairFailureText,
   pairedDate,
   parseHostInfo,
@@ -40,6 +48,7 @@ import {
   parsePairingState,
   parsePort,
   parseRemoteEvent,
+  trustedNames,
   parseRemoteStatus,
   reconnectNotice,
   remoteErrorActions,
@@ -136,8 +145,11 @@ describe("settings.compute", () => {
     };
     // An engine from before `listen_port` listened on `port`.
     expect(computeFromSettings({ port: 47200 }, quiet).listen_port).toBe(47200);
-    expect(computeFromSettings({ port: 65535 }, quiet).listen_port).toBe(DEFAULT_COMPUTE_PORT);
     const warnings: string[] = [];
+    // 65535 is out for both ports (the engine reads an old one as the default).
+    const edge = computeFromSettings({ port: 65535 }, (f) => warnings.push(f));
+    expect([edge.port, edge.listen_port]).toEqual([DEFAULT_COMPUTE_PORT, DEFAULT_COMPUTE_PORT]);
+    expect(warnings.splice(0)).toEqual(["compute.port"]);
     // 65535 is out: pairing listens on the next port.
     expect(computeFromSettings({ listen_port: 65535 }, (f) => warnings.push(f)).listen_port).toBe(DEFAULT_COMPUTE_PORT);
     expect(computeFromSettings({ listen_port: "47100" }, (f) => warnings.push(f)).listen_port).toBe(DEFAULT_COMPUTE_PORT);
@@ -192,11 +204,11 @@ describe("compute host form", () => {
     expect(isValidHost("a".repeat(253))).toBe(true);
   });
 
-  it("parses ports in 1024–65535 only", () => {
+  it("parses ports in 1024–65534 only", () => {
     expect(parsePort(" 47100 ")).toBe(47100);
     expect(parsePort("1024")).toBe(1024);
-    expect(parsePort("65535")).toBe(65535);
-    for (const raw of ["", "1023", "65536", "47100.5", "-1", "4e4", "port"]) expect(parsePort(raw), raw).toBeNull();
+    expect(parsePort("65534")).toBe(65534);
+    for (const raw of ["", "1023", "65535", "65536", "47100.5", "-1", "4e4", "port"]) expect(parsePort(raw), raw).toBeNull();
   });
 
   it("validates: an empty host is fine to save but not to pair", () => {
@@ -205,7 +217,10 @@ describe("compute host form", () => {
     expect(validateRemoteForm({ host: "10.0.0.2", port: "47100" }, true)).toEqual({});
     const errors = validateRemoteForm({ host: "http://10.0.0.2", port: "80" }, true);
     expect(errors.host).toBe(t("validation.remoteHost", { max: 253 }));
-    expect(errors.port).toBe(t("validation.remotePort", { min: 1024, max: 65535 }));
+    expect(errors.port).toBe(t("validation.remotePort", { min: 1024, max: 65534 }));
+    // S13: the compute host's port and the one typed here have one range (pairing uses the next port).
+    expect(validateRemoteForm({ host: "10.0.0.2", port: "65535" }, true).port).toBe(portRangeError());
+    expect(validateRemoteForm({ host: "10.0.0.2", port: "65534" }, true)).toEqual({});
   });
 
   it("round-trips the settings and only reports real changes", () => {
@@ -228,6 +243,39 @@ describe("compute host form", () => {
     expect(formatHostPort("10.0.0.2", DEFAULT_COMPUTE_PORT)).toBe("10.0.0.2");
     expect(formatHostPort("10.0.0.2", 47200)).toBe("10.0.0.2:47200");
     expect(formatHostPort("fd7a::1", 47200)).toBe("[fd7a::1]:47200");
+  });
+});
+
+describe("paired lists", () => {
+  const entry = (spki: string, name: string, fingerprint: string) => ({ spki, name, fingerprint, paired_at: "2026-11-20T03:04:05Z" });
+
+  it("adds the fingerprint's first characters only to names that repeat (item 9)", () => {
+    const names = trustedNames(
+      [entry("a", "DESKTOP-1", "ab12 cd34"), entry("b", "DESKTOP-1", "ef56 7890"), entry("c", "Laptop", "1111 2222")],
+      "?",
+    );
+    expect(names.get("a")).toBe("DESKTOP-1（ab12）");
+    expect(names.get("b")).toBe("DESKTOP-1（ef56）");
+    expect(names.get("c")).toBe("Laptop");
+  });
+
+  it("treats names that differ only in spaces or case as the same, and blank names as the placeholder", () => {
+    const names = trustedNames([entry("a", " Desktop ", "aaaa"), entry("b", "desktop", "bbbb"), entry("c", "", "cccc"), entry("d", "  ", "dddd")], "（未知）");
+    expect(names.get("a")).toBe("Desktop（aaaa）");
+    expect(names.get("b")).toBe("desktop（bbbb）");
+    expect(names.get("c")).toBe("（未知）（cccc）");
+    expect(names.get("d")).toBe("（未知）（dddd）");
+  });
+});
+
+describe("host info failures that are expected", () => {
+  it("are not console errors (N8)", () => {
+    for (const code of ["remote_not_paired", "remote_unreachable", "remote_not_configured", "remote_busy"]) {
+      expect(isExpectedHostInfoFailure(code), code).toBe(true);
+    }
+    for (const code of [null, "remote_error", "remote_identity_error", "remote_incompatible"]) {
+      expect(isExpectedHostInfoFailure(code), String(code)).toBe(false);
+    }
   });
 });
 
@@ -352,6 +400,20 @@ describe("engine://remote events", () => {
   });
 });
 
+describe("serverErrorText (S3: never the engine's English)", () => {
+  it.each([
+    ["no listen address is set", () => t("serve.errorNoAddress")],
+    ["8.8.8.8 is not a private-network or Tailscale address", () => t("serve.errorNotAllowed", { address: "8.8.8.8" })],
+    [
+      "cannot listen on 192.168.1.5:47100: [WinError 10048] address in use",
+      () => t("serve.errorCannotListen", { address: "192.168.1.5:47100" }),
+    ],
+    ["something new", () => t("serve.errorOther")],
+  ])("%s", (error, expected) => {
+    expect(serverErrorText(error)).toBe(expected());
+  });
+});
+
 describe("pairing dialog: this computer pairs with a compute host (client)", () => {
   it("walks waiting → show_digits → confirm → done", () => {
     let d = openPairDialog("client", "10.0.0.2");
@@ -377,7 +439,18 @@ describe("pairing dialog: this computer pairs with a compute host (client)", () 
     expect(pairDialogView(d).busy).toBe(true);
     d = applyPairingEvent(d, pairing({ state: "done" }))!;
     expect(isPairDialogFinished(d)).toBe(true);
-    expect(pairDialogView(d)).toMatchObject({ text: t("pair.doneClient"), actions: ["close"], tone: "ok", busy: false });
+    expect(pairDialogView(d)).toMatchObject({
+      text: t("pair.doneClient"),
+      actions: ["use_host", "close"],
+      tone: "ok",
+      busy: false,
+    });
+    // Already sending audio to a compute host: nothing to switch to.
+    expect(pairDialogView(d, { listenHost: null, listenPort: null, now: 0, usingHost: true })).toMatchObject({
+      text: t("pair.doneClientUsing"),
+      actions: ["close"],
+    });
+    expect(primaryPairAction(pairDialogView(d).actions)).toBe("use_host");
   });
 
   it("goes from starting to waiting when the command answers first", () => {
@@ -398,7 +471,12 @@ describe("pairing dialog: this computer pairs with a compute host (client)", () 
 
   it("explains failures by code, and command rejections by their message", () => {
     let d = applyPairingEvent(openPairDialog("client", "h"), pairing({ state: "failed", code: "unreachable" }))!;
-    expect(pairDialogView(d)).toMatchObject({ text: t("pair.failed.unreachable"), tone: "bad", actions: ["close"] });
+    expect(pairDialogView(d)).toMatchObject({
+      text: t("pair.failed.unreachable"),
+      tone: "bad",
+      actions: ["retry", "edit_address", "close"],
+    });
+    expect(primaryPairAction(pairDialogView(d).actions)).toBe("retry");
     d = applyPairingEvent(openPairDialog("client", "h"), pairing({ state: "failed" }))!;
     expect(d.code).toBe("internal_error");
     d = pairCommandFailed(openPairDialog("client", "h"), "already pairing")!;
@@ -407,6 +485,40 @@ describe("pairing dialog: this computer pairs with a compute host (client)", () 
 });
 
 describe("pairing dialog: another computer pairs with this one (server)", () => {
+  it("waits with three steps, the address in large type and the time left (S5)", () => {
+    const d = pairCommandDone(openPairDialog("server"), 1_000)!;
+    expect(d.openedAt).toBe(1_000);
+    const ctx = { listenHost: "192.168.8.155", listenPort: 47614, now: 1_000 + 1_500, usingHost: false };
+    expect(pairDialogView(d, ctx)).toMatchObject({
+      steps: [t("pair.stepOpen"), t("pair.stepAddress"), t("pair.stepPair")],
+      address: { host: "192.168.8.155", port: "47614" },
+      countdown: t("pair.remaining", { time: "4:59" }),
+    });
+    expect(pairDialogView(d, { ...ctx, now: 1_000 + PAIRING_WINDOW_MS + 5_000 }).countdown).toBe(
+      t("pair.remaining", { time: "0:00" }),
+    );
+    // The engine's "waiting" event before the command's answer starts the clock all the same.
+    const early = applyPairingEvent(openPairDialog("server"), pairing({ role: "server", state: "waiting" }))!;
+    expect(pairCommandDone(early, 7)?.openedAt).toBe(7);
+    // The client's own countdown does not exist: the compute host keeps the time.
+    expect(pairCommandDone(openPairDialog("client", "h"), 1_000)?.openedAt).toBeNull();
+  });
+
+  it("formats the time left as minutes:seconds", () => {
+    expect(formatCountdown(300_000)).toBe("5:00");
+    expect(formatCountdown(61_001)).toBe("1:02");
+    expect(formatCountdown(-5)).toBe("0:00");
+  });
+
+  it("offers another 5 minutes when the window ran out, and the network menu when none is chosen", () => {
+    const expired = applyPairingEvent(pairCommandDone(openPairDialog("server"), 0), pairing({ role: "server", state: "failed", code: "expired" }))!;
+    expect(pairDialogView(expired).actions).toEqual(["reopen", "close"]);
+    const noAddress = pairCommandFailed(openPairDialog("server"), "no address", "remote_no_listen_host")!;
+    expect(pairDialogView(noAddress)).toMatchObject({ text: "no address", actions: ["choose_address", "close"] });
+    const other = pairCommandFailed(openPairDialog("server"), "busy", "remote_pairing_busy")!;
+    expect(pairDialogView(other).actions).toEqual(["retry", "close"]);
+  });
+
   it("waits, then asks for the digits shown on the named computer", () => {
     let d = pairCommandDone(openPairDialog("server"))!;
     expect(pairDialogView(d)).toMatchObject({ text: t("pair.waitingServer"), actions: ["cancel"], digitsInput: false });
@@ -586,7 +698,7 @@ describe("rail and compute host section", () => {
     const waiting = at({ listening: true, peer: { name: "A-PC", fingerprint: "ffff", state: "waiting_resume" } });
     expect(computeRailView(serving, null, waiting).hint).toBe(t("compute.hintServeReconnect", { name: "A-PC" }));
     expect(computeRailView(serving, null, at({ error: "port in use", peer: null }))).toEqual({
-      hint: t("compute.hintServeError", { error: "port in use" }),
+      hint: t("compute.hintServeError", { error: t("serve.errorOther") }),
       error: true,
       rtt: null,
       action: null,
@@ -600,7 +712,7 @@ describe("rail and compute host section", () => {
     expect(serverStateText({ ...s.server, listening: true, port: 47200 })).toBe(
       t("serve.listening", { address: "192.168.8.236:47200" }),
     );
-    expect(serverStateText({ ...s.server, error: "port in use" })).toBe(t("serve.error", { error: "port in use" }));
+    expect(serverStateText({ ...s.server, error: "port in use" })).toBe(t("serve.error", { error: t("serve.errorOther") }));
     expect(serverPeerText(null)).toBe(t("serve.currentNone"));
     expect(serverPeerText({ name: "A-PC", fingerprint: "ffff", state: "connected" })).toBe(
       t("serve.peerConnected", { name: "A-PC" }),
@@ -771,8 +883,12 @@ describe("compute host report: translation models (compute-capacity.md 七)", ()
 describe("engine://remote events of compute-capacity.md 七、八", () => {
   it("parses host_download progress", () => {
     const ev = { kind: "host_download", model: "large-v3", downloaded_bytes: 10, total_bytes: 100, state: "downloading", error: null };
-    expect(parseRemoteEvent(ev)).toEqual(ev);
-    expect(parseRemoteEvent({ ...ev, state: "error", error: "disk full" })).toMatchObject({ state: "error", error: "disk full" });
+    expect(parseRemoteEvent(ev)).toEqual({ ...ev, code: null });
+    expect(parseRemoteEvent({ ...ev, state: "error", error: "disk full" })).toMatchObject({ state: "error", error: "disk full", code: null });
+    // 0.5 compute hosts send the kind of failure; an unknown or misplaced one is dropped.
+    expect(parseRemoteEvent({ ...ev, state: "error", error: "x", code: "disk_full" })).toMatchObject({ code: "disk_full" });
+    expect(parseRemoteEvent({ ...ev, state: "error", error: "x", code: "melted" })).toMatchObject({ code: null });
+    expect(parseRemoteEvent({ ...ev, code: "network" })).toMatchObject({ code: null });
     for (const over of [{ model: "../x" }, { state: "paused" }, { downloaded_bytes: -1 }, { total_bytes: 1.5 }]) {
       expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
     }
@@ -821,5 +937,27 @@ describe("engine://remote events of compute-capacity.md 七、八", () => {
       { peer: { name: "A", fingerprint: "<img>", state: "connected" } },
     ];
     for (const over of bad) expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
+  });
+});
+
+describe("hostInfoActions (R6: a failed compute host probe is never a dead end)", () => {
+  it("offers pairing when the compute host does not know this computer", () => {
+    expect(hostInfoActions("remote_not_paired")).toEqual(["pair", "refresh"]);
+  });
+
+  it("offers to try again or to work on this computer when it cannot be reached", () => {
+    expect(hostInfoActions("remote_unreachable")).toEqual(["refresh", "use_local"]);
+  });
+
+  it("opens the settings when nothing is set up, and otherwise tries again", () => {
+    expect(hostInfoActions("remote_not_configured")).toEqual(["settings"]);
+    expect(hostInfoActions("remote_incompatible")).toEqual(["refresh"]);
+    expect(hostInfoActions(null)).toEqual(["refresh"]);
+  });
+
+  it("says the fixable failures in one short line", () => {
+    expect(hostInfoShortError("remote_not_paired", "10.0.0.5:47100")).toBe("還沒和運算主機 10.0.0.5:47100 配對。");
+    expect(hostInfoShortError("remote_unreachable", "10.0.0.5:47100")).toBe("連不上運算主機 10.0.0.5:47100。");
+    expect(hostInfoShortError("remote_incompatible", "x")).toBeNull();
   });
 });

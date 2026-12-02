@@ -25,7 +25,7 @@ from kikitori.capture.errors import (
     CaptureError,
     DeviceLostError,
     DeviceNotFoundError,
-    PermissionDeniedError,
+    ScreenRecordingPermissionError,
 )
 from kikitori.capture.resample import AudioConverter
 from kikitori.capture.threaded import (
@@ -86,7 +86,7 @@ def map_ns_error(
 ) -> CaptureError:
     """把 ScreenCaptureKit 的 NSError（錯誤碼與說明）轉成 capture 的例外類別。"""
     if code == SC_ERROR_USER_DECLINED:
-        return PermissionDeniedError(f"{_PERMISSION_HINT} ({description})")
+        return ScreenRecordingPermissionError(f"{_PERMISSION_HINT} ({description})")
     if while_running:
         return DeviceLostError(
             f"ScreenCaptureKit stream stopped: {description} (code {code})"
@@ -98,6 +98,30 @@ def _ns_error_info(error: Any) -> tuple[int | None, str]:
     if error is None:
         return None, "unknown error"
     return int(error.code()), str(error.localizedDescription())
+
+
+def init_ns_application(appkit: Any = None) -> bool:
+    """在主執行緒建立隱藏的 NSApplication；回傳是否有做（不在主執行緒時跳過）。
+
+    命令列程式（kikitori 的引擎是 app 的子行程）沒有 NSApplication 時，ScreenCaptureKit 可能
+    因為沒有 WindowServer 連線而失敗；設成 Prohibited 讓引擎不出現在 Dock、不搶焦點。
+    NSApplication 只能在主執行緒建立，而擷取是在 session 的載入執行緒開始的，所以引擎在啟動
+    時（`engine.main.prepare_platform`）先做一次。
+
+    Args:
+        appkit: PyObjC 的 AppKit 模組（測試傳假的）；None 時匯入真的。
+
+    Raises:
+        ImportError: 沒有 pyobjc-framework-Cocoa。
+    """
+    if threading.current_thread() is not threading.main_thread():
+        logger.debug("not on the main thread; skipping NSApplication initialisation")
+        return False
+    if appkit is None:
+        import AppKit as appkit
+    app = appkit.NSApplication.sharedApplication()
+    app.setActivationPolicy_(appkit.NSApplicationActivationPolicyProhibited)
+    return True
 
 
 class _StreamHandler:
@@ -212,16 +236,9 @@ class _PyObjCApi:
         self._keepalive: list[Any] = []
 
     def _ensure_window_server_connection(self) -> None:
-        # 命令列程式（例如 sidecar）沒有 NSApplication 時，ScreenCaptureKit 可能因為
-        # 沒有 WindowServer 連線而失敗；設成 Prohibited 讓程式不出現在 Dock。
-        # NSApplication 只能在主執行緒建立，其他執行緒就跳過並記錄。
-        if threading.current_thread() is not threading.main_thread():
-            logger.debug(
-                "not on the main thread; skipping NSApplication initialisation"
-            )
-            return
-        app = self._appkit.NSApplication.sharedApplication()
-        app.setActivationPolicy_(self._appkit.NSApplicationActivationPolicyProhibited)
+        # 引擎已在啟動時（主執行緒）做過 `init_ns_application()`；這裡留給直接使用本後端的
+        # 程式（例如 experiments/capture_check）。重複呼叫沒有副作用。
+        init_ns_application(self._appkit)
 
     def shareable_content(self, timeout: float) -> Any:
         self._ensure_window_server_connection()
@@ -365,7 +382,7 @@ class ScreenCaptureKitSource:
         return self._buffer.dropped_samples
 
     def start(self) -> None:
-        """取得螢幕內容並開始擷取；權限被拒時拋 `PermissionDeniedError`。"""
+        """取得螢幕內容並開始擷取；權限被拒時拋 `ScreenRecordingPermissionError`。"""
         if self._started:
             raise CaptureError("source already started")
         self._started = True

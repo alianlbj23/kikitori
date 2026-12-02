@@ -1,6 +1,7 @@
 # Spec: ui（Tauri 桌面程式）
 
 > 狀態：Milestone 7 第一階段已實作（2026-11-05）；第二階段（2026-11-05）對齊 Milestone 6 的引擎協定（硬體偵測、推薦、組合驗證、GPU 加速元件與授權）並改用 `bundle.resources` 打包引擎。之後加上自動推薦（第一次執行自動套用、更適合的組合提示、缺少模型的一鍵下載；見「自動推薦」）。Milestone 15 第一階段（2026-11-05）：介面多語系的機制、全部介面文字抽到字典（zh-TW 基準、English），見「介面多語系」。第二階段（2026-11-05）：對齊 Milestone 12–14 的引擎協定——全部引擎訊息碼的字典、任意語言組合的語言選單與推薦預覽、開始時才下載缺少的模型、「顯示翻譯」開關與只顯示原文的字幕（見「語言選單」「開始前下載缺少的模型」「只顯示原文」）。競品比較後的補強（2026-11-06，`competitive-features.md` F1／F5／F6／F8 的 UI 與 Rust 部分）：匯出字幕紀錄與每次自動存檔、字幕視窗的閱讀節奏、OBS 文字檔輸出、翻譯服務連不上時的引導、兩個新的全域快速鍵與「複製診斷資訊」（見「匯出字幕紀錄」「閱讀節奏」「OBS 文字檔」「翻譯服務連不上時」「診斷資訊」）。
+> v0.5（2026-12）：介面改版，見「v0.5 的介面結構」；決策見 ADR-0006（設定改了就存）、ADR-0007（提醒分三類）。
 > 上層約定：`docs/specs/app-architecture.md`（行程架構、引擎協定、視窗、更新）與 `docs/specs/pipeline-engine.md`（協定欄位細節、設定檔結構）。本文件只補充 UI 端的設計，不改協定。
 
 ## 範圍
@@ -31,25 +32,94 @@
 ## 主視窗 `main`
 
 ```text
-┌──────────────┬──────────────────────────────────────────┐
-│ 聞き取り      │  頁面標題（明朝）＋一行說明     [工具]    │
-│ 模式          │ ───────────────────────────────────────── │
-│ ▌影片翻譯     │                                          │
-│  即時口譯     │  頁面內容                                 │
-│ 聲音來源 [▼]  │                                          │
-│ [   開始   ]  │                                          │
-│ 字幕紀錄      │                                          │
-│ 模型          │                                          │
-│ 設定          │                                          │
-│ ● 待命中      │                                          │
-└──────────────┴──────────────────────────────────────────┘
+┌─ 模式列：▣ 這台電腦處理（顏色＋圖示＋文字）──────────────────────────┐
+├──────────────┬──────────────────────────────────────────────────────┤
+│ 聞き取り      │ 提醒列（錯誤、確認；限高、自己捲動，不蓋內容）          │
+│ 字幕 模型• 設定│ ──────────────────────────────────────────────────── │
+│ ············ │ 頁面標題（明朝只給 zh／ja）＋一行說明        [工具]     │
+│ 模式          │ ───────────────────────────────────────────────────── │
+│ ◉影片翻譯     │                                                      │
+│ ○即時口譯     │ 頁面內容（自己捲動；各頁記住捲動位置）                   │
+│ 聲音來源 [▼]  │                                                      │
+│ 運算位置      │                                                      │
+│ 本場資訊 ▸    │                                                      │
+│ ············ │                                                      │
+│ [   開始   ]  │                                                      │
+│ 一行說明＋動作 │                                                      │
+│ 負荷 78%  ▁▂▃ │                                                      │
+│ ● 待命中      │                                                      │
+└──────────────┴──────────────────────────────────────────────────────┘
 ```
+
+### v0.5 的介面結構
+
+2026-12 依 UI 審查（字幕頁、側欄、模型頁、設定頁、跨頁面五份 findings）改版。原則：主要動作（開始）一定看得到、每個停用的
+控制項說明原因與下一步、提醒不蓋內容、設定改了就存。下面各節的舊描述與本節衝突時以本節為準。
+
+- **模式列**（視窗最上方，`lib/mode-bar.ts`；`compute-capacity.md` 九）：這台電腦目前的角色——這台電腦處理／使用運算主機（名稱、
+  連線狀態：待命時「開始時連線」、連線中、已連線、重新連線中）／運算主機模式（替誰處理）。顏色、線條圖示與文字一起變，不只靠顏色；
+  同一個顏色名也染視窗邊緣、側欄選中的角色與開始按鈕。
+- **側欄三段**（`lib/rail.ts`，grid 三列）：
+  - 上段固定：品牌與頁面導覽（字幕、模型、設定）。「模型」項上的小圓點＝模型頁有建議（提醒的「建議」類）。
+  - 中段可捲：模式（radio group，方向鍵切換）、聲音來源、運算位置、本場資訊、說話者；上下有漸層提示還能捲。執行中鎖住的設定收成
+    一段摘要（模式・來源・運算位置），不佔空間。
+  - 下段固定：「開始／停止」、一行說明（為什麼不能按＋可以按的動作：引擎啟動中、引擎失敗＋重新啟動、運算主機未設定＋去設定、
+    未配對＋配對）、一行負荷（「負荷 78%・接近上限」＋細條，折線圖點開才顯示）、引擎狀態。德文、俄文在 1120×740 也看得到開始。
+  - 開始按鈕處理中用 `aria-disabled`＋`aria-busy`＋「啟動中…／停止中…」（`lib/busy-button.ts`），不用 `disabled`，鍵盤焦點不掉。
+    同樣的寫法用在其他「處理中」的按鈕與開關（套用建議、配對、套用組合、接受其他電腦連線、離開詢問的「套用後離開」）。
+- **提醒三類**（`lib/notices.ts`＋`main/notice-bar.ts`，ADR-0007）：錯誤（常駐、`role=alert`、不會被擠掉）、確認（幾秒後自己收起，
+  執行中也顯示）、建議（不進提醒列：「模型」導覽圓點＋模型頁頂端卡片）。提醒列在捲動區外、限高約三分之一視窗、可換行；文字存成
+  字典鍵，切換介面語言時重畫；關閉後焦點移到下一則或頁面標題。詳見「訊息」。
+- **字幕頁的準備清單**（`lib/ready-checklist.ts`，與側欄共用 `lib/start-readiness.ts` 的判斷）：還沒有字幕時，空狀態列出 ✓ 語言、
+  ✓ 辨識模型（或「還要下載 X GB」＋下載／下載中／失敗＋重新下載）、✓ 翻譯服務（或連不上＋安裝 Ollama／只顯示原文）、開始；
+  取代首次啟動堆疊的提醒與「缺少的模型」提醒。第一次自動套用推薦的結果是清單下的一行。載入中、聆聽中（無字幕）各有自己的說明。
+- **無聲音偵測**（`lib/metrics.ts`）：執行中音量低於 −60 dBFS 連續 10 秒，字幕區顯示「沒有聽到聲音」＋檢查清單（影片在播放、沒有靜音、
+  聲音來源選對了）與「停止並換聲音來源」；有聲音就自己消失。不進提醒列。
+- **改了就存**（`lib/autosave.ts`、`lib/field-status.ts`，ADR-0006）：設定頁沒有「儲存設定」；開關與選單一改就存，文字欄位在離開
+  欄位或 Enter 時存，滑桿放開才存（預覽即時）；欄位旁短暫「已儲存」，失敗「沒有存到［重試］」（不悄悄還原）；全頁一個 status 區
+  （錨點列裡）唸出存了哪個欄位。「語言」「術語表」與模型頁的「自訂組合」仍要按「套用」（一次改好幾個值、會換模型），區塊標題顯示
+  「尚未套用」。
+- **離開詢問**：有未套用的「語言」「術語表」「自訂組合」時，換頁或關視窗先問「套用後離開／不套用，離開／留在這頁」（關視窗時是
+  「套用後關閉／不套用，直接關閉／不要關閉」）。Rust `close_guard.rs`：有未存內容時關視窗先交給頁面，3 秒沒回應照常結束。
+- **關閉保護**（`lib/close-guard.ts`、Rust `close_guard.rs`）：頁面在下列情況升起保護（`app_close_guard`）：打字還沒送出的欄位、
+  存檔中或存檔失敗的欄位、未套用的區塊、「本場資訊」打字後 800 ms 內（還沒存）、運算主機位址＋連接埠改了但還沒送出（與已存的
+  不同）、場次結束的自動存檔還在等。有保護時，關視窗（✕、macOS ⌘W）與**所有帶結束碼的結束要求**（`RunEvent::ExitRequested`：
+  macOS 的 ⌘Q／App 選單「結束」——Rust 把預設選單的 Quit 換成一般選單項目，按下時呼叫 `exit(0)`，否則它會直接送 `terminate:`、
+  不經過任何可攔的事件）都改送 `app://close-requested` 給頁面；頁面先 `app_close_ack`，3 秒內沒確認就照常結束，不會困住使用者。
+  頁面的流程（`prepareToQuit`）：送出打字中的欄位、存檔失敗的欄位再試一次、本場資訊立刻存（最多等 2 秒）→ 問未套用的區塊 →
+  仍沒存到的項目（重試仍失敗或仍在存的欄位、本場資訊、未送出的運算主機位址）列在「有設定沒有存到」詢問裡，選「仍要關閉」或
+  「留下」（留下時聚焦第一個沒存到的欄位）→ 跑完場次結束的自動存檔 → `app_exit`。流程中任何一步丟出例外都不直接結束：記錄錯誤後
+  問「關閉時發生問題，仍要關閉嗎？」（關閉／留下）；連這個都問不了才結束。`app_exit`、3 秒逾時與送不出請求時先設「允許結束」
+  旗標，它們引發的結束要求直接放行（不會再問一次、不會無限迴圈）；重啟（`RESTART_EXIT_CODE`，Tauri 不讓它被擋）與沒有結束碼的
+  結束（所有視窗都已關閉）也放行。自動更新不經過結束要求，所以頁面在真正結束前自己跑同一套流程：Windows 在下載完、安裝前
+  （安裝會直接結束程式），macOS／Linux 在按「立即重新啟動」後、`relaunch` 前；使用者選留下就不安裝（之後再按會直接安裝，不重新
+  下載）或不重啟。限制：macOS 從 Dock 選「結束」或登出關機時系統直接送 `terminate:`，不經過這套保護。
+- **配對對話框**（設定頁「多台電腦一起用」）：B 端等待時三步說明、位址與連接埠大字可複製、倒數，到期可「再開放 5 分鐘」；A 端
+  失敗給「重試／修改位址／關閉」，完成給「改用這台運算主機」。按鈕重用、開啟時聚焦主要按鈕、Tab 鎖在對話框內、關閉還原焦點。
+  已配對清單兩邊都用對方回報的電腦名稱（`remote-compute.md`）。
+- **模型頁新結構**（由上而下）：「目前使用」卡（即時／完整字幕模型、翻譯、裝置；「套用建議組合」＋套用後「復原」、「自己選…」
+  展開自訂組合、「為什麼這樣建議？」）→ 自訂組合（收合，「套用」）→ 這台電腦（一句白話摘要，硬體細節收合；「實測速度」）→
+  GPU 加速元件（只在 Windows／Linux＋NVIDIA 顯示）→ 語音辨識模型表（白話說明、記憶體與速度標籤、下載進度含總大小＋取消）→
+  翻譯模型（下載到 Ollama、使用中、授權）→ 振假名辭典、說話者標籤。使用運算主機時改成「運算主機的模型」區塊。自訂組合檢查中或
+  不能用時按「套用」，旁邊說明在等什麼（「還在檢查這個組合…」「這個組合目前不能用…」）。
+- **效能告知**（`lib/perf.ts`，`hardware.md`「效能告知與速度校正」）：記憶體（夠／勉強／不夠）與速度（只有在這台實測過才標
+  順暢／可能跟不上／太慢，沒測過寫「還沒測過」＋CPU 的估計）兩個標籤，不合成一個「跑得動」。Mac 第一次啟動的卡片一句結論＋
+  一顆按鈕、開始前確認（模型可能太慢時）、執行中負荷區塊下「跟不上？」連結。
+- **字幕視窗狀態列**（`lib/session-health.ts` → Rust `overlay_set_status` → overlay）：只看字幕視窗的人也知道「載入中…」、
+  「字幕中斷（回主視窗按『開始』）」、「跟不上（負荷過高）」；一切正常時隱藏。
+- **全域快速鍵開關**：設定頁「使用全域快速鍵」（`shortcuts.enabled`，見「全域快速鍵」）；關閉時字幕頁的快速鍵說明說「已關閉」，
+  不說「被占用」。
+- **跨頁面**：寬螢幕時提醒列與頁面內容同寬（920 px）並對齊；側欄用深色細捲軸（淺色主題也是）；`<summary>` 至少 24 px 高；
+  會跳動的數字（下載、進度、負荷）用 `tabular-nums`；`console.error` 一律附 `describeError` 的在地化說明；`color-mix()` 前面
+  都有一行不用它的宣告（舊版 WebKitGTK）；「清除整份紀錄」換行到行首時拿掉前面的分隔線（`lib/line-start.ts`）。
 
 ### 左側控制列
 
+v0.5 的三段結構見上節；以下是各控制項的行為。
+
 - **模式**：影片翻譯（`media`，擷取系統播放的聲音）／即時口譯（`interpret`，麥克風）。說明文字依設定顯示語言方向：影片翻譯「韓文譯成西班牙文」（收聽語言為自動偵測時「自動偵測語言，譯成…」），口譯「繁體中文與日文互譯」；關閉「顯示翻譯」時改為「…（只顯示原文）」。語言名稱由 `Intl.DisplayNames` 依介面語系產生。執行中不能切換。切換時以 `settings.set {mode, <mode>.device_id}` 記住，設定頁的語言區塊同時換成該模式的欄位。
 - **聲音來源**：`devices.list` 依模式過濾（`loopback`／`microphone`）。第一個選項「預設：<裝置名稱>」代表 `device_id: null`。選擇會寫回設定檔該模式的 `device_id`；先前選的裝置不存在時提示並改用預設。
-- **開始／停止**：字幕黃按鈕；執行中改成黃色外框的「停止」。開始時呼叫 `session.start {mode, device_id}`（`device_id` 一律明確傳送，`null` = 預設裝置），清空字幕紀錄，並自動顯示字幕視窗。選用的模型還沒下載時先下載、完成後自動開始（見「開始前下載缺少的模型」）；下載與自動開始進行中按鈕停用。
+- **開始／停止**：字幕黃按鈕；執行中改成黃色外框的「停止」。開始時呼叫 `session.start {mode, device_id}`（`device_id` 一律明確傳送，`null` = 預設裝置），清空字幕紀錄，並自動顯示字幕視窗。選用的模型還沒下載時先下載、完成後自動開始（見「開始前下載缺少的模型」）；下載與自動開始進行中按鈕是 `aria-disabled`（焦點不掉），下方一行說明在等什麼。只有這個 session 還沒收到任何狀態事件時才顯示「正在載入模型」（狀態事件可能比 `session.start` 的回應先到）。
 - **狀態列**：結合橋接狀態（引擎行程）與引擎的 `status` 事件：正在啟動引擎／待命中／正在載入模型／正在聆聽／發生錯誤，已停止／引擎意外結束，正在重新啟動／引擎無法啟動。失敗或停止時顯示原因與「重新啟動引擎」。執行中狀態下方另有小型音量表與延遲（見「延遲、落後與音量」）。
 
 ### 字幕紀錄頁
@@ -58,11 +128,14 @@
 - 「顯示翻譯」關閉時只列原文（譯文列不顯示，`lib/subtitles.ts` 的 `lineDisplay`）；已翻譯的句子保留譯文，再打開時重新顯示。
 - 即時字幕（`is_final=false`）在左側加字幕黃細條，原文與譯文都只有**還可能改變的尾巴**是淡色、已穩定的前段（`stable_chars`、`translation_stable_chars`）照一般亮度（見「穩定的即時字幕」）；同一個 `utterance_id` 的完整翻譯到達時原地取代。最多保留 300 句。使用者停在底部時自動捲動，往上翻時不打擾。
 - 每一列 `content-visibility: auto`（最新 3 列除外，跟著捲到底需要它們的實際高度）：畫面外的列不排版、不塑形、不繪製，切換「顯示翻譯」或介面語系時不必重排最多 300 列（v0.2.0 長時間測試中主視窗 renderer 因此每次多留約 80 MiB，見 `experiments/memory_soak/README.md`「CDP soak」）。音量表以 `transform: scaleX()` 動畫（不觸發排版），每秒的狀態列與匯出說明只寫入改變的值。
-- 工具：顯示字幕視窗、滑鼠穿透、**顯示翻譯**三個開關、「清除紀錄」與「**匯出**」選單（見「匯出字幕紀錄」）。開關下方逐行說明全域快速鍵（滑鼠穿透、切換顯示翻譯、清除字幕，以及 v0.3 的請對方再說一次、暫停字幕、顯示最近字幕）；被其他程式占用的快速鍵改為提示「已被其他程式占用，無法使用」，其餘照常（不擋其他功能）。
-- 「清除紀錄」同時清掉匯出用的紀錄：清掉的內容之後不會被匯出。
-- 空狀態：說明下一步（選模式與來源後按「開始」）。
+- 工具：顯示字幕視窗、滑鼠穿透、**顯示翻譯**三個開關、「加入術語表」、「**匯出**」選單（見「匯出字幕紀錄」）與隔一條分隔線的「**清除整份紀錄**」。有字幕後頁首工具固定在上方（sticky）、說明收起。快速鍵說明收成一行（「鍵盤快速鍵：Ctrl+Alt+K 切換滑鼠穿透，另有 5 個」，Mac 顯示 ⌃⌥K）＋可展開的全部清單（`lib/shortcuts.ts`）；被其他程式占用或已關閉合併成一行說明。
+- 「清除整份紀錄」同時清掉匯出用的紀錄：清掉的內容之後不會被匯出。按下後字幕區顯示「已清除 N 句［復原］」10 秒（`lib/transcript-clear.ts`）；執行中復原＝舊紀錄＋清除後的新句子合併；這 10 秒內結束的場次，自動存檔等使用者決定後才存。快速鍵「清除字幕」改名「清空字幕視窗」（只清字幕視窗）。
+- 往上捲時有新字幕：右下「↓ 有 N 句新字幕」，按下捲到最新。只有一種來源語言時不顯示每列的語言標籤。
+- 空狀態：準備清單（見「v0.5 的介面結構」）；運算主機角色時改成「運算主機」面板（h1「運算主機」、隱藏字幕工具）。
 
 ### 模型頁
+
+v0.5 的區塊順序與「目前使用」卡見「v0.5 的介面結構」；以下各項的資料與規則照舊（文字改白話、硬體細節收合）。
 
 協定依 `pipeline-engine.md`「協定變更（Milestone 6）」。進入頁面（或按「重新偵測」）時同時送 `hardware.detect` 與 `models.list`；兩者在引擎的背景工作執行緒上依序處理，回應以 `id` 對應，可能晚於之後送出的其他請求（UI 不假設回應順序，見「回應順序」）。任一個失敗只影響自己那一塊。
 
@@ -90,14 +163,16 @@
   - 偵測失敗：保留預設組合並說明原因（「無法偵測這台電腦的硬體：…先使用預設的組合（即時 base、完整 small）…」）；設定檔沒寫，下次啟動會再試。套用失敗：說明原因、請使用者到模型頁確認（逾時的請求仍可能已寫入，所以不宣稱用的是預設值），並重新讀取設定。
   - **不覆寫使用者的選擇**：偵測期間使用者存了組合 → 不送套用；送出後才存的情況由引擎的 `only_if_new` 在同一把鎖內擋下（`applied: null` → 不顯示訊息）。自動套用不清掉組合表單尚未儲存的修改。
   - 之後手動修改組合不會再被自動套用（設定檔已存在，`is_new=false`）；只會出現下面的提示。
-- **「有更適合這台電腦的組合」**：啟動時（第一次執行處理完之後）、引擎重啟後（例如 GPU 加速元件安裝後自動重啟）、進入模型頁與按「重新偵測」時送 `settings.preview_recommendation`。`differs=true` 且指紋不在 `settings.ui.dismissed_recommendations` 時顯示訊息（列出新組合）與「套用」（`settings.apply_recommendation`）、「不要再提醒」（指紋加入 `ui.dismissed_recommendations`，保留最近 10 個，`settings.set {"ui": {...}}`）、「關閉」（只在這個視窗不再顯示）。不同的推薦有不同指紋，會再提醒一次。套用、儲存自訂組合時立即收起，並丟掉還在路上的預覽回應（`Latest`），剛存的組合不會被舊的比較結果誤判。比較只在引擎做（`differs`），UI 不自己比對設定。
-- **缺少的模型**：自動套用、按「套用」之後、儲存自訂組合之後，重新讀取 `models.list`；選用的 ASR 模型（即時、完整，去重）有未下載的 → 訊息「還需要下載 large-v3-turbo（共約 1.6 GB）才能開始。」與「下載缺少的模型」（只下載這幾個，不會自動下載 GB 級的檔案）。下載中原地更新進度（「正在下載 large-v3-turbo 40%…」），失敗顯示原因與「重新下載」，完成後「模型已下載完成，可以按『開始』了。」使用者不先下載也沒關係：按「開始」時會下載缺少的模型再自動開始（見「開始前下載缺少的模型」；第二階段起取代「下載中按開始只提示等待」與 `model_not_downloaded` 時只列出缺少模型的做法）。儲存語言（即使同時改用推薦的模型）不會跳出這則訊息：選語言不下載是語言規格的要求。
+- **「有更適合這台電腦的組合」**：啟動時（第一次執行處理完之後）、引擎重啟後（例如 GPU 加速元件安裝後自動重啟）、進入模型頁與按「重新偵測」時送 `settings.preview_recommendation`。`differs=true` 且指紋不在 `settings.ui.dismissed_recommendations` 時顯示建議（v0.5 起是提醒的「建議」類：「模型」導覽圓點＋模型頁頂端卡片，只列會變的項目；只差精度或執行緒時不提）與「套用」（`settings.apply_recommendation`）、「不要再提醒」（指紋加入 `ui.dismissed_recommendations`，保留最近 10 個，`settings.set {"ui": {...}}`）、「關閉」（只在這個視窗不再顯示）。不同的推薦有不同指紋，會再提醒一次。套用、儲存自訂組合時立即收起，並丟掉還在路上的預覽回應（`Latest`），剛存的組合不會被舊的比較結果誤判。比較只在引擎做（`differs`），UI 不自己比對設定。
+- **缺少的模型**：自動套用、按「套用」之後、儲存自訂組合之後，重新讀取 `models.list`；選用的 ASR 模型（即時、完整，去重，`missingModels`）有未下載的 → 字幕頁準備清單的「辨識模型」列說還要下載哪些（約多大）與「下載」（只下載這幾個，不會自動下載 GB 級的檔案；v0.5 前是一則提醒）。下載中原地更新進度，失敗顯示原因與「重新下載」，完成後該列打勾。使用者不先下載也沒關係：按「開始」時會下載缺少的模型再自動開始（見「開始前下載缺少的模型」；第二階段起取代「下載中按開始只提示等待」與 `model_not_downloaded` 時只列出缺少模型的做法）。儲存語言（即使同時改用推薦的模型）不會跳出這則訊息：選語言不下載是語言規格的要求。
 
 #### 回應順序
 
 背景方法（`hardware.detect`、`models.list`、`models.validate`、`settings.apply_recommendation`、`settings.preview_recommendation`）可能晚於之後送出的請求才回應。Rust 端一律以 `id` 配對（`connection.rs`），不依賴順序；前端的即時檢查以 `Latest`（遞增 token）只套用**最新一次**輸入的結果，較慢回來的舊結果直接丟棄。測試：`connection.rs` 的亂序回應單元測試、`engine.rs` 對 `fake_engine.py`（背景方法延遲 0.3 秒）確認後送出的 `settings.get` 先回應且兩邊都拿到自己的結果、`combination.test.ts` 模擬兩個重疊請求反向完成。
 
 ### 設定頁
+
+v0.5：「改了就存」（ADR-0006）——下表的欄位改了就各自儲存（`settings.set` 一次只送那一欄的部分設定，`settingsFieldPatch`），沒有「儲存設定」按鈕；頁首一句「其他設定改了就會自動儲存」與錨點列（語言、翻譯、字幕、術語表、紀錄與 OBS、多台電腦、關於；固定在上方，內含全頁的 status 區）。「語言」「術語表」的按鈕改叫「套用」並在標題旁顯示「尚未套用」；下一次開始才生效的欄位說「下一次開始時生效」；引擎重連重新填表時不覆蓋正在編輯、不合法或存失敗的欄位。「字幕」區塊另有「恢復預設外觀」（確認後把外觀欄位全部改回預設，OBS 選擇不算外觀）。遠端位址＋連接埠是一組，以「配對」提交；「接受其他電腦連線」在未選網路時不送出、說明缺什麼，切換中是 `aria-disabled`（焦點不掉）。多台電腦的兩個區塊收在「多台電腦一起用」（`<details>`，角色不是本機時預設展開）：「這台交給別台處理」「這台幫別台處理」；兩處連接埠都是 1024–65534（配對埠是它＋1）。
 
 | 區塊 | 欄位 | 寫入設定 |
 |---|---|---|
@@ -112,7 +187,7 @@
 
 - 翻譯模型改在模型頁的「自訂組合」選擇（第一階段在設定頁），讓同一份表單涵蓋整個組合、一起經過 `models.validate`（授權、是否在伺服器上、記憶體）。
 - 授權地區說明：部分翻譯模型（例如騰訊 HY-MT）的授權不適用於歐盟、英國與南韓；kikitori 無法得知使用者所在地，所以預設不推薦。2026-11-06 起建議組合一律只用沒有地區限制的 Qwen3.5（`translate.md`「推薦」），勾選與否都不改變建議組合；勾選後，在自訂組合手動選用這些模型時檢查不再顯示授權地區的警告（`settings.regionHelp`、儲存後的 `settings.savedRegion` 都這樣說明）。
-- **關於**：顯示「本程式內含的 Intel® OpenMP 等第三方元件依其各自授權條款提供；不得對其進行逆向工程。」（Intel EULA for Developer Tools 的再散布條件，見 `packaging-ci.md`）。正式版有兩個授權資料夾，各自一行顯示完整路徑（可選取）與一個按鈕：程式本身 `<資源目錄>/licenses`（kikitori 的 LICENSE、Tauri／Rust crate 與前端 npm 套件的授權全文、MPL-2.0 crate 的原始碼取得方式；`packaging-ci.md`「app 的第三方授權聲明」）→「開啟程式的第三方授權資料夾」；語音引擎 `<資源目錄>/kikitori-engine/THIRD_PARTY_LICENSES` →「開啟引擎的第三方授權資料夾」。只顯示實際存在的資料夾；兩者都不在（開發版）時改為說明正式版的位置。路徑由 Rust 的 `app_about` 指令算出（`app_licenses`、`engine_licenses`，不存在時為 `null`）；開啟由 `open_third_party_licenses {folder: "app" | "engine"}` 完成——前端只能傳這兩個名稱之一（serde enum，其他值在反序列化時就被拒絕），路徑一律在 Rust 端決定，所以不需要給前端 opener 的路徑權限。
+- **關於**：顯示「本程式內含的 Intel® OpenMP 等第三方元件依其各自授權條款提供；不得對其進行逆向工程。」（Intel EULA for Developer Tools 的再散布條件，見 `packaging-ci.md`）。正式版有兩個授權資料夾，各自一行顯示完整路徑（可選取）與一個按鈕：程式本身 `<資源目錄>/licenses`（kikitori 的 LICENSE、Tauri／Rust crate 與前端 npm 套件的授權全文、MPL-2.0 crate 的原始碼取得方式；`packaging-ci.md`「app 的第三方授權聲明」）→「開啟程式的第三方授權資料夾」；語音引擎 `<資源目錄>/kikitori-engine/THIRD_PARTY_LICENSES` →「開啟引擎的第三方授權資料夾」。只顯示實際存在的資料夾；兩者都不在（開發版）時改為說明正式版的位置。路徑由 Rust 的 `app_about` 指令算出（`app_licenses`、`engine_licenses`，不存在時為 `null`；另有 `platform`＝建置平台 `windows`／`macos`／`linux`，macOS 的「Preview」標示看它，引擎沒起來也顯示）；開啟由 `open_third_party_licenses {folder: "app" | "engine"}` 完成——前端只能傳這兩個名稱之一（serde enum，其他值在反序列化時就被拒絕），路徑一律在 Rust 端決定，所以不需要給前端 opener 的路徑權限。
 - 只存環境變數名稱，金鑰本身不經過 UI、不寫入任何檔案。
 - 儲存前先在前端驗證（網址必須 http/https、變數名稱 `^[A-Za-z_][A-Za-z0-9_]*$`、數值範圍），錯誤顯示在欄位下方。引擎回傳 `invalid_settings` 時依訊息中的欄位路徑（例如 `translation.base_url: …`）標到對應欄位。
 - 字幕外觀存在設定檔的 `subtitle` 物件（引擎原樣保存、不解讀）；儲存後同時透過 `overlay_set_style` 推給字幕視窗。`subtitle.obs_output` 與外觀放在同一個物件，但**不是** `OverlayStyle` 的欄位（Rust 端 `deny_unknown_fields`）：前端讀設定時把它拆成 `Settings.obs_output`，儲存時合併回 `subtitle`，改變時另外送 `obs_set_output`。引擎就緒讀到設定時也送一次。
@@ -136,7 +211,7 @@
 
 - **開始前**：依最近一次的 `models.list` 找出選用但未下載（或下載中）的 ASR 模型，有就先下載再開始，不送 `session.start`。翻譯模型不在開始前檢查：只有引擎知道伺服器是不是 Ollama。
 - **開始後引擎回報**：`status error` 的 `translation_model_missing` → 對 `data.models`（UI 只保留引擎能下載的名稱）逐一 `models.pull_translation`；`model_not_downloaded` → 重新讀取 `models.list`，下載缺少的 ASR 模型（找不到才顯示原本的錯誤說明）。引擎先檢查翻譯模型、再載入 ASR，所以兩種都缺時會依序下載兩輪。
-- **進度**：`download_progress` 以 `kind`＋`model` 對應（ASR 與翻譯模型可能同名；沒有 `kind` 的舊引擎事件只對應 ASR）。翻譯模型的總量會在下載中變大（Ollama 逐層回報），第一筆是 0／0（顯示「準備下載」）。面板中的下載不再另外跳「下載完成／失敗」訊息；上方「缺少的模型」訊息在面板下載它們時收起，進度只在面板顯示一次；取消後（引擎可能仍在下載）訊息回來，由面板下載完成則不再顯示「已下載完成」（`missingNoticeMode`）。
+- **進度**：`download_progress` 以 `kind`＋`model` 對應（ASR 與翻譯模型可能同名；沒有 `kind` 的舊引擎事件只對應 ASR）。翻譯模型的總量會在下載中變大（Ollama 逐層回報），第一筆是 0／0（顯示「準備下載」）。面板中的下載不再另外跳「下載完成／失敗」訊息，進度只在面板顯示一次（準備清單的「辨識模型」列同步顯示下載中）。
 - **全部完成**：自動再送一次 `session.start`（與按「開始」相同的模式與裝置），失敗照一般「無法開始」回報。同一次開始中已下載過的模型若引擎又說缺少，不再重抓，直接標成錯誤（避免無限循環）；使用者重按「開始」時重新計算。
 - **失敗**：任一下載失敗（等其他下載結束後）停在錯誤說明與「重試」（只重抓失敗的）。`download_in_progress` 視為已在下載，等進度事件。
 - **翻譯伺服器無法替使用者下載**（只對翻譯模型）：`pull_unsupported` →「翻譯服務 {url} 不是 Ollama…請在該服務上自行安裝 {models}，或到『模型』頁改選已安裝的模型；也可以關閉『顯示翻譯』」；`translation_server_unreachable` →「連不上翻譯服務…請先啟動 Ollama（開啟 Ollama 應用程式，或在終端機執行 ollama serve），再按『重試』」；`translation_server_auth_failed`（伺服器回 401／403）→「翻譯伺服器拒絕連線：請檢查 API 金鑰」。三者都可重試。
@@ -154,11 +229,13 @@
 
 ### 訊息
 
-內容區上方的訊息列（最多三則、可關閉）：操作失敗的原因與下一步、引擎 `log` 事件的 warning／error、`status: error` 的 `code` 對應說明（例如 `model_not_downloaded` →「模型還沒下載。請到『模型』頁下載後再開始。」，`translation_model_missing`、`translation_server_auth_failed` 也有說明）、引擎錯誤碼的說明（含 `license_not_accepted`、`gpu_runtime_unsupported`、`download_in_progress`、`pull_unsupported`、`translation_server_unreachable`、`translation_server_auth_failed`）、下載完成或失敗（開始前下載面板裡的下載除外）、GPU 加速元件安裝後的重啟、更新提示。
+v0.5 起分三類（ADR-0007，`lib/notices.ts`）：**錯誤**常駐到使用者關閉（`role=alert`，不會被擠掉）；**確認**幾秒後自己收起（滑鼠或焦點在上面時暫停），執行中也顯示，太多時只淘汰最舊的確認；**建議**（更適合的組合、GPU 加速元件）不進提醒列，改成「模型」導覽圓點＋模型頁頂端卡片。執行中提醒列只顯示錯誤與確認；在模型頁不顯示 GPU 提醒；下載與刪除的成敗只在該列顯示。已由狀態碼或 `download_progress` 回報的引擎 log 以白名單比對後不再推成「引擎提醒」；不認得的 error 顯示一句在地化說明＋「詳細資料」，warning 只進診斷紀錄。容器 `aria-live="polite"`，只有錯誤另加 `role=alert`。
+
+內容區上方的訊息列（v0.5 前最多三則）：操作失敗的原因與下一步、引擎 `log` 事件的 warning／error、`status: error` 的 `code` 對應說明（例如 `model_not_downloaded` →「模型還沒下載。請到『模型』頁下載後再開始。」，`translation_model_missing`、`translation_server_auth_failed` 也有說明）、引擎錯誤碼的說明（含 `license_not_accepted`、`gpu_runtime_unsupported`、`download_in_progress`、`pull_unsupported`、`translation_server_unreachable`、`translation_server_auth_failed`）、下載完成或失敗（開始前下載面板裡的下載除外）、GPU 加速元件安裝後的重啟、更新提示。
 
 - 翻譯服務連不上的引導（見「翻譯服務連不上時」）出現時，引擎關於翻譯服務失敗的英文 `log`（`keep-warm request to the translation server failed: …`、`translation failed: …`、`cannot warm up translation model …`，`isTranslationServerLog`）不再顯示成「引擎提醒」——引導已用介面語言說明同一件事；原文仍留在診斷資訊的最近訊息。引導晚一步出現時會收起先前那則。
 - 訊息列固定在內容區上方；它的高度設成內容區的 `scroll-padding-top`（`--notices-h`），聚焦或捲動到的欄位不會停在訊息列底下（設定頁表單的第一列）。
-- 純確認、沒有按鈕要選的訊息 8 秒後自己收起（`autoDismiss`，`lib/auto-dismiss.ts`）：模型下載完成、模型刪除、振假名辭典下載後已打開、辭典刪除。滑鼠停在訊息上或焦點在訊息裡時不收；移開（`pointerleave`、焦點移出）後重新等完整的 8 秒。錯誤、需要決定的訊息、有按鈕的訊息（例如「打開資料夾」）、更新提示都留到使用者關閉——訊息列固定在捲動區上方，確認類訊息一直留著會蓋住每一頁最上面一列。
+- 純確認、沒有按鈕要選的訊息 8 秒後自己收起（v0.5 起是 `lib/notices.ts` 的確認類；原本的 `lib/auto-dismiss.ts` 已沒有程式使用）：模型下載完成、模型刪除、振假名辭典下載後已打開、辭典刪除。滑鼠停在訊息上或焦點在訊息裡時不收；移開（`pointerleave`、焦點移出）後重新等完整的 8 秒。錯誤、需要決定的訊息、有按鈕的訊息（例如「打開資料夾」）、更新提示都留到使用者關閉——訊息列固定在捲動區上方，確認類訊息一直留著會蓋住每一頁最上面一列。
 
 ### 匯出字幕紀錄
 
@@ -212,7 +289,7 @@
 - 引擎在 session 執行中約每秒送 `metrics {session_id, level_dbfs, backlog, latency_ms_median}`；完整字幕另帶 `latency_ms`（說完 → 完整字幕送出，前端只解析、不另外顯示）。Rust 驗證 `level_dbfs` 在 −120–0、`backlog` ≤ 1 000 000、`latency_ms_median` ≤ 一天，不合格的整則丟棄（下一秒就有新的），只轉發給主視窗（`engine://metrics`）。
 - 狀態列（側欄底部）：執行中顯示小型音量表（−60 dBFS 以下為空、0 dBFS 為滿，`role="meter"`，沒有聲音時改成灰色）與「延遲 1.2 秒」（中位數；還沒有完整字幕時「延遲 —」）。session 不在執行中就隱藏並清空。
 - **辨識跟不上**：`backlog` > 3 時訊息「辨識跟不上…建議到『模型』頁改用較小的模型」與「前往模型頁」；降到 1 以下才收起（在 2–3 之間保持原狀，避免在門檻附近閃爍）。
-- **沒有聲音**：執行中 `level_dbfs` < −60 連續 15 秒時提示檢查聲音來源；任何一次 ≥ −60 重新計時。到期時間另外設計時器檢查（`noAudioDueAt`），引擎不再送 metrics 時也會準時出現。
+- **沒有聲音**：執行中 `level_dbfs` < −60 連續 10 秒（v0.5 前 15 秒、以提醒顯示）時，字幕區顯示「沒有聽到聲音」與檢查清單、「停止並換聲音來源」；任何一次 ≥ −60 重新計時，有聲音就自己消失。到期時間另外設計時器檢查（`noAudioDueAt`），引擎不再送 metrics 時也會準時出現。
 - 使用者按「關閉」的提示在條件解除前不再出現；新的 session 從頭開始。較舊 session 的 metrics 丟棄。
 - **背景音太大聲**（v0.3 G8）：引擎的 `metrics` 另帶 `speech_level_dbfs`／`background_level_dbfs`（最近約 10 秒內句子進行中／句子之外的音量，沒有那一類時為 null；Rust 與前端把範圍外的值當成未知）。`background_level_dbfs` > −30 dBFS、且比 `speech_level_dbfs` 低不到 6 dB，連續 15 秒時提示「背景音樂或遊戲音效很大聲…可以的話把背景音量調小」；條件一不成立就收起（`backgroundTooLoud`、`loudBackgroundSince`）。門檻是推論值，之後以 `experiments/vtuber_eval` 調整。
 
@@ -242,8 +319,8 @@
 | 欄位 | 預設 | 範圍 | 效果 |
 |---|---|---|---|
 | `pace_by_length` | 關 | — | 每句最短顯示改成 max(`min_display_ms`, `readingTimeMs`)：讀的文字（有譯文就是譯文，否則原文）字數 ÷ cps；cps 在中日韓為 4（Netflix 日文規範）、其他語言 15。「等待不得累積成延遲」照舊優先（`lib/rhythm.ts` 的 `minDisplayFor`） |
-| `max_line_em` | 0（不限） | 0 或 10–60 | 字幕視窗的原文與譯文最寬 `min(100%, Nem)`，長句換成兩行短行（XAG 104 建議每行 ≤ 40 字元） |
-| `original_scale_percent` | 62 | 50–150 | 原文字級＝譯文字級 × 這個比例（CSS `--orig-scale`；設定頁預覽同步） |
+| `max_line_em` | 0（不限） | 0 或 10–60 | 字幕視窗的原文與譯文最寬 `min(100%, Nem)`，長句換成兩行短行（XAG 104 建議每行 ≤ 40 字元）；設定頁的說明寫的範圍與驗證相同（0 或 10–60） |
+| `original_scale_percent` | 新安裝 72；欄位不存在時 62 | 50–150 | 原文字級＝譯文字級 × 這個比例（CSS `--orig-scale`；設定頁預覽同步）。v0.5（X-18）：62% 對有振假名的日文偏小，新安裝的設定由引擎帶 72（`NEW_INSTALL_SUBTITLE`），「恢復預設外觀」也是 72；舊設定檔沒有這個欄位時照舊 62，已在用的人畫面不變 |
 | `original_position` | `above` | `above`／`below` | `below` 時原文在譯文下方（`flex-direction: column-reverse`），給日語學習者「原文為主」的版面（SSLA 2023：學習者大多讀母語那行） |
 | `furigana_first_only` | 關 | — | 字幕視窗只在詞（寫法＋讀音）本場第一次出現的那一句標振假名，之後同一個詞不標（`lib/ruby.ts` 的 `firstReadingsOnly`，新 session 與清除字幕時重來）；字幕紀錄照舊全標 |
 
@@ -276,13 +353,18 @@
 
 | 快速鍵 | 動作 | 處理 |
 |---|---|---|
-| Ctrl+Alt+K（macOS ⌘+Option+K） | 切換滑鼠穿透 | Rust 直接切換 |
-| Ctrl+Alt+J（macOS ⌘+Option+J） | 切換「顯示翻譯」 | Rust 送 `shortcut://action`（`"toggle_translation"`）給主視窗，主視窗用與開關相同的流程（引擎未就緒或切換中時忽略） |
-| Ctrl+Alt+U（macOS ⌘+Option+U） | 清除字幕 | Rust 清空 OBS 文字檔並廣播 `overlay://clear`，字幕視窗清空畫面；字幕紀錄不受影響 |
-| Ctrl+Alt+R（macOS ⌘+Option+R） | 請對方再說一次（v0.3 G3） | Rust 送 `shortcut://action`（`"say_again"`）給主視窗；只有口譯 session 執行中時，主視窗以 `overlay_notice {text, lang}` 讓字幕視窗用**對方的語言**顯示固定的「可以請你再說一次嗎？」5 秒（`src/locales/phrases/say-again.ts`，20 種語言，不呼叫翻譯）；不記進字幕紀錄 |
-| Ctrl+Alt+P（macOS ⌘+Option+P） | 暫停字幕（G6） | Rust 送 `overlay://action`（`"pause_subtitles"`）給字幕視窗：凍結目前畫面並顯示「已暫停」小標，再按一次恢復並立刻跳到最新；引擎、字幕紀錄、OBS 照常 |
-| Ctrl+Alt+H（macOS ⌘+Option+H） | 顯示最近字幕（G6） | Rust 送 `overlay://action`（`"show_history"`）給字幕視窗：以最近 10 句完整字幕（`lib/recent.ts`）取代畫面上的字幕 8 秒，或到再按一次為止 |
+| Ctrl+Alt+K（macOS ⌃⌥K） | 切換滑鼠穿透 | Rust 直接切換 |
+| Ctrl+Alt+J（macOS ⌃⌥J） | 切換「顯示翻譯」 | Rust 送 `shortcut://action`（`"toggle_translation"`）給主視窗，主視窗用與開關相同的流程（引擎未就緒或切換中時忽略） |
+| Ctrl+Alt+U（macOS ⌃⌥U） | 清空字幕視窗（v0.5 前叫「清除字幕」） | Rust 清空 OBS 文字檔並廣播 `overlay://clear`，字幕視窗清空畫面；字幕紀錄不受影響 |
+| Ctrl+Alt+R（macOS ⌃⌥R） | 請對方再說一次（v0.3 G3） | Rust 送 `shortcut://action`（`"say_again"`）給主視窗；只有口譯 session 執行中時，主視窗以 `overlay_notice {text, lang}` 讓字幕視窗用**對方的語言**顯示固定的「可以請你再說一次嗎？」5 秒（`src/locales/phrases/say-again.ts`，20 種語言，不呼叫翻譯）；不記進字幕紀錄 |
+| Ctrl+Alt+P（macOS ⌃⌥P） | 暫停字幕（G6） | Rust 送 `overlay://action`（`"pause_subtitles"`）給字幕視窗：凍結目前畫面並顯示「已暫停」小標，再按一次恢復並立刻跳到最新；引擎、字幕紀錄、OBS 照常 |
+| Ctrl+Alt+H（macOS ⌃⌥H） | 顯示最近字幕（G6） | Rust 送 `overlay://action`（`"show_history"`）給字幕視窗：以最近 10 句完整字幕（`lib/recent.ts`）取代畫面上的字幕 8 秒，或到再按一次為止 |
 
+- **macOS 用 ⌃⌥（Control＋Option）**，Windows／Linux 是 Ctrl+Alt（`overlay.rs` 的 `shortcut!` 巨集，依 `target_os` 在編譯時決定；`keys` 字串照樣給介面：Mac 是 `Control+Alt+K`，其他是 `CommandOrControl+Alt+K`）。不用 ⌘⌥：全域註冊會從所有 App 搶走 ⌘⌥H（系統的「隱藏其他」）與 Chrome 的 ⌘⌥J／⌘⌥U。⌃⌥ 是 VoiceOver 的 VO 鍵，所以要能關掉（下一點）。介面在 Mac 應顯示「⌃⌥K」而不是「Control+Alt+K」（主線 T6）。`global-hotkey` 在 macOS 用 Carbon `RegisterEventHotKey`，不需要輔助使用權限（待實機確認）。
+- **關閉全域快速鍵**（v0.5）：設定 `shortcuts.enabled`（預設 `true`；引擎只保存、驗證布林，`config/settings.py` 的 `ShortcutSettings`）。套用由主視窗呼叫 Tauri 指令 `shortcuts_set_enabled {enabled}`（權限 `allow-shortcuts-set-enabled`，只給主視窗）：`false` 時 `unregister_all()` 放掉這個 App 註冊的全部組合、每個 `registered` 變成 `false`；`true` 時重新註冊（已經是開的就不做事）。回傳並廣播 `OverlaySnapshot`，多一個 `shortcuts_enabled`（啟動時 `true`）。介面契約（主線 WP2 實作開關）：
+  1. 讀到設定後（`settings.get`、引擎重連）呼叫一次 `shortcuts_set_enabled(settings.shortcuts.enabled)`。**Rust 啟動時不註冊**，等這第一次呼叫才決定註冊或不註冊，所以設定為關的使用者在啟動期間也不會被搶走 ⌃⌥／Ctrl+Alt。後備（`lib.rs` 的 `default_shortcuts_due`）：啟動 10 秒後仍沒有呼叫，且引擎已停止／失敗、或已就緒 5 秒仍沒讀到設定，就照預設（開）註冊並廣播 `overlay://state`；引擎還在啟動或重啟時繼續等（讀到設定前不搶鍵），最多等 60 秒。在那之前快照的 `shortcuts_pending` 是 `true`、每個 `registered` 都是 `false`，字幕頁的快速鍵說明**不顯示**「被其他程式占用」（`lib/shortcuts.ts`）。
+  2. 使用者切換開關：`settings.set {"shortcuts": {"enabled": x}}` 成功後再呼叫 `shortcuts_set_enabled(x)`。
+  3. `shortcuts_enabled == false` 時字幕紀錄頁的快速鍵說明改成「全域快速鍵已關閉（設定頁可打開）」，不要顯示成「已被其他程式占用」。
 - 都用 `tauri-plugin-global-shortcut` 註冊；任何一個註冊失敗（被其他程式占用）只記 log、在 `OverlaySnapshot.shortcuts` 標 `registered: false`，字幕紀錄頁的說明改為「已被其他程式占用，無法使用」，不影響其他快速鍵。
 - 選 J／U 而不是 T／C：GNOME 的 Ctrl+Alt+T 是開終端機、Ctrl+Alt+L 是鎖定畫面；波蘭文等鍵盤的 AltGr（= Ctrl+Alt）加 C／E／L／S／X 會打出字母。R／P／H 同樣避開波蘭文（A C E L N O S X Z）、德文（Q E M）與法文 AZERTY（E）的 AltGr 字母。
 - 設定頁「字幕」區塊的「重設字幕視窗位置」（G6）：`overlay_reset_position` 把字幕視窗移回主螢幕（找不到時用目前所在的螢幕），預設大小 960×200（乘以縮放比例、不超過螢幕），水平置中、離下緣留螢幕高度的 1/10，並顯示出來；解決視窗留在已拔掉的螢幕上找不回來的問題。
@@ -348,13 +430,14 @@
 ## 字幕視窗 `overlay`
 
 - 設定：透明、無邊框、無陰影、置頂、不顯示在工作列、可調整大小、啟動時隱藏、顯示時不搶焦點、macOS 所有桌面空間可見（`tauri.conf.json`）。
-- 內容：每句兩行，原文（字級 × 0.62，近白色）在上，譯文（設定的字級，字幕黃、粗體）在下。每行有可調不透明度的深色底板（0 = 無底板），文字另有八方向描邊與柔和陰影，無底板時在亮畫面也看得清楚。
+- 內容：每句兩行，原文（字級 × `original_scale_percent`：新安裝 0.72、舊設定 0.62，近白色）在上，譯文（設定的字級，字幕黃、粗體）在下。每行有可調不透明度的深色底板（0 = 無底板），文字另有八方向描邊與柔和陰影，無底板時在亮畫面也看得清楚。
 - 即時字幕：譯文維持白色；原文與譯文都只淡化還可能改變的尾巴（`.unstable`，見「穩定的即時字幕」）。同一句新出現在尾端的字（與上一次畫面的共同前綴之後）以 180 ms 淡入（`.fresh`，`prefers-reduced-motion` 時不做動畫）；完整字幕到達前，這句的高度只增不減（`lib/fresh.ts` 的 `HeightLatch` 記下出現過的最大高度當 `min-height`），尾巴變短時整塊不會上下跳（v0.3 G2）。有振假名的原文不做淡入；完整翻譯到達時原地取代並轉成字幕黃。較舊的句子略淡，最新一句最醒目。
 - **只顯示原文**（快照的 `show_translation=false`）：每句只有原文一行，原文改用譯文的字級、粗細與字幕黃（即時字幕時為白色），不留空白的第二行（`lineDisplay` 決定、`.line.is-original-only`）。
 - 原文與譯文的 `<span>` 都有 `lang` 與 `dir="auto"`：阿拉伯語由右到左；無空白的語言（ja、zh、th）靠 `overflow-wrap` 換行，泰文用 `break-word`（由瀏覽器找字詞邊界）。
 - 句數：顯示最新 `max_lines` 句（1–3），依閱讀節奏換句與淡出（見「閱讀節奏」）；位置依設定貼齊視窗下緣或上緣。「清除字幕」快速鍵（`overlay://clear`）清空畫面。
-- 移動與縮放：非穿透模式下，滑鼠移上去會出現淡框、上方把手（「拖曳移動」與「隱藏」）、右下角縮放把手；拖曳視窗任何地方可移動（`startDragging`），拖曳右下角可縮放（`startResizeDragging`）。空視窗顯示放置提示。
-- 滑鼠穿透：`set_ignore_cursor_events`。可從主視窗開關或全域快速鍵 **Ctrl+Alt+K**（macOS ⌘+Option+K）切換；穿透時隱藏所有框線與提示。程式啟動時一律為非穿透，避免使用者找不到視窗。
+- 移動與縮放：非穿透模式下，滑鼠移上去會出現淡框、上方把手（「拖曳移動」與「隱藏」，半透明深色底，任何影片上都看得清楚）、右下角縮放把手；拖曳視窗任何地方可移動（`startDragging`），拖曳右下角可縮放（`startResizeDragging`）。空視窗顯示放置提示。
+- **狀態列**（v0.5）：一行「載入中…」「字幕中斷（回主視窗按『開始』）」「跟不上（負荷過高）」，由主視窗決定（`lib/session-health.ts`）經 Rust `overlay_set_status` 放進快照的 `status`；正常時隱藏。
+- 滑鼠穿透：`set_ignore_cursor_events`。可從主視窗開關或全域快速鍵 **Ctrl+Alt+K**（macOS ⌃⌥K）切換；穿透時隱藏所有框線與提示——只有視窗剛打開（快照的 `visible` 由 false 變 true）的前 3 秒照樣顯示提示，改說「現在開著滑鼠穿透，要移動先在主視窗關掉」，否則開著穿透打開的空視窗什麼都看不到（T18，`lib/overlay-hint.ts`）。程式啟動時一律為非穿透，避免使用者找不到視窗。
 - 記住位置與大小：`tauri-plugin-window-state`（位置、大小、最大化；不記可見性）。
 - 字幕視窗只能接收事件、移動／縮放自己、隱藏自己，不能控制引擎（見權限）。
 
@@ -380,7 +463,7 @@
 | `output.rs` | 使用者看得到的輸出檔：`<文件>/kikitori/{transcripts,obs}` 的位置、字幕紀錄檔名驗證與資料夾內的路徑檢查（`validate_transcript_name`、`contained_path`）、原子寫入（`write_atomic`）、`OutputFolder`（`transcripts`／`obs`）。見「匯出字幕紀錄」。 |
 | `obs.rs` | OBS 文字檔：與字幕視窗相同規則的 `ObsLines`、專用寫入執行緒（節流、合併、閒置清空、結束時清空）、`ObsStatus`。見「OBS 文字檔」。 |
 | `overlay.rs` | 字幕外觀（`deny_unknown_fields` 與範圍檢查；含閱讀節奏的 `min_display_ms`、`idle_clear_secs`，缺少時用預設值）、六個全域快速鍵（`ShortcutAction`、各自是否註冊成功）、穿透與可見狀態、介面語系（`locale`，`validate_locale` 只檢查格式：2–3 個字母，可接一個 2–8 字元的子標籤，最長 16 字元）、`show_translation`（「顯示翻譯」，初始 `true`）。`show_translation` 刻意不放進 `OverlayStyle`：它不是外觀、引擎存在 `translation.enabled` 而不是不透明的 `subtitle` 物件；放進 style 會讓 `settings.subtitle` 多一個與 `translation.enabled` 重複的欄位，也得放寬 `deny_unknown_fields`。改由獨立指令 `overlay_set_show_translation {enabled}` 設定並放進快照。 |
-| `updater.rs` | 檢查與安裝更新的指令 `update_check`／`update_install`（tauri-plugin-updater 的 Rust API），安裝前關閉引擎（見「自動更新」）。 |
+| `updater.rs` | 檢查、下載與安裝更新的指令 `update_check`／`update_download`／`update_install`（tauri-plugin-updater 的 Rust API），安裝前關閉引擎（見「自動更新」）。 |
 | `lib.rs` | 外掛（log、window-state、updater、process、opener、global-shortcut）、狀態（含 `ObsOutput`）、事件轉發（字幕事件同時交給 `ObsOutput`；`idle`／`error` 狀態與引擎不在就緒時清空 OBS 文字檔）、三個全域快速鍵（`run_shortcut`）、生命週期（關閉主視窗即結束程式；結束時清空 OBS 文字檔）。 |
 
 ### 引擎指令的選擇
@@ -400,7 +483,7 @@
 | `bridge://state` | `{phase: starting|ready|restarting|stopped|failed, detail, restarts, command, source, info}` |
 | `shortcut://action` | 只送給主視窗：`"toggle_translation"`（全域快速鍵） |
 | `overlay://clear` | 「清除字幕」快速鍵；字幕視窗清空畫面（payload `null`） |
-| `overlay://state` | `{style, click_through, visible, shortcut, shortcut_registered, locale, show_translation, shortcuts}`（`shortcuts`：`[{action, keys, registered}]`，三個快速鍵；舊版 Rust 沒有時前端當作空清單）（`locale` 在主視窗送出前是 `null`；`show_translation` 在主視窗送出前是 `true`，舊版 Rust 沒有這個欄位時前端也當作 `true`） |
+| `overlay://state` | `{style, click_through, visible, shortcut, shortcut_registered, locale, show_translation, shortcuts, shortcuts_enabled, shortcuts_pending}`（`shortcuts_enabled`：設定 `shortcuts.enabled` 最後一次套用的值，啟動時 `true`；舊版 Rust 沒有時前端當作 `true`）（`shortcuts_pending`：啟動後設定還沒套用、什麼都還沒註冊；舊版 Rust 沒有時前端當作 `false`）（`shortcuts`：`[{action, keys, registered}]`，三個快速鍵；舊版 Rust 沒有時前端當作空清單）（`locale` 在主視窗送出前是 `null`；`show_translation` 在主視窗送出前是 `true`，舊版 Rust 沒有這個欄位時前端也當作 `true`） |
 
 前端（`src/lib/validate.ts`）再驗證一次所有事件與指令結果；不合格的 payload 記錄後丟棄。指令錯誤統一為 `{kind: engine|timeout|disconnected|invalid_input, …}`，由 `describeError` 轉成介面語言的說明。
 
@@ -414,7 +497,7 @@ Milestone 12–14 新增的指令：`languages_list`、`settings_preview_languag
 
 | 視窗 | 權限 |
 |---|---|
-| `main`（`capabilities/main.json`） | 事件 listen／unlisten、讀版本號、Milestone 12–14 的五個指令、`update_check`／`update_install`（不給 `updater:default`：外掛自己的 JavaScript 指令會繞過關閉引擎的步驟）、`process:allow-restart`、`opener:allow-open-url`（scope 只有 `https://docs.nvidia.com/cuda/eula/index.html` 與 `https://ollama.com/download`）、全部引擎與字幕視窗指令（含 `overlay_set_locale`）、`app_about`、`open_third_party_licenses`、`output_info`、`transcript_save`、`open_output_folder`、`obs_set_output`、`models_delete`（`engine_shutdown` 除外：只在程式結束時由 Rust 呼叫） |
+| `main`（`capabilities/main.json`） | 事件 listen／unlisten、讀版本號、Milestone 12–14 的五個指令、`update_check`／`update_download`／`update_install`（不給 `updater:default`：外掛自己的 JavaScript 指令會繞過關閉引擎的步驟）、`process:allow-restart`、`opener:allow-open-url`（scope 只有 `https://docs.nvidia.com/cuda/eula/index.html` 與 `https://ollama.com/download`）、全部引擎與字幕視窗指令（含 `overlay_set_locale`）、`app_about`、`open_third_party_licenses`、`output_info`、`transcript_save`、`open_output_folder`、`obs_set_output`、`models_delete`（`engine_shutdown` 除外：只在程式結束時由 Rust 呼叫） |
 | `overlay`（`capabilities/overlay.json`） | 事件 listen／unlisten、`start-dragging`、`start-resize-dragging`、`set-title`（依介面語系改視窗標題）、`overlay_get_state`、`overlay_set_visible` |
 
 opener 外掛（`tauri-plugin-opener` 2.7.2，Apache-2.0 OR MIT）只給前端開這兩個網址（NVIDIA CUDA EULA、Ollama 官方下載頁）；沒有 `allow-default-urls`、沒有 `open-path`／`reveal-item-in-dir`。兩個授權資料夾與兩個輸出資料夾由 Rust 指令以 opener 的 Rust API 開啟（前端只選 `app`／`engine`、`transcripts`／`obs`，路徑在 Rust 端決定）。`combination.test.ts` 檢查 capability 裡的 opener 權限正好是這兩個網址。
@@ -426,9 +509,9 @@ opener 外掛（`tauri-plugin-opener` 2.7.2，Apache-2.0 OR MIT）只給前端�
 - `tauri-plugin-updater`，端點 `https://github.com/alianlbj23/kikitori/releases/latest/download/latest.json`，公鑰已寫入 `tauri.conf.json`（對應的私鑰只在維護者本機與 GitHub Secrets，不在 repo）。
 - `bundle.createUpdaterArtifacts: true`（Tauri v2 格式）。打包時需要 `TAURI_SIGNING_PRIVATE_KEY`（與密碼）環境變數，只放在本機與 GitHub Secrets。發布流程、`latest.json` 的平台鍵與 Secrets 設定見 `release-update.md`。
 - macOS：`bundle.macOS.signingIdentity` 為 `"-"`（ad-hoc 簽章，不做付費簽章與公證）。
-- 正式版啟動時檢查一次（15 秒逾時，失敗不打擾）；設定頁可手動檢查。流程：「kikitori x.y.z 已經推出」（有更新說明時附「看更新內容」）→「下載並安裝」→ 下載進度 →「已安裝，重新啟動後生效」→「立即重新啟動」（`relaunch`）。Windows 安裝程式使用 `passive` 模式，通常會自行關閉並重開程式。
+- 正式版啟動時檢查一次（15 秒逾時，失敗不打擾）；設定頁可手動檢查。流程：「kikitori x.y.z 已經推出」（有更新說明時附「看更新內容」）→「下載並安裝」→ 下載進度 →「已安裝，重新啟動後生效」→「立即重新啟動」（`relaunch`）。下載與安裝分成兩個指令，中間（Windows）或重啟前（macOS／Linux）先跑關閉保護的流程（見「v0.5 的介面結構」的「關閉保護」）。Windows 安裝程式使用 `passive` 模式，通常會自行關閉並重開程式。
 - **更新說明**：`update_check` 回傳的 `notes`（`latest.json` 的 `notes`，即 `docs/release-notes/v<版本>.md`，見 `release-update.md`）放在更新提示裡的 `<details>`「看更新內容」，預設收合；展開後最高 `min(16rem, 40vh)`、超過就捲動（訊息列固定在內容區上方，不能把畫面推太多）。說明來自網路，一律當純文字：`lib/update-notes.ts` 的純函式 `updateNotesBlocks` 只辨識整行的結構——`#` 標題、`-`／`*`／`+` 清單項目（縮排的也攤平成同一層）、空行分段——並去掉成對的 `**`，其他 Markdown（連結、程式碼、表格、HTML）原樣顯示；`main.ts` 只以 `textContent` 建立 `p`／`ul`／`li`，不使用 `innerHTML`。`notes` 為 `null`、空白或只是預設的 `kikitori v<版本>`（沒有說明檔的版本與以前的 `latest.json`）時不顯示「看更新內容」。按「下載並安裝」後換成進度訊息，說明一併收起。測試：`update-notes.test.ts`（預設字串與空白、標題／段落／清單、CRLF 與縮排、不是標題或清單的 `#`／`-`、HTML 原樣、空的標題與項目、截斷標示）。
-- **更新前關閉引擎**：Windows 上外掛在啟動 NSIS 安裝程式後直接 `std::process::exit(0)`，不會經過 `RunEvent::Exit`，`lib.rs` 結束時的 `engine.shutdown` 不會執行，引擎只會在 stdin 關閉後自己結束（實測約 50 ms，但推論中可能較慢，而安裝程式正要覆寫它的檔案）。外掛的 JavaScript 指令以固定的 `on_before_exit`（只呼叫 `cleanup_before_exit`）建立更新器，無法換掉，所以檢查與安裝改由 `updater.rs` 的 `update_check {timeoutMs}`（以 `UpdaterExt::updater_builder()` 建立更新器並掛上自己的 `on_before_exit`，找到的 `Update` 存在 Rust 端）與 `update_install {onEvent: Channel, timeoutMs}`（`download_and_install`，進度事件與外掛相同的 `Started`／`Progress`／`Finished`）執行；兩個逾時都只接受 1 秒–30 分鐘。`on_before_exit`（tauri-plugin-updater 2.14.1 只在 Windows、驗證簽章之後、啟動安裝程式之前呼叫）：`shutdown_engine_before_exit()` → `EngineBridge::shutdown_blocking(runtime, 3 s)`——送 `engine.shutdown`，3 秒內沒結束就強制結束，整體最多約 7 秒（`blocking_shutdown_bound`），失敗只記 log、更新照常進行——再呼叫外掛預設的 `cleanup_before_exit()`。之後若安裝程式啟動失敗（`update_install` 回錯誤），重新顯示主視窗（字幕視窗原本可見時也一起）並重啟引擎。同時只能有一個 `update_install`（第二次呼叫直接回錯誤）。簽章錯誤在下載階段就失敗，引擎不受影響。macOS／Linux 安裝後不會結束程式，「立即重新啟動」走 `request_restart` → `RunEvent::Exit`，原本的結束流程就會關閉引擎。
+- **更新前關閉引擎**：Windows 上外掛在啟動 NSIS 安裝程式後直接 `std::process::exit(0)`，不會經過 `RunEvent::Exit`，`lib.rs` 結束時的 `engine.shutdown` 不會執行，引擎只會在 stdin 關閉後自己結束（實測約 50 ms，但推論中可能較慢，而安裝程式正要覆寫它的檔案）。外掛的 JavaScript 指令以固定的 `on_before_exit`（只呼叫 `cleanup_before_exit`）建立更新器，無法換掉，所以檢查與安裝改由 `updater.rs` 的 `update_check {timeoutMs}`（以 `UpdaterExt::updater_builder()` 建立更新器並掛上自己的 `on_before_exit`，找到的 `Update` 存在 Rust 端）、`update_download {onEvent: Channel, timeoutMs}`（`Update::download`，下載並驗證簽章，套件存在 Rust 端；進度事件與外掛相同的 `Started`／`Progress`／`Finished`）與 `update_install`（`Update::install`，再驗證一次後安裝）執行；兩個逾時都只接受 1 秒–30 分鐘。拆成兩步是為了讓頁面在下載後、安裝（Windows 會直接結束程式）前先存好未存的內容。`on_before_exit`（tauri-plugin-updater 2.14.1 只在 Windows、驗證簽章之後、啟動安裝程式之前呼叫）：`shutdown_engine_before_exit()` → `EngineBridge::shutdown_blocking(runtime, 3 s)`——送 `engine.shutdown`，3 秒內沒結束就強制結束，整體最多約 7 秒（`blocking_shutdown_bound`），失敗只記 log、更新照常進行——再呼叫外掛預設的 `cleanup_before_exit()`。之後若安裝程式啟動失敗（`update_install` 回錯誤），重新顯示主視窗（字幕視窗原本可見時也一起）並重啟引擎。同時只能有一個 `update_download` 或 `update_install`（第二次呼叫直接回錯誤）；重新 `update_check` 會丟掉之前下載的套件。簽章錯誤在下載階段就失敗，引擎不受影響。macOS／Linux 安裝後不會結束程式，「立即重新啟動」走 `request_restart` → `RunEvent::Exit`，原本的結束流程就會關閉引擎。
 
 ## 打包與引擎資源
 
@@ -491,7 +574,7 @@ npm run tauri dev
 - **透明視窗**：Windows（WebView2）已確認。macOS 需要 `macOSPrivateApi: true`（已開，代表不能上架 Mac App Store）。Linux（WebKitGTK）需要合成器（compositor）：X11 容器實測（Xvfb、WebKitGTK 2.52）沒有合成器時字幕視窗是黑底不透明、會蓋住後面的視窗；開了 picom（xrender）就真的透明。Wayland 待實機確認。
 - **置頂**：macOS 全螢幕播放的影片位於獨立 Space，可能蓋過字幕視窗（已設 `visibleOnAllWorkspaces`，仍需實測）；Wayland 不允許應用程式自行置頂，GNOME 上可能無效。
 - **滑鼠穿透**：Windows／macOS 由系統支援；Linux X11 可用，Wayland 依合成器而定。
-- **全域快速鍵**：X11 容器實測 Ctrl+Alt+K（xdotool 送出）可切換滑鼠穿透；同一個按鍵已被其他程式（例如另一個 kikitori）佔用時 UI 正確改提示用開關。Wayland 下 `global-hotkey` 可能無法註冊；macOS 可能要求輔助使用權限。
+- **全域快速鍵**：X11 容器實測 Ctrl+Alt+K（xdotool 送出）可切換滑鼠穿透；同一個按鍵已被其他程式（例如另一個 kikitori）佔用時 UI 正確改提示用開關。Wayland 下 `global-hotkey` 可能無法註冊。macOS 改用 ⌃⌥，`global-hotkey` 用 Carbon `RegisterEventHotKey`，照理不需要輔助使用權限；是否與 VoiceOver 或其他 App 衝突待實機確認（可在設定關掉全域快速鍵）。
 - **無邊框縮放**：右下角把手用 `startResizeDragging`；Linux 部分視窗管理員不支援。
 - **字型**：macOS／Linux 會改用蘋方、Hiragino、Noto CJK。沒有任何 CJK 字型的 Linux（例如精簡安裝只有 DejaVu）整個介面會變成豆腐方塊（容器實測），所以 deb 以 Recommends 建議 `fonts-noto-cjk`；AppImage 不帶字型，靠系統安裝。
 - **表單控制項**：WebKitGTK 以原生外觀畫 `<select>`、不套用 CSS 背景色；深色底上的選單要設 `color-scheme: dark`（側欄的聲音來源選單就是這樣修的）。

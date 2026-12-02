@@ -35,9 +35,13 @@
         "api_key_env": "KIKITORI_TRANSLATE_API_KEY",
         "allow_restricted": false,
         "keep_warm_secs": 240,
+        "multi_turn": false,
+        "partial_prefill": false,
+        "session_info": "",
         "glossary": {
           "builtin": true,
-          "entries": []
+          "entries": [],
+          "corrections": []
         }
       },
       "pipeline": {
@@ -46,11 +50,30 @@
         "context_lines": 3,
         "asr_prompt_context": true
       },
+      "furigana": {
+        "enabled": false
+      },
+      "speakers": {
+        "enabled": false,
+        "count": null
+      },
+      "compute": {
+        "mode": "local",
+        "host": "",
+        "port": 47100,
+        "server_enabled": false,
+        "listen_host": "",
+        "listen_port": 47100
+      },
+      "shortcuts": {
+        "enabled": true
+      },
       "subtitle": {},
       "ui": {}
     },
     "path": "C:/fake/settings.json",
-    "is_new": true
+    "is_new": true,
+    "revision": 1
   },
   "hardware.detect": {
     "hardware": {
@@ -61,6 +84,7 @@
         "model": "Fake 8-Core CPU",
         "physical_cores": 8,
         "logical_cores": 16,
+        "performance_cores": null,
         "architecture": "AMD64"
       },
       "cpu_count": 16,
@@ -156,7 +180,8 @@
         "target_language": "zh-TW",
         "partner_language": "ja"
       }
-    }
+    },
+    "speed": []
   },
   "models.list": {
     "asr": [
@@ -173,7 +198,20 @@
         "vram_int8_mb": 450,
         "recommended_for": [
           "fast"
-        ]
+        ],
+        "speed": {
+          "measured": false,
+          "device": "cpu",
+          "compute_type": "int8",
+          "speed_fit": null,
+          "rtf": null,
+          "final_busy": null,
+          "sessions": 0,
+          "measured_at": null,
+          "estimated_cpu_latency_ms": 475
+        },
+        "fit": "ok",
+        "fit_as_fast": "ok"
       },
       {
         "id": "small",
@@ -188,7 +226,20 @@
         "vram_int8_mb": 650,
         "recommended_for": [
           "final"
-        ]
+        ],
+        "speed": {
+          "measured": false,
+          "device": "cpu",
+          "compute_type": "int8",
+          "speed_fit": null,
+          "rtf": null,
+          "final_busy": null,
+          "sessions": 0,
+          "measured_at": null,
+          "estimated_cpu_latency_ms": 1360
+        },
+        "fit": "ok",
+        "fit_as_fast": "ok"
       },
       {
         "id": "large-v3-turbo",
@@ -201,7 +252,20 @@
         "cpu_ram_mb": 1890,
         "vram_mb": 2300,
         "vram_int8_mb": 1240,
-        "recommended_for": []
+        "recommended_for": [],
+        "speed": {
+          "measured": false,
+          "device": "cpu",
+          "compute_type": "int8",
+          "speed_fit": null,
+          "rtf": null,
+          "final_busy": null,
+          "sessions": 0,
+          "measured_at": null,
+          "estimated_cpu_latency_ms": 5155
+        },
+        "fit": "ok",
+        "fit_as_fast": "ok"
       },
       {
         "no_speech_reliable": null,
@@ -214,7 +278,20 @@
         "license": "MIT",
         "speed_tier": "fast",
         "downloaded": false,
-        "disk_bytes": null
+        "disk_bytes": null,
+        "speed": {
+          "measured": false,
+          "device": "cpu",
+          "compute_type": "int8",
+          "speed_fit": null,
+          "rtf": null,
+          "final_busy": null,
+          "sessions": 0,
+          "measured_at": null,
+          "estimated_cpu_latency_ms": null
+        },
+        "fit": null,
+        "fit_as_fast": null
       },
       {
         "no_speech_reliable": null,
@@ -227,7 +304,46 @@
         "license": "MIT",
         "speed_tier": "fast",
         "downloaded": false,
-        "disk_bytes": null
+        "disk_bytes": null,
+        "speed": {
+          "measured": false,
+          "device": "cpu",
+          "compute_type": "int8",
+          "speed_fit": null,
+          "rtf": null,
+          "final_busy": null,
+          "sessions": 0,
+          "measured_at": null,
+          "estimated_cpu_latency_ms": null
+        },
+        "fit": null,
+        "fit_as_fast": null
+      },
+      {
+        "no_speech_reliable": null,
+        "cpu_ram_mb": null,
+        "vram_mb": null,
+        "vram_int8_mb": null,
+        "recommended_for": [],
+        "id": "fake-slow",
+        "size_bytes": 4194304,
+        "license": "MIT",
+        "speed_tier": "fast",
+        "downloaded": false,
+        "disk_bytes": null,
+        "speed": {
+          "measured": false,
+          "device": "cpu",
+          "compute_type": "int8",
+          "speed_fit": null,
+          "rtf": null,
+          "final_busy": null,
+          "sessions": 0,
+          "measured_at": null,
+          "estimated_cpu_latency_ms": null
+        },
+        "fit": null,
+        "fit_as_fast": null
       }
     ],
     "gpu_runtime": {
@@ -384,6 +500,30 @@
           "installed": false
         }
       ]
+    },
+    "furigana": {
+      "id": "furigana-dictionary",
+      "installed": false,
+      "edition": "core",
+      "version": "20260428",
+      "download_bytes": 4194304,
+      "installed_bytes": 4194304,
+      "disk_bytes": null,
+      "path": null,
+      "license": "Apache-2.0 (SudachiDict; includes UniDic BSD-3-Clause and NEologd notices)",
+      "license_url": "https://github.com/WorksApplications/SudachiDict/blob/v20260428/LEGAL",
+      "in_use": false
+    },
+    "speaker_model": {
+      "id": "speaker-embedding",
+      "name": "3D-Speaker CAM++ (zh-en, 16 kHz)",
+      "installed": false,
+      "download_bytes": 2097152,
+      "installed_bytes": 2097152,
+      "disk_bytes": null,
+      "path": null,
+      "license": "Apache-2.0 (3D-Speaker CAM++)",
+      "license_url": "https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced/summary"
     }
   },
   "settings.preview_recommendation": {
@@ -500,9 +640,13 @@
         "api_key_env": "KIKITORI_TRANSLATE_API_KEY",
         "allow_restricted": false,
         "keep_warm_secs": 240,
+        "multi_turn": false,
+        "partial_prefill": false,
+        "session_info": "",
         "glossary": {
           "builtin": true,
-          "entries": []
+          "entries": [],
+          "corrections": []
         }
       },
       "pipeline": {
@@ -511,11 +655,30 @@
         "context_lines": 3,
         "asr_prompt_context": true
       },
+      "furigana": {
+        "enabled": false
+      },
+      "speakers": {
+        "enabled": false,
+        "count": null
+      },
+      "compute": {
+        "mode": "local",
+        "host": "",
+        "port": 47100,
+        "server_enabled": false,
+        "listen_host": "",
+        "listen_port": 47100
+      },
+      "shortcuts": {
+        "enabled": true
+      },
       "subtitle": {},
       "ui": {}
     },
     "path": "C:/fake/settings.json",
     "is_new": false,
+    "revision": 2,
     "applied": {
       "asr": {
         "fast_model": "base",
@@ -1032,9 +1195,13 @@
         "api_key_env": "KIKITORI_TRANSLATE_API_KEY",
         "allow_restricted": false,
         "keep_warm_secs": 240,
+        "multi_turn": false,
+        "partial_prefill": false,
+        "session_info": "",
         "glossary": {
           "builtin": true,
-          "entries": []
+          "entries": [],
+          "corrections": []
         }
       },
       "pipeline": {
@@ -1042,6 +1209,24 @@
         "no_speech_threshold": 0.6,
         "context_lines": 3,
         "asr_prompt_context": true
+      },
+      "furigana": {
+        "enabled": false
+      },
+      "speakers": {
+        "enabled": false,
+        "count": null
+      },
+      "compute": {
+        "mode": "local",
+        "host": "",
+        "port": 47100,
+        "server_enabled": false,
+        "listen_host": "",
+        "listen_port": 47100
+      },
+      "shortcuts": {
+        "enabled": true
       },
       "subtitle": {},
       "ui": {}
@@ -1212,9 +1397,13 @@
         "api_key_env": "KIKITORI_TRANSLATE_API_KEY",
         "allow_restricted": false,
         "keep_warm_secs": 240,
+        "multi_turn": false,
+        "partial_prefill": false,
+        "session_info": "",
         "glossary": {
           "builtin": true,
-          "entries": []
+          "entries": [],
+          "corrections": []
         }
       },
       "pipeline": {
@@ -1222,6 +1411,24 @@
         "no_speech_threshold": 0.6,
         "context_lines": 3,
         "asr_prompt_context": true
+      },
+      "furigana": {
+        "enabled": false
+      },
+      "speakers": {
+        "enabled": false,
+        "count": null
+      },
+      "compute": {
+        "mode": "local",
+        "host": "",
+        "port": 47100,
+        "server_enabled": false,
+        "listen_host": "",
+        "listen_port": 47100
+      },
+      "shortcuts": {
+        "enabled": true
       },
       "subtitle": {},
       "ui": {}
@@ -1337,7 +1544,8 @@
       "downloaded_bytes": 0,
       "total_bytes": 0,
       "state": "downloading",
-      "error": null
+      "error": null,
+      "code": null
     },
     {
       "model": "qwen3.5:9b",
@@ -1345,7 +1553,8 @@
       "downloaded_bytes": 1048576,
       "total_bytes": 4194304,
       "state": "downloading",
-      "error": null
+      "error": null,
+      "code": null
     },
     {
       "model": "qwen3.5:9b",
@@ -1353,7 +1562,8 @@
       "downloaded_bytes": 2097152,
       "total_bytes": 4194304,
       "state": "downloading",
-      "error": null
+      "error": null,
+      "code": null
     },
     {
       "model": "qwen3.5:9b",
@@ -1361,7 +1571,8 @@
       "downloaded_bytes": 3145728,
       "total_bytes": 4194304,
       "state": "downloading",
-      "error": null
+      "error": null,
+      "code": null
     },
     {
       "model": "qwen3.5:9b",
@@ -1369,7 +1580,8 @@
       "downloaded_bytes": 4194304,
       "total_bytes": 4194304,
       "state": "downloading",
-      "error": null
+      "error": null,
+      "code": null
     },
     {
       "model": "qwen3.5:9b",
@@ -1377,7 +1589,8 @@
       "downloaded_bytes": 4194304,
       "total_bytes": 4194304,
       "state": "done",
-      "error": null
+      "error": null,
+      "code": null
     }
   ],
   "session.set_translation": {
@@ -1415,9 +1628,13 @@
         "api_key_env": "KIKITORI_TRANSLATE_API_KEY",
         "allow_restricted": false,
         "keep_warm_secs": 240,
+        "multi_turn": false,
+        "partial_prefill": false,
+        "session_info": "",
         "glossary": {
           "builtin": true,
-          "entries": []
+          "entries": [],
+          "corrections": []
         }
       },
       "pipeline": {
@@ -1426,11 +1643,30 @@
         "context_lines": 3,
         "asr_prompt_context": true
       },
+      "furigana": {
+        "enabled": false
+      },
+      "speakers": {
+        "enabled": false,
+        "count": null
+      },
+      "compute": {
+        "mode": "local",
+        "host": "",
+        "port": 47100,
+        "server_enabled": false,
+        "listen_host": "",
+        "listen_port": 47100
+      },
+      "shortcuts": {
+        "enabled": true
+      },
       "subtitle": {},
       "ui": {}
     },
     "path": "C:/fake/settings.json",
     "is_new": false,
+    "revision": 4,
     "session_id": null
   }
 }

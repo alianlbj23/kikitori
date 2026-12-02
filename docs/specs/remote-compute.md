@@ -84,7 +84,7 @@
 
 - **新設定 `compute`**（不升 schema，缺少時用預設）：
   - `compute.mode`：`"local"`（預設）或 `"remote"`。
-  - `compute.host`：B 的位址（IP 或主機名稱），`compute.port`：要連的 B 的埠，預設 47100。
+  - `compute.host`：B 的位址（IP 或主機名稱），`compute.port`：要連的 B 的埠，預設 47100，1024–65534（就是 B 的監聽埠，範圍相同；2026-12 v0.5 由 65535 收緊，舊設定檔的 65535 讀成預設值，比照 `listen_port`，整份設定不因此讀不進來）。
   - `compute.server_enabled`：這台電腦是否接受其他電腦連線（B 端），預設關閉。
   - `compute.listen_host`／`compute.listen_port`：這台當 B 時監聽的位址與埠（配對埠＝監聽埠＋1，所以最大 65534）。`listen_port` 與 `port` 分開（2026-11-20）：同一台電腦連別台與被別台連的埠可以不同。舊設定檔沒有 `listen_port` 時沿用 `port`（當時兩者共用），`port` 是 65535 時用預設值。
   - 已配對清單與本機憑證存在設定資料夾的 `compute/`（不放進 settings.json，診斷資訊不包含）。
@@ -169,7 +169,7 @@ sequenceDiagram
 - **A 的憑證在訊息裡送**：Python 的 `ssl` 無法「要求用戶端憑證但不驗證」，B 端用 `CERT_NONE`。B 的金鑰由 TLS 握手證明；數字綁的是兩邊實際看到的 SPKI，中間人換掉任一邊就不同。`sig_A` 證明 A 持有私鑰（約 10 行）。憑證**只能**在 `pair.commit` 出現：B 送出 nonce 之後才給憑證的話，攻擊者能試百萬把金鑰湊出相同數字。
 - 配對窗口佔用期間又有連線進來：全部中止並關窗，提示「有多台電腦同時嘗試配對」。每一步 10 秒逾時、等使用者 120 秒。
 - B 已寫入而 `pair.result` 沒送到 A：B 單邊信任，無害（A 連不上，重新配對會覆蓋同一個 SPKI）。
-- **兩邊的信任清單都以 SPKI 為鍵**（重用 `TrustStore`）：B 的 `compute/trusted.json`、A 的 `compute/servers.json`；位址只是顯示用的提示。A 連線時 `CERT_REQUIRED`（已配對主機的憑證當信任錨）、`check_hostname=False`，握手後葉憑證的 SPKI 必須在清單上。換位址（區網 ↔ Tailscale）不必重新配對。
+- **兩邊的信任清單都以 SPKI 為鍵**（重用 `TrustStore`）：B 的 `compute/trusted.json`、A 的 `compute/servers.json`；清單裡的名稱只是顯示用，兩邊都是**對方自稱的電腦名稱**（配對時交換；2026-12 v0.5 起 A 也用 B 的名稱，之前 A 存的是當時連的位址）。A 連線時 `CERT_REQUIRED`（已配對主機的憑證當信任錨）、`check_hostname=False`，握手後葉憑證的 SPKI 必須在清單上。換位址（區網 ↔ Tailscale）不必重新配對。
 
 ### 一場遠端字幕的時序
 
@@ -332,6 +332,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 ```
 
 - `identity` 讀不到時為 null、`identity_error` 是說明（不自動重建，由使用者按「重建這台電腦的身分」＝`remote.identity_reset`）。`server.port` 是 `compute.listen_port`。`server.peer.state`：`connected`／`waiting_resume`。
+- `addresses`（`remote/host.py` 的 `local_addresses()`）：先用 UDP connect 探測作業系統往區網（192.0.2.1）與 Tailscale（100.100.100.100）會用的本機位址（不送封包）；找到可用的私有或 Tailscale 位址就**只列它們、不解析這台電腦的名稱**。一個都沒有時才 `getaddrinfo(gethostname())`，在背景執行緒做、最多等 2 秒（`NAME_RESOLVE_TIMEOUT`），逾時或失敗記 info 後當作沒有。原因：macOS 的主機名稱是 `xxx.local`，解析走 mDNS，解析不到時約 35 秒才放棄；每個 `remote.*` 回應都附 `RemoteStatus`，Mac 上每次操作都會卡住（2026-11-25 CI 的 macOS python job 有 42 段 30–70 秒的空檔，合計 1,573 秒，佔 28 分鐘的 92%，都在會呼叫 `RemoteService.status()` 的遠端測試）。
 - `server.enabled` 存在 `compute.server_enabled`：引擎啟動時若為 true 就自動開始監聽（失敗寫進 `server.error`，不讓引擎啟動失敗）。
 
 **事件 `remote`**（引擎 → Rust → 只送主視窗，Tauri 事件名 `engine://remote`）
@@ -339,7 +340,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 - `{kind: "pairing", ...PairingState}`：配對狀態每一步。
 - `{kind: "server", listening: bool, peer: {name, fingerprint, state} | null, error: str | null}`：伺服器開關、有電腦連上／斷線／等待續接、一場開始或結束時。
 - `{kind: "host_changed", by: str, asr: {fast, final}, translation: {fast, final}}`（B；compute-capacity 七）：配對過的電腦（`by` 是配對時的名稱）改了這台設定檔裡的模型；值是套用後的設定。介面重讀設定並通知使用者。
-- `{kind: "host_download", model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null}`（A；compute-capacity 七）：`remote.host_download` 的進度，約每秒一則，最後一則一定是 done 或 error。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
+- `{kind: "host_download", model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null, code: str | null}`（A；compute-capacity 七）：`remote.host_download` 的進度，約每秒一則，最後一則一定是 done 或 error。`code` 是 B 送來的下載錯誤代碼（`download_progress` 的 network／integrity／disk_full／cancelled／other；0.4 以前的 B 不送，此時 null）。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`code: null`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
 - `{kind: "serving", peer: {name, fingerprint, state} | null, session: {started_at_ms, sentences, mode} | null, metrics: {final_busy, rtf, backlog, gpu} | null}`（B；compute-capacity 八）：提供運算時，有電腦連著（或它的 session 等待續接）每 1 秒、沒有時每 5 秒，狀態改變（連上、斷線、一場開始或結束、開始提供運算）時立即送一次；停止提供運算後不再送。`started_at_ms` 是 Unix 毫秒；`sentences` 是這一場送出的完整字幕句數（不含「清掉即時字幕」的空結果）；`mode` 是 `media`／`interpret`；`metrics` 只在 pipeline 執行中才有，`final_busy`／`rtf`／`gpu` 與 `metrics` 事件同範圍（`gpu` 是最近一次取樣，用 CPU 時 null）。**不含字幕內容**。
 
 **遠端 session 在既有事件上的差別**
@@ -387,7 +388,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
   | A → B | B → A |
   |---|---|
   | `host.set_models {asr?: {fast_model?, final_model?}, translation?: {fast_model?, final_model?}}`（格式同 `remote.host_set_models`） | `host.updated {host: HostInfo \| null}` 或 `host.error {code, detail}` |
-  | `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state, error}`（每秒一則，進度沒變也送；0–2⁵³ 的整數、`error` ≤ 500 字）直到 done／error，然後 1000 關閉；或 `host.error` |
+  | `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state, error, code?}`（每秒一則，進度沒變也送；0–2⁵³ 的整數、`error` ≤ 500 字；`code` 是下載錯誤代碼 `[a-z_]{1,32}`，只在 error 時、而且只送給 `hello.app_version` ≥ 0.5 的 A）直到 done／error，然後 1000 關閉；或 `host.error` |
 
   `host.error.code`：`unknown_model`、`model_not_downloaded`、`translation_model_missing`、`download_in_progress`、`settings_error`（`detail` ≤ 500 字）。A 的錯誤碼：前四個加 `remote_` 前綴，`settings_error` → `remote_error`。`settings_error` 包括：B 的設定檔壞掉（B 以預設值運作，**不寫入**，免得「預設值＋A 的修改」蓋掉 B 的設定；要在 B 上修好）、存檔失敗、下載執行緒開不起來（登記已撤銷，可以再要求）。`detail` 是固定的英文字句，**不含 B 的檔案路徑或例外原文**（完整內容只寫在 B 的 log）。B 的翻譯模型清單先看偵測快取（30 秒，不偵測）；要求的模型不在清單裡、或沒有快取時重新偵測一次再判斷——一個請求最多偵測一次，套用後的 `host.updated` 用同一份快取（只改 ASR 時，套用後才可能偵測那一次）。B 不因 `fit` 拒絕（超出負荷由 A 的介面警告）。
 - **已移除**（2026-11-24，被上一項取代）：`session.start` 的 `settings.asr`（現在帶了是協定錯誤，B 以 1008 關閉）與設定 `compute.remote_fast_model`／`compute.remote_final_model`（`settings.get` 不再有；開發版寫過的設定檔讀得進來、這兩欄被忽略，`settings.set` 帶了也只是忽略）。遠端 session 一律用 B 設定裡的模型。
@@ -409,7 +410,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 | `remote_host_set_models` | `asr?: {fastModel?, finalModel?}, translation?: {fastModel?, finalModel?}` | `remote.host_set_models`（結果再驗證 `HostInfo`） |
 | `remote_host_download` | `model: string` | `remote.host_download` |
 
-Rust 端驗證：`host` 1–253 字、只有 `[A-Za-z0-9.:-]`；`listenHost` 是 IP 位址；`port` 1024–65535；`digits` 去掉空白後 6 個 ASCII 數字（全形由介面先轉）；`spki` 64 個小寫十六進位；`role` 列舉。`remote` 事件：`kind`／`role`／`state`／`code` 列舉或識別字、`digits` 只能是 6 位數字、名稱 ≤ 64 字、`fingerprint` 只有十六進位與空白。
+Rust 端驗證：`host` 1–253 字、只有 `[A-Za-z0-9.:-]`；`listenHost` 是 IP 位址；`port` 1024–65534（配對埠是它＋1）；`digits` 去掉空白後 6 個 ASCII 數字（全形由介面先轉）；`spki` 64 個小寫十六進位；`role` 列舉。`remote` 事件：`kind`／`role`／`state`／`code` 列舉或識別字、`digits` 只能是 6 位數字、名稱 ≤ 64 字、`fingerprint` 只有十六進位與空白。
 
 ### 介面（T14）
 

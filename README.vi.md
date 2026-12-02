@@ -10,9 +10,9 @@ Nhận dạng giọng nói (Whisper) và dịch (Ollama cục bộ) đều chạ
 Tình huống sử dụng chính là **xem livestream của VTuber tiếng Nhật** (có BGM, hiệu ứng âm thanh game, từ lóng livestream); mô hình đề xuất và các tham số đều đã được điều chỉnh theo kết quả đo thực tế của dự án này;
 mọi cặp kết hợp khác giữa 20 ngôn ngữ cũng dùng được.
 
-- Nền tảng: Windows 10/11 x64 (nền tảng kiểm chứng chính), Linux x64. macOS (Apple Silicon) chưa được thử trên máy Mac thật nên tạm thời chưa có bộ cài cho macOS.
+- Nền tảng: Windows 10/11 x64 (nền tảng kiểm chứng chính), Linux x64, macOS 14 trở lên trên Apple Silicon (Preview: chưa được kiểm chứng trên máy Mac thật; không hỗ trợ Mac Intel)
 - Giấy phép: MIT (mỗi mô hình có giấy phép riêng, xem "Giấy phép")
-- Phiên bản hiện tại: 0.3.1 ([nội dung cập nhật](docs/release-notes/v0.3.1.md))
+- Phiên bản hiện tại: 0.5.0 ([nội dung cập nhật](docs/release-notes/v0.5.0.md))
 
 ## Tính năng
 
@@ -68,7 +68,8 @@ kikitori tự phát hiện và áp dụng; bảng dưới đây chỉ để bạ
 | NVIDIA dưới 4 GB | base | small | qwen3.5:4b |
 | Không có GPU NVIDIA, RAM ≥ 16 GB, từ 5 nhân trở lên | base (CPU) | small (CPU) | qwen3.5:4b |
 | Không có GPU NVIDIA, RAM ít hơn hoặc từ 4 nhân trở xuống | tiny (CPU) | base (CPU) | qwen3.5:4b |
-| Mac (Apple Silicon) | base (CPU) | small (CPU) | Tùy dung lượng bộ nhớ hợp nhất (16 GB dùng qwen3.5:9b) |
+| Mac (Apple Silicon), 8 GB | tiny (CPU) | base (CPU) | Nên để máy khác dịch hoặc chỉ hiện bản gốc (qwen3.5:4b chạy được nhưng Mac dùng swap nhiều khi phát video) |
+| Mac (Apple Silicon), 16 GB trở lên | base (CPU) | small (CPU) | qwen3.5:9b |
 
 - Với precision int8_float16 và float16, chất lượng nhận dạng đo thực tế như nhau (khác biệt không đáng kể), chỉ là bộ nhớ đồ họa giảm khoảng một nửa; khi dùng chung card đồ họa với mô hình dịch, kikitori ưu tiên cho mô hình dịch dùng bản lớn hơn một cấp.
 - Dung lượng tải mô hình nhận dạng: large-v3-turbo 1.62 GB, large-v3 3.09 GB, small 487 MB, base 148 MB, tiny 78 MB. Mô hình dịch: qwen3.5:9b khoảng 6.6 GB, qwen3.5:4b khoảng 3.3 GB.
@@ -81,6 +82,7 @@ kikitori tự phát hiện và áp dụng; bảng dưới đây chỉ để bạ
 ## Bắt đầu sử dụng
 
 1. Tải bộ cài từ [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) (lưu ý cài đặt cho từng nền tảng có trên trang Release: cảnh báo SmartScreen / Gatekeeper do chưa ký, fuse3 và phông chữ trên Linux).
+   - macOS: hãy kéo kikitori vào Ứng dụng trước rồi mở từ đó (nếu không, cập nhật tự động sẽ thất bại). Lần mở đầu tiên, macOS 15 trở lên báo không thể xác minh kikitori: đóng thông báo đó, rồi bấm “Vẫn mở” (Open Anyway) trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật. Trên Mac, nhận dạng giọng nói chỉ dùng CPU; sau phiên đầu tiên kikitori sẽ hiện tốc độ đo thực tế.
 2. Nếu muốn dịch, hãy cài [Ollama](https://ollama.com/download) và để nó chạy nền. Khi không phát hiện được Ollama, kikitori sẽ gợi ý "Cài Ollama" hoặc chuyển sang "Chỉ hiển thị bản gốc".
 3. Mở kikitori. Lần khởi động đầu tiên sẽ tự áp dụng tổ hợp đề xuất theo phần cứng.
 4. Ở mục "Ngôn ngữ" của trang Cài đặt, chọn ngôn ngữ nghe và ngôn ngữ phụ đề. Sau khi chọn, ứng dụng chỉ hiển thị tổ hợp đề xuất và dung lượng tải, **không tải ngay**.
@@ -124,12 +126,12 @@ Không mở bất kỳ cổng mạng nào, vì vậy không có cách dùng ngu�
 
 | Windows / Linux | macOS | Thao tác |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | Bật/tắt chuột xuyên qua cửa sổ phụ đề |
-| Ctrl+Alt+J | ⌘+Option+J | Bật/tắt "Hiển thị bản dịch" |
-| Ctrl+Alt+U | ⌘+Option+U | Xóa cửa sổ phụ đề (và tệp văn bản OBS); bản ghi phụ đề không bị ảnh hưởng |
-| Ctrl+Alt+P | ⌘+Option+P | Tạm dừng / tiếp tục cửa sổ phụ đề; bản ghi phụ đề vẫn ghi như thường |
-| Ctrl+Alt+H | ⌘+Option+H | Tạm hiện 10 câu gần nhất trên cửa sổ phụ đề |
-| Ctrl+Alt+R | ⌘+Option+R | Khi phiên dịch, hiện "Xin hãy nói lại" bằng ngôn ngữ của đối phương trên cửa sổ phụ đề |
+| Ctrl+Alt+K | ⌃+Option+K | Bật/tắt chuột xuyên qua cửa sổ phụ đề |
+| Ctrl+Alt+J | ⌃+Option+J | Bật/tắt "Hiển thị bản dịch" |
+| Ctrl+Alt+U | ⌃+Option+U | Xóa cửa sổ phụ đề (và tệp văn bản OBS); bản ghi phụ đề không bị ảnh hưởng |
+| Ctrl+Alt+P | ⌃+Option+P | Tạm dừng / tiếp tục cửa sổ phụ đề; bản ghi phụ đề vẫn ghi như thường |
+| Ctrl+Alt+H | ⌃+Option+H | Tạm hiện 10 câu gần nhất trên cửa sổ phụ đề |
+| Ctrl+Alt+R | ⌃+Option+R | Khi phiên dịch, hiện "Xin hãy nói lại" bằng ngôn ngữ của đối phương trên cửa sổ phụ đề |
 
 Phím tắt bị chương trình khác chiếm sẽ được đánh dấu là không dùng được trên trang Bản ghi, không ảnh hưởng các phím tắt khác. Trên Linux Wayland có thể hoàn toàn không đăng ký được phím tắt toàn cục.
 

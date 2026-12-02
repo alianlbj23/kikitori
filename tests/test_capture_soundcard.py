@@ -17,6 +17,7 @@ from kikitori.capture.errors import (
     CaptureError,
     DeviceLostError,
     DeviceNotFoundError,
+    MicrophonePermissionError,
 )
 
 
@@ -265,6 +266,12 @@ class ErrorMappingTest(unittest.TestCase):
             (IndexError("no soundcard with id x"), DeviceNotFoundError),
             (AssertionError(), CaptureError),
             (RuntimeError("invalid sample spec"), CaptureError),
+            # 作業系統拒絕麥克風（Windows 的隱私設定：E_ACCESSDENIED；或 PermissionError）
+            (
+                RuntimeError("Error 0x80070005 while opening the device"),
+                MicrophonePermissionError,
+            ),
+            (PermissionError(1, "Operation not permitted"), MicrophonePermissionError),
         ]
         for exc, expected in cases:
             with self.subTest(exc=exc):

@@ -34,6 +34,7 @@ from kikitori.hardware.recommend import (
     primary_gpu,
     recommend,
 )
+from kikitori.hardware.speed import SpeedRecord, SpeedStore, model_speed
 from kikitori.hardware.translation_server import is_loopback_host
 from kikitori.hardware.types import AsrChoice, HardwareInfo, LanguageSelection
 from kikitori.remote.protocol import is_portable_model_name
@@ -57,6 +58,8 @@ FITS: tuple[Fit, ...] = ("ok", "tight", "over")
 
 DetectFn = Callable[[Settings], HardwareInfo]
 DownloadedFn = Callable[[], Collection[str]]
+SpeedLookup = Callable[[str, str, str], SpeedRecord | None]
+"""`(model, device, compute_type)` → B 的實測速度（`SpeedStore.get`）；沒量過時 None。"""
 
 
 def _languages(settings: Settings) -> LanguageSelection:
@@ -72,6 +75,11 @@ def _languages(settings: Settings) -> LanguageSelection:
 def _compute_type(value: str | None, device: Device) -> str:
     """設定的精度；null 用 asr 在該裝置的預設（與 pipeline 載入時相同）。"""
     return value if value is not None else default_compute_type(device)
+
+
+def final_compute_type(settings: Settings, device: Device) -> str:
+    """完整辨識在這個裝置上會用的精度（設定的，或 asr 的預設）。"""
+    return _compute_type(settings.asr.final_compute_type, device)
 
 
 def resolve_device(settings: Settings, recommended_device: Device | None) -> Device:
@@ -210,13 +218,19 @@ def build_host_info(
     settings: Settings,
     info: HardwareInfo | None,
     downloaded: Collection[str],
+    speed: SpeedLookup | None = None,
 ) -> dict[str, Any]:
     """組出 `HostInfo`（JSON 形狀見 docs/specs/compute-capacity.md「二」）。
+
+    `fit`／`fit_as_fast` 只看記憶體；`speed` 是 B 實際跑過的速度（被動校正，
+    docs/specs/hardware.md「效能告知與速度校正」），沒量過時 `measured: false`、
+    `speed_fit: null`——A 的介面這時不能說「順暢」。
 
     Args:
         settings: B 目前的設定（模型、裝置、精度、語言）。
         info: 硬體偵測結果；偵測失敗時 None（`gpu`／`recommended` 為 null、`fit` 為 null）。
         downloaded: B 已下載的 ASR 模型 id。
+        speed: B 的實測速度查詢；None 時每個模型都是「尚未實測」。
     """
     recommendation = (
         None
@@ -267,6 +281,12 @@ def build_host_info(
                 "fit_as_fast": fit_for(
                     combined_need_mb(settings, device, fast=spec.id), available
                 ),
+                "speed": model_speed(
+                    spec.id,
+                    device,
+                    final_type,
+                    None if speed is None else speed(spec.id, device, final_type),
+                ),
             }
             for spec in MODELS.values()
         ],
@@ -304,6 +324,7 @@ class HostCapacity:
         downloaded: DownloadedFn,
         cache_secs: float = CACHE_SECS,
         clock: Callable[[], float] = time.monotonic,
+        speed: SpeedStore | None = None,
     ) -> None:
         """
         Args:
@@ -312,7 +333,9 @@ class HostCapacity:
             downloaded: B 已下載的 ASR 模型 id。
             cache_secs: 偵測結果的重用時間。
             clock: 單調時鐘（測試注入）。
+            speed: B 的實測速度（`HostInfo.models[*].speed`）；None 時一律「尚未實測」。
         """
+        self.speed = speed
         self._settings = settings
         self._detect = detect
         self._downloaded = downloaded
@@ -354,7 +377,9 @@ class HostCapacity:
             # 只影響「已下載」標示：A 仍看得到顯示卡與建議；指定模型時 B 會再檢查一次
             logger.error("cannot list the downloaded ASR models: %s", exc)
             downloaded = ()
-        return build_host_info(settings, info, downloaded)
+        return build_host_info(
+            settings, info, downloaded, None if self.speed is None else self.speed.get
+        )
 
     def _fresh(self) -> tuple[float, HardwareInfo | None] | None:
         """還有效的快取（`(時間, 偵測結果)`；結果為 None＝上次偵測失敗）；沒有時 None。"""

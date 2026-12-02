@@ -10,9 +10,9 @@ Pengenalan suara (Whisper) dan terjemahan (Ollama lokal) berjalan di komputer An
 Skenario utamanya adalah **menonton siaran langsung VTuber berbahasa Jepang** (dengan BGM, efek suara game, dan istilah khas siaran langsung); rekomendasi model dan parameternya disesuaikan berdasarkan pengukuran nyata proyek ini;
 kombinasi lain di antara 20 bahasa juga bisa digunakan.
 
-- Platform: Windows 10/11 x64 (platform verifikasi utama), Linux x64. macOS (Apple Silicon) belum diuji di Mac sungguhan, jadi untuk sementara belum ada penginstal macOS.
+- Platform: Windows 10/11 x64 (platform verifikasi utama), Linux x64, macOS 14 ke atas di Apple Silicon (Preview: belum diverifikasi di Mac sungguhan; Mac Intel tidak didukung)
 - Lisensi: MIT (setiap model memiliki lisensinya sendiri, lihat "Lisensi")
-- Versi saat ini: 0.3.1 ([catatan pembaruan](docs/release-notes/v0.3.1.md))
+- Versi saat ini: 0.5.0 ([catatan pembaruan](docs/release-notes/v0.5.0.md))
 
 ## Fitur
 
@@ -68,7 +68,8 @@ kikitori mendeteksi dan menerapkannya secara otomatis; tabel di bawah hanya agar
 | NVIDIA kurang dari 4 GB | base | small | qwen3.5:4b |
 | Tanpa GPU NVIDIA, RAM ≥ 16 GB, 5 inti ke atas | base (CPU) | small (CPU) | qwen3.5:4b |
 | Tanpa GPU NVIDIA, RAM lebih kecil atau 4 inti ke bawah | tiny (CPU) | base (CPU) | qwen3.5:4b |
-| Mac (Apple Silicon) | base (CPU) | small (CPU) | Tergantung ukuran memori terpadu (16 GB memakai qwen3.5:9b) |
+| Mac (Apple Silicon), 8 GB | tiny (CPU) | base (CPU) | Lebih baik di komputer lain, atau hanya teks asli (qwen3.5:4b bisa berjalan, tetapi Mac banyak memakai swap saat video diputar) |
+| Mac (Apple Silicon), 16 GB atau lebih | base (CPU) | small (CPU) | qwen3.5:9b |
 
 - Presisi int8_float16 dan float16 memberikan kualitas pengenalan yang sama dalam pengukuran (perbedaannya tidak signifikan), hanya saja memori grafis yang dipakai sekitar separuhnya; saat berbagi kartu grafis dengan model terjemahan, kikitori memprioritaskan model terjemahan agar bisa memakai ukuran satu tingkat lebih besar.
 - Ukuran unduhan model pengenalan: large-v3-turbo 1.62 GB, large-v3 3.09 GB, small 487 MB, base 148 MB, tiny 78 MB. Model terjemahan: qwen3.5:9b sekitar 6.6 GB, qwen3.5:4b sekitar 3.3 GB.
@@ -81,6 +82,7 @@ kikitori mendeteksi dan menerapkannya secara otomatis; tabel di bawah hanya agar
 ## Mulai menggunakan
 
 1. Unduh penginstal dari [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) (petunjuk pemasangan tiap platform ada di halaman Release: peringatan SmartScreen / Gatekeeper karena tidak bertanda tangan, fuse3 dan font di Linux).
+   - macOS: seret kikitori ke Aplikasi terlebih dahulu dan buka dari sana (jika tidak, pembaruan otomatis gagal). Saat pertama dibuka, macOS 15 ke atas menyatakan tidak dapat memverifikasi kikitori: tutup pesan itu, lalu klik “Tetap Buka” (Open Anyway) di Pengaturan Sistem → Privasi & Keamanan. Di Mac, pengenalan suara hanya memakai CPU; kikitori menampilkan kecepatan terukur setelah sesi pertama.
 2. Untuk menerjemahkan, pasang [Ollama](https://ollama.com/download) dan biarkan berjalan di latar belakang. Bila kikitori tidak mendeteksinya, akan muncul saran "Pasang Ollama" atau beralih ke "Tampilkan teks asli saja".
 3. Buka kikitori. Saat pertama kali dijalankan, kombinasi yang direkomendasikan sesuai perangkat keras diterapkan otomatis.
 4. Di bagian "Bahasa" pada halaman Pengaturan, pilih bahasa yang didengar dan bahasa subtitle. Setelah dipilih, yang ditampilkan hanya kombinasi yang direkomendasikan dan ukuran unduhannya, **tidak langsung diunduh**.
@@ -124,12 +126,12 @@ Tidak ada port jaringan yang dibuka, jadi tidak ada cara yang memakai sumber "Pe
 
 | Windows / Linux | macOS | Aksi |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | Mengalihkan mode tembus klik mouse pada jendela subtitle |
-| Ctrl+Alt+J | ⌘+Option+J | Mengalihkan "Tampilkan terjemahan" |
-| Ctrl+Alt+U | ⌘+Option+U | Membersihkan jendela subtitle (dan file teks OBS); transkrip tidak terpengaruh |
-| Ctrl+Alt+P | ⌘+Option+P | Menjeda / melanjutkan jendela subtitle; transkrip tetap berjalan seperti biasa |
-| Ctrl+Alt+H | ⌘+Option+H | Menampilkan sebentar 10 kalimat terakhir di jendela subtitle |
-| Ctrl+Alt+R | ⌘+Option+R | Saat penerjemahan lisan, menampilkan "Tolong ulangi sekali lagi" dalam bahasa lawan bicara di jendela subtitle |
+| Ctrl+Alt+K | ⌃+Option+K | Mengalihkan mode tembus klik mouse pada jendela subtitle |
+| Ctrl+Alt+J | ⌃+Option+J | Mengalihkan "Tampilkan terjemahan" |
+| Ctrl+Alt+U | ⌃+Option+U | Membersihkan jendela subtitle (dan file teks OBS); transkrip tidak terpengaruh |
+| Ctrl+Alt+P | ⌃+Option+P | Menjeda / melanjutkan jendela subtitle; transkrip tetap berjalan seperti biasa |
+| Ctrl+Alt+H | ⌃+Option+H | Menampilkan sebentar 10 kalimat terakhir di jendela subtitle |
+| Ctrl+Alt+R | ⌃+Option+R | Saat penerjemahan lisan, menampilkan "Tolong ulangi sekali lagi" dalam bahasa lawan bicara di jendela subtitle |
 
 Pintasan yang sudah dipakai program lain akan ditandai tidak bisa digunakan di halaman Transkrip, tanpa memengaruhi pintasan lainnya. Di Linux Wayland, pintasan global mungkin sama sekali tidak bisa didaftarkan.
 

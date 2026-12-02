@@ -97,6 +97,11 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
             "Apple Silicon latency has not been measured yet; using the same models "
             "as a CPU with 16 GB of RAM or more"
         ),
+        "apple_low_memory": _spec(
+            "{ram_gb:.1f} GB of unified memory is less than 16 GB: lighter speech "
+            "recognition models leave room for the system and video playback",
+            ram_gb=float,
+        ),
         "asr_cpu": _spec(
             "Speech recognition runs on the CPU (16 GB of RAM or more): "
             "{fast_model} for live subtitles, {final_model} for final subtitles",
@@ -224,6 +229,11 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
             "Less than 8 GB of RAM: running the translation model and speech "
             "recognition together may not fit"
         ),
+        "apple_low_memory_translation": _spec(
+            "Translating on this Mac too may run out of memory while a video plays; "
+            "letting another computer translate (compute host or translation server) "
+            "or showing originals only is lighter"
+        ),
         "translation_model_not_installed": _spec(
             "The recommended translation model {model} is not installed yet",
             model=str,
@@ -251,7 +261,7 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
             available=str,
         ),
         "asr_device_invalid": _spec(
-            "{path}: device must be auto, cpu or cuda", path=str
+            "{path}: device must be auto, cpu, cuda or mps", path=str
         ),
         "asr_compute_type_not_string": _spec(
             "{path}: compute_type must be a string or null", path=str
@@ -261,6 +271,11 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
         ),
         "asr_cuda_no_gpu": _spec(
             "{path}: CUDA is selected but no NVIDIA GPU was found", path=str
+        ),
+        "asr_mps_not_apple_silicon": _spec(
+            "{path}: Apple Metal (mps) is selected but this computer is not a Mac "
+            "with Apple Silicon",
+            path=str,
         ),
         "asr_cuda_platform_unsupported": _spec(
             "{path}: CUDA is selected but CTranslate2 has no CUDA build for this "
@@ -307,6 +322,17 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
         "asr_auto_uses_cpu": _spec(
             "{path}: auto will use the CPU (the GPU cannot run speech recognition now)",
             path=str,
+        ),
+        "asr_mps_experimental": _spec(
+            "{path}: Apple Metal (mps) is experimental and has not been measured on "
+            "a Mac yet; if it fails, speech recognition uses the CPU",
+            path=str,
+        ),
+        "asr_mps_compute_type_fallback": _spec(
+            "{path}: Apple Metal runs {compute_type} as float16 (int8 is slower on "
+            "current Apple GPUs)",
+            path=str,
+            compute_type=str,
         ),
         "asr_compute_type_cpu_fallback": _spec(
             "{path}: the CPU does not support {compute_type}; CTranslate2 will use "

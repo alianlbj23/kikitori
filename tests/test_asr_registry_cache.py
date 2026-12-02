@@ -54,6 +54,25 @@ class RegistryTest(unittest.TestCase):
                 self.assertGreater(spec.approx_gpu_vram_int8_mb, 0)
                 self.assertLess(spec.approx_gpu_vram_int8_mb, spec.approx_gpu_vram_mb)
 
+    def test_cpu_latency_estimates_follow_the_benchmark(self) -> None:
+        # experiments/asr_benchmark（Ryzen 7 5700X、CPU int8、8 執行緒）的每次呼叫延遲中位數；
+        # 只是「估計」：介面必須標示估計，未實測前不能據此說「順暢」（hardware.md「速度校正」）
+        expected = {
+            "tiny": 230,
+            "base": 475,
+            "small": 1360,
+            "medium": 3590,
+            "large-v3-turbo": 5155,
+            "large-v3": 6310,
+        }
+        self.assertEqual(
+            {m: s.approx_cpu_latency_ms for m, s in MODELS.items()}, expected
+        )
+        order = ("fastest", "fast", "medium", "slow", "slowest")
+        ranked = sorted(MODELS.values(), key=lambda s: order.index(s.speed_tier))
+        latencies = [s.approx_cpu_latency_ms or 0 for s in ranked]
+        self.assertEqual(latencies, sorted(latencies))
+
     def test_turbo_no_speech_is_flagged_unreliable(self) -> None:
         self.assertFalse(get_model("large-v3-turbo").no_speech_reliable)
         for model_id in ("tiny", "base", "small", "medium", "large-v3"):

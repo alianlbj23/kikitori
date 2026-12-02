@@ -43,6 +43,23 @@ def _use_utf8_stderr() -> None:
         sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+def prepare_platform(platform: str = sys.platform) -> None:
+    """平台需要在主執行緒先做的初始化；只有 macOS 有（其他平台什麼都不做）。
+
+    macOS：建立隱藏的 NSApplication，ScreenCaptureKit 才有 WindowServer 連線
+    （`capture._screencapturekit_backend.init_ns_application`）。失敗只記 warning：引擎照常啟動，
+    開始擷取時會以 capture 錯誤回報給 UI。
+    """
+    if platform != "darwin":
+        return
+    from kikitori.capture import _screencapturekit_backend
+
+    try:
+        _screencapturekit_backend.init_ns_application()
+    except Exception as exc:  # noqa: BLE001 — pyobjc 的錯誤型別不固定；記下後照常啟動
+        logger.warning("cannot initialise NSApplication for ScreenCaptureKit: %s", exc)
+
+
 def run_engine() -> int:
     """啟動 stdio 引擎，直到 stdin EOF 或 `engine.shutdown`；回傳結束碼。"""
     protocol_out = sys.stdout.buffer
@@ -50,5 +67,7 @@ def run_engine() -> int:
     _use_utf8_stderr()
     sys.stdout = sys.stderr
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format=LOG_FORMAT)
+    if os.environ.get(FAKE_ENV, "").strip() != "1":
+        prepare_platform()
     server = EngineServer(_select_services(), MessageWriter(protocol_out))
     return server.serve(protocol_in)

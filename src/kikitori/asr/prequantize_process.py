@@ -39,6 +39,7 @@ from kikitori.asr.derived import (
     _never_stop,
     _plan_folders,
     publish_derived,
+    remove_superseded,
 )
 
 logger = logging.getLogger(__name__)
@@ -345,6 +346,7 @@ def build_derived_in_subprocess(
             raise DerivationCancelled("stopped before publishing")
         final = publish_derived(job, tmp)
         _log_ready(job, stats)
+        remove_superseded(job.spec, job.cache_dir, job.key)
         return DerivationResult(
             final, stats.model_bin_bytes, stats.convert_secs, stats.verify_secs
         )

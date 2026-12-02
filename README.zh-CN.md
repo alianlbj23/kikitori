@@ -10,9 +10,9 @@ kikitori 收听你电脑正在播放的声音（或麦克风），实时识别�
 主要场景是**看日语 VTuber 直播**（有 BGM、游戏音效、直播用语），模型推荐与参数都依本项目的实测调整过；
 20 种语言之间的其他组合也能用。
 
-- 平台：Windows 10/11 x64（主要验证平台）、Linux x64。macOS（Apple Silicon）还没有在真机上测试，暂时不提供安装包。
+- 平台：Windows 10/11 x64（主要验证平台）、Linux x64、macOS 14 及以上 Apple Silicon（Preview：尚未在真机上验证；不支持 Intel Mac）
 - 许可：MIT（各模型另有许可，见“许可”）
-- 当前版本：0.3.1（[更新内容](docs/release-notes/v0.3.1.md)）
+- 当前版本：0.5.0（[更新内容](docs/release-notes/v0.5.0.md)）
 
 ## 功能
 
@@ -68,7 +68,8 @@ kikitori 会自动检测并应用，下表只是让你知道会得到什么。�
 | NVIDIA 不到 4 GB | base | small | qwen3.5:4b |
 | 没有 NVIDIA GPU，RAM ≥ 16 GB、5 核以上 | base（CPU） | small（CPU） | qwen3.5:4b |
 | 没有 NVIDIA GPU，RAM 较少或 4 核以下 | tiny（CPU） | base（CPU） | qwen3.5:4b |
-| Mac（Apple Silicon） | base（CPU） | small（CPU） | 按统一内存大小（16 GB 为 qwen3.5:9b） |
+| Mac（Apple Silicon）8 GB | tiny（CPU） | base（CPU） | 建议交给另一台电脑翻译或只显示原文（qwen3.5:4b 可以运行，但播放视频时会大量使用虚拟内存） |
+| Mac（Apple Silicon）16 GB 及以上 | base（CPU） | small（CPU） | qwen3.5:9b |
 
 - 精度 int8_float16 与 float16 的识别质量实测相同（差异不显著），只是显存约减半；与翻译模型共用显卡时，kikitori 优先让翻译模型用大一级的。
 - 识别模型下载量：large-v3-turbo 1.62 GB、large-v3 3.09 GB、small 487 MB、base 148 MB、tiny 78 MB。翻译模型：qwen3.5:9b 约 6.6 GB、qwen3.5:4b 约 3.3 GB。
@@ -81,6 +82,7 @@ kikitori 会自动检测并应用，下表只是让你知道会得到什么。�
 ## 开始使用
 
 1. 从 [GitHub Releases](https://github.com/alianlbj23/kikitori/releases) 下载安装包（各平台的安装提示写在 Release 页面：未签名的 SmartScreen／Gatekeeper 警告、Linux 的 fuse3 与字体）。
+   - macOS：先把 kikitori 拖到“应用程序”再从那里打开（否则自动更新会失败）。第一次打开时 macOS 15 及以上会提示无法验证 kikitori：选择“完成”，再到“系统设置 → 隐私与安全性”点按“仍要打开”。Mac 的语音识别只用 CPU；第一次使用后 kikitori 会显示实测的速度。
 2. 需要翻译的话，安装 [Ollama](https://ollama.com/download) 并让它在后台运行。kikitori 检测不到时会提示“安装 Ollama”或改用“只显示原文”。
 3. 打开 kikitori。第一次启动会按硬件自动应用推荐组合。
 4. 在设置页的“语言”中选择收听语言与字幕语言。选择后只会显示推荐组合与下载大小，**不会立即下载**。
@@ -124,12 +126,12 @@ kikitori 把字幕窗口当前的句子覆盖写入 `文档/kikitori/obs/subtitl
 
 | Windows／Linux | macOS | 操作 |
 |---|---|---|
-| Ctrl+Alt+K | ⌘+Option+K | 切换字幕窗口的鼠标穿透 |
-| Ctrl+Alt+J | ⌘+Option+J | 切换“显示翻译” |
-| Ctrl+Alt+U | ⌘+Option+U | 清除字幕窗口（与 OBS 文本文件）；字幕记录不受影响 |
-| Ctrl+Alt+P | ⌘+Option+P | 暂停／恢复字幕窗口；字幕记录照常 |
-| Ctrl+Alt+H | ⌘+Option+H | 在字幕窗口暂时显示最近 10 句 |
-| Ctrl+Alt+R | ⌘+Option+R | 口译时在字幕窗口用对方的语言显示“请再说一遍” |
+| Ctrl+Alt+K | ⌃+Option+K | 切换字幕窗口的鼠标穿透 |
+| Ctrl+Alt+J | ⌃+Option+J | 切换“显示翻译” |
+| Ctrl+Alt+U | ⌃+Option+U | 清除字幕窗口（与 OBS 文本文件）；字幕记录不受影响 |
+| Ctrl+Alt+P | ⌃+Option+P | 暂停／恢复字幕窗口；字幕记录照常 |
+| Ctrl+Alt+H | ⌃+Option+H | 在字幕窗口暂时显示最近 10 句 |
+| Ctrl+Alt+R | ⌃+Option+R | 口译时在字幕窗口用对方的语言显示“请再说一遍” |
 
 被其他程序占用的快捷键会在字幕记录页标示“无法使用”，不影响其他快捷键。Linux Wayland 可能完全无法注册全局快捷键。
 

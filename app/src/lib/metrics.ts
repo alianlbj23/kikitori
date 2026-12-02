@@ -12,7 +12,9 @@
  *   to `BACKLOG_CLEAR_AT` or less, so a backlog hovering around the threshold
  *   does not make the warning blink;
  * - "no audio" after `NO_AUDIO_MS` of input below `NO_AUDIO_DBFS` while the
- *   session runs; any louder reading resets the clock;
+ *   session runs; any louder reading resets the clock. The main window shows
+ *   it in the transcript itself (「沒有聽到聲音」, PLAN 修訂・無聲音偵測), and it
+ *   goes away by itself once there is sound;
  * - "background music is loud" (v0.3 G8) after `BGM_WARN_MS` of readings where
  *   the audio between sentences is louder than `BGM_LOUD_DBFS` and within
  *   `BGM_MARGIN_DB` of the speech. The thresholds are a first guess, to be
@@ -28,7 +30,7 @@ import type { EngineState, MetricsEvent } from "./types";
 /** Bottom of the meter: quieter input shows an empty bar. */
 export const METER_FLOOR_DBFS = -60;
 export const NO_AUDIO_DBFS = -60;
-export const NO_AUDIO_MS = 15_000;
+export const NO_AUDIO_MS = 10_000;
 export const BACKLOG_WARN_ABOVE = 3;
 export const BACKLOG_CLEAR_AT = 1;
 /** G8: background (between sentences) louder than this… */

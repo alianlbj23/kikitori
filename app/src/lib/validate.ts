@@ -10,6 +10,7 @@
 
 import type {
   AboutInfo,
+  AppPlatform,
   AsrChoice,
   AsrModel,
   BridgeStatus,
@@ -25,6 +26,7 @@ import type {
   GpuUsage,
   HardwareInfo,
   HardwareReport,
+  LoadProgress,
   LogEvent,
   MetricsEvent,
   ModelDeleteResult,
@@ -47,8 +49,11 @@ import type {
   UpdateDownloadEvent,
   UpdateInfo,
 } from "./types";
+import { isDownloadErrorCode } from "./download-error";
 import { parseEngineMessages } from "./messages";
+import { parseModelSpeed, parseSpeedRecords, type SpeedFit } from "./perf";
 import { validRuby, type RubySpan } from "./ruby";
+import { parseOverlayStatus } from "./session-health";
 
 export class ValidationError extends Error {
   constructor(path: string, problem: string) {
@@ -208,7 +213,21 @@ export function parseStatus(v: unknown): StatusEvent {
     missing_translation_models: [...new Set(missing)],
     // A hint of remote sessions: anything but a boolean on `running` means "not said".
     reconnecting: o.state === "running" && typeof data.reconnecting === "boolean" ? data.reconnecting : null,
+    progress: o.state === "loading" ? loadProgress(data) : null,
   };
+}
+
+/** At most this many loading steps (the engine has 2 or 3). */
+const MAX_LOAD_STEPS = 10;
+const LOAD_STEP = /^[a-z_]{1,32}$/;
+
+/** `status loading`'s `data`; anything malformed is "not said" (the state itself is still good). */
+function loadProgress(data: Obj): LoadProgress | null {
+  const { step, done, total } = data;
+  if (typeof step !== "string" || !LOAD_STEP.test(step)) return null;
+  if (!Number.isInteger(total) || (total as number) < 1 || (total as number) > MAX_LOAD_STEPS) return null;
+  if (!Number.isInteger(done) || (done as number) < 1 || (done as number) > (total as number)) return null;
+  return { step, done: done as number, total: total as number };
 }
 
 const DOWNLOAD_KINDS: readonly DownloadKind[] = ["asr", "gpu_runtime", "translation", "furigana", "speaker"];
@@ -227,6 +246,8 @@ export function parseDownloadProgress(v: unknown): DownloadProgressEvent {
         ? "downloading"
         : oneOf(o, "state", p, ["downloading", "done", "error"] as const),
     error: optStr(o, "error", p),
+    // Unknown codes (a newer engine) read as none: the message decides then (lib/download-error.ts).
+    code: o.state === "error" && isDownloadErrorCode(o.code) ? o.code : null,
   };
 }
 
@@ -337,7 +358,12 @@ export const DEFAULT_IDLE_CLEAR_SECS = 8;
 export const MAX_LINE_EM_RANGE = [10, 60] as const;
 /** Same bounds as Rust `ORIGINAL_SCALE_PERCENT_RANGE`. */
 export const ORIGINAL_SCALE_PERCENT_RANGE = [50, 150] as const;
-export const DEFAULT_ORIGINAL_SCALE_PERCENT = 62;
+/**
+ * Rust's default when the field is absent, and what a settings file saved before
+ * v0.5 X-18 (without the field) keeps; a new install starts at 72
+ * (lib/settings.ts `NEW_INSTALL_ORIGINAL_SCALE_PERCENT`).
+ */
+export const LEGACY_ORIGINAL_SCALE_PERCENT = 62;
 
 /** An optional boolean; `fallback` when absent (older Rust builds). */
 function boolOr(o: Obj, key: string, path: string, fallback: boolean): boolean {
@@ -382,7 +408,7 @@ export function parseOverlayStyle(v: unknown): OverlayStyle {
       "original_scale_percent",
       p,
       ORIGINAL_SCALE_PERCENT_RANGE,
-      DEFAULT_ORIGINAL_SCALE_PERCENT,
+      LEGACY_ORIGINAL_SCALE_PERCENT,
     ),
     original_position: o.original_position === undefined ? "above" : oneOf(o, "original_position", p, ["above", "below"] as const),
     furigana_first_only: boolOr(o, "furigana_first_only", p, false),
@@ -477,6 +503,12 @@ export function parseOverlaySnapshot(v: unknown): OverlaySnapshot {
     show_translation: o.show_translation !== false,
     shortcuts: parseShortcuts(o.shortcuts, `${p}.shortcuts`),
     speaker_names: parseSpeakerNames(o.speaker_names),
+    // Older Rust builds have no status line: hidden.
+    status: parseOverlayStatus(o.status),
+    // Older Rust builds cannot turn the shortcuts off.
+    shortcuts_enabled: typeof o.shortcuts_enabled === "boolean" ? o.shortcuts_enabled : true,
+    // Older Rust builds registered at launch: never pending.
+    shortcuts_pending: o.shortcuts_pending === true,
   };
 }
 
@@ -612,6 +644,7 @@ function parseHardwareInfo(v: unknown, hp: string): HardwareInfo {
       physical_cores: optUint(cpu, "physical_cores", `${hp}.cpu`),
       logical_cores: optUint(cpu, "logical_cores", `${hp}.cpu`),
       architecture: optStr(cpu, "architecture", `${hp}.cpu`),
+      performance_cores: optUint(cpu, "performance_cores", `${hp}.cpu`),
     },
     cpu_count: optUint(h, "cpu_count", hp),
     memory: {
@@ -639,7 +672,15 @@ export function parseHardware(v: unknown): HardwareReport {
   return {
     hardware: parseHardwareInfo(o.hardware, `${p}.hardware`),
     recommendation: parseRecommendation(o.recommendation, `${p}.recommendation`),
+    speed: parseSpeedRecords(o.speed),
   };
+}
+
+const SPEED_FITS: readonly SpeedFit[] = ["ok", "tight", "over"];
+
+/** Memory fit of `models.list`; anything else (or an older engine) reads as unknown. */
+function optFit(o: Obj, key: string): SpeedFit | null {
+  return (SPEED_FITS as readonly unknown[]).includes(o[key]) ? (o[key] as SpeedFit) : null;
 }
 
 function parseAsrModel(v: unknown, path: string): AsrModel {
@@ -657,6 +698,9 @@ function parseAsrModel(v: unknown, path: string): AsrModel {
     recommended_for: roles(o.recommended_for),
     // Older engines do not report it.
     disk_bytes: optUint(o, "disk_bytes", path),
+    speed: parseModelSpeed(o.speed),
+    fit: optFit(o, "fit"),
+    fit_as_fast: optFit(o, "fit_as_fast"),
   };
 }
 
@@ -786,8 +830,11 @@ export function parseAbout(v: unknown): AboutInfo {
     license: str(o, "license", p, 100),
     app_licenses: optStr(o, "app_licenses", p),
     engine_licenses: optStr(o, "engine_licenses", p),
+    platform: APP_PLATFORMS.find((x) => x === o.platform) ?? null,
   };
 }
+
+const APP_PLATFORMS: readonly AppPlatform[] = ["windows", "macos", "linux"];
 
 /** `update_check` result; `null` means no newer version. */
 export function parseUpdateInfo(v: unknown): UpdateInfo | null {

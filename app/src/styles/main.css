@@ -28,9 +28,22 @@ select {
   color: inherit;
 }
 
+/* Every fold-out heading is a 24 px target (X-18); classes below may give it more padding. */
+summary {
+  min-height: 24px;
+  padding-block: 2px;
+}
+
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* The rail and the compute host panel are indigo in both themes; the light theme's --focus is
+   only 2.72:1 there (X-09), so they use their own ring colour (≥ 6.9:1). */
+.rail :focus-visible,
+.serve-panel :focus-visible {
+  outline-color: var(--focus-on-indigo);
 }
 
 [hidden] {
@@ -54,21 +67,102 @@ body {
 
 /* ---------- Rail ---------- */
 
+/* Three parts (WP1c, R2/X-03): the top (brand, pages) and the foot (開始, load, engine) never scroll; only
+   the settings between them do, so 開始 and the navigation stay in sight at any window height or language. */
 .rail {
   background: var(--ai);
   color: var(--on-ai);
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  padding: 26px 20px 18px;
-  overflow-y: auto;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rail-top {
+  display: grid;
+  gap: 6px;
+  padding: 14px 20px 8px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
 }
 
 .brand {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding-bottom: 4px;
+}
+
+/* The scrolling middle. The rail is indigo in both themes, so its scrollbar is always the dark kind (X-16). */
+.rail-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 20px;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+}
+
+/* Fades at an edge with more beyond it (lib/rail.ts scrollHints): the middle visibly continues. Sticky
+   pseudo-elements stay at the edges while the content moves under them. */
+.rail-scroll::before,
+.rail-scroll::after {
+  content: "";
+  position: sticky;
+  z-index: 1;
+  display: block;
+  flex: none;
+  height: 28px;
+  margin-inline: -20px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms linear;
+}
+
+/* Margins cancel each fade's own height and the 18 px gap, so the blocks keep the 12 px padding. */
+.rail-scroll::before {
+  top: -12px;
+  margin-top: -12px;
+  margin-bottom: -34px;
+  background: linear-gradient(var(--ai), rgb(0 0 0 / 0));
+}
+
+.rail-scroll::after {
+  bottom: -12px;
+  margin-top: -34px;
+  margin-bottom: -12px;
+  background: linear-gradient(rgb(0 0 0 / 0), var(--ai));
+}
+
+.rail-scroll[data-above="true"]::before,
+.rail-scroll[data-below="true"]::after {
+  opacity: 1;
+}
+
+.rail-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* 開始, its line, the load line and the engine: always at the bottom of the window. */
+.rail-foot {
+  display: grid;
+  gap: 10px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+}
+
+/* While subtitles run: the locked settings in a few lines. */
+.rail-summary-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: var(--t-sm);
+  overflow-wrap: anywhere;
 }
 
 .brand-mark {
@@ -108,7 +202,7 @@ body {
   display: grid;
   gap: 2px;
   text-align: left;
-  padding: 10px 12px 10px 14px;
+  padding: 8px 12px 8px 14px;
   border: 1px solid transparent;
   border-radius: var(--radius-m);
   background: transparent;
@@ -137,7 +231,9 @@ body {
   background: var(--on-ai);
 }
 
-.mode:disabled {
+/* aria-disabled: locked while subtitles run, but still focusable (lib/radio-group.ts). */
+.mode:disabled,
+.mode[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -152,11 +248,13 @@ body {
   color: var(--on-ai-dim);
 }
 
+/* The border is the only edge of the field on the indigo rail: 0.42 white keeps it ≥ 3:1 against the rail in
+   both themes (N10, WCAG 1.4.11; 0.18 was 1.77:1). */
 .rail-select {
   width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-s);
-  border: 1px solid rgb(255 255 255 / 0.18);
+  border: 1px solid rgb(255 255 255 / 0.42);
   background: var(--ai-deep);
   color: var(--on-ai);
   /* Linux WebKitGTK draws <select> natively and ignores the background above, so
@@ -183,10 +281,16 @@ body {
   color: var(--kihada-ink);
   font-size: var(--t-xl);
   font-weight: 700;
-  letter-spacing: 0.3em;
-  text-indent: 0.3em;
+  letter-spacing: 0.02em;
   cursor: pointer;
   box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.15);
+}
+
+/* Wide spacing suits two CJK characters (開始); Latin words would read "S t a r t e n" (R15). */
+:lang(zh) .start,
+:lang(ja) .start {
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
 }
 
 .start:hover {
@@ -208,7 +312,8 @@ body {
   opacity: 0.75;
 }
 
-.start:disabled {
+.start:disabled,
+.start[aria-disabled="true"]:not([aria-busy="true"]) {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -216,9 +321,6 @@ body {
 .nav {
   display: grid;
   gap: 2px;
-  margin-top: 6px;
-  border-top: 1px solid rgb(255 255 255 / 0.1);
-  padding-top: 14px;
 }
 
 .nav-item {
@@ -226,7 +328,7 @@ body {
   border: 0;
   background: transparent;
   color: var(--on-ai-dim);
-  padding: 7px 10px;
+  padding: 4px 10px;
   border-radius: var(--radius-s);
   cursor: pointer;
 }
@@ -241,7 +343,6 @@ body {
 }
 
 .engine {
-  margin-top: auto;
   font-size: var(--t-sm);
 }
 
@@ -264,6 +365,13 @@ body {
   font-size: var(--t-xs);
   color: var(--on-ai-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* Hidden while idle but its row is kept, so the footer below 開始 has one height and the button does not
+   move when a session starts (R3/N1). Hidden content is not read out either way (visibility). */
+.metrics[hidden] {
+  display: flex !important;
+  visibility: hidden;
 }
 
 .meter {
@@ -320,25 +428,45 @@ body {
   background: #ff8a9c;
 }
 
+/* Sized to its words, not stretched across a flex column, and its text starts where the line starts (R15). */
 .link-button {
+  align-self: flex-start;
   margin-top: 6px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--on-ai);
+  text-align: start;
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
+.content .link-button {
+  color: var(--ai-soft);
+}
+
+@media (prefers-color-scheme: dark) {
+  .content .link-button {
+    color: var(--focus);
+  }
+}
+
 /* ---------- Content ---------- */
+
+/* The notice bar above, the scrolling page below: notices never cover the page and never scroll away. */
+.main-area {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
 
 .content {
   overflow-y: auto;
   padding: 30px 40px 48px;
   position: relative;
-  /* Focus and scrolling stop below the sticky notices (height set by main.ts). */
-  scroll-padding-top: calc(var(--notices-h, 0px) + 12px);
+  min-width: 0;
 }
 
 .page {
@@ -357,10 +485,18 @@ body {
 
 h1 {
   margin: 0;
-  font-family: var(--font-mincho);
   font-size: var(--t-2xl);
   font-weight: 600;
   line-height: 1.2;
+}
+
+/* Mincho only where its glyphs are designed for the text: in Cyrillic or Latin it spreads
+   letters to full width (「Р а с ш и ф р о в к а」, X-07). Other languages keep the UI face. */
+:lang(zh) h1,
+:lang(ja) h1,
+:lang(zh) .empty-title,
+:lang(ja) .empty-title {
+  font-family: var(--font-mincho);
 }
 
 h2,
@@ -415,16 +551,16 @@ legend {
 
 .primary {
   border: 0;
-  background: var(--ai);
+  background: var(--primary-bg);
   color: #fff;
 }
 
 .primary:hover {
-  background: var(--ai-soft);
+  background: var(--primary-bg-hover);
 }
 
 .ghost {
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control-border);
   background: var(--paper);
 }
 
@@ -445,9 +581,45 @@ legend {
 
 .primary:disabled,
 .ghost:disabled,
-.danger:disabled {
+.danger:disabled,
+.primary[aria-disabled="true"],
+.ghost[aria-disabled="true"],
+.danger[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Busy (lib/busy-button.ts): dimmed less than "unavailable", since it is working. */
+.primary[aria-busy="true"],
+.ghost[aria-busy="true"],
+.danger[aria-busy="true"] {
+  opacity: 0.8;
+  cursor: progress;
+}
+
+/* The spinner appears 200 ms after a button turns busy (lib/busy-button.ts); it sits in the
+   start padding so the text keeps its place and the button keeps its width. */
+[data-spinner] {
+  position: relative;
+}
+
+[data-spinner]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0.35em;
+  top: calc(50% - 0.35em);
+  width: 0.7em;
+  height: 0.7em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: busy-spin 800ms linear infinite;
+}
+
+@keyframes busy-spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 /* Text only for screen readers (e.g. the header of the glossary's button column). */
@@ -473,7 +645,7 @@ legend {
   width: 34px;
   height: 20px;
   border-radius: 10px;
-  background: var(--rule);
+  background: var(--control-border);
   position: relative;
   cursor: pointer;
   margin: 0;
@@ -493,42 +665,61 @@ legend {
 }
 
 .switch input:checked {
-  background: var(--ai-soft);
+  background: var(--primary-bg);
 }
 
 .switch input:checked::after {
   transform: translateX(14px);
 }
 
+/* Unavailable, or busy switching (aria-disabled keeps keyboard focus on it, X-01). */
+.switch input:disabled,
+.switch input[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.switch input[aria-busy="true"] {
+  cursor: progress;
+}
+
 input:not([type="checkbox"]):not([type="range"]),
 .content select {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-s);
   background: var(--paper);
 }
 
 input[type="range"] {
   width: 100%;
-  accent-color: var(--ai-soft);
+  accent-color: var(--primary-bg);
 }
 
 /* ---------- Notices ---------- */
 
+/* At most about a third of the window: more notices scroll inside the bar instead of pushing the page away. */
 .notices {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: grid;
   gap: 8px;
-  margin: -12px 0 12px;
+  max-height: 34vh;
+  overflow-y: auto;
+  padding: 12px 40px 0;
+  max-width: calc(920px + 80px);
 }
 
+.notices:empty {
+  display: none;
+}
+
+/* Text and buttons share a row while there is room; long words (German, Russian) wrap the buttons below
+   the text instead of pushing 「關閉」 out of the window (X-02/T5). */
 .notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 14px;
   border-radius: var(--radius-s);
   background: var(--paper);
@@ -536,32 +727,54 @@ input[type="range"] {
   box-shadow: 0 6px 18px rgb(24 32 58 / 0.08);
 }
 
-.notice[data-tone="bad"] {
+.notice[data-kind="error"] {
   border-left-color: var(--beni);
   background: var(--beni-soft);
 }
 
-.notice[data-tone="update"] {
-  border-left-color: var(--kihada);
-}
-
 .notice p {
   margin: 0;
-  flex: 1;
+}
+
+.notice-body {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .notice-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  margin-left: auto;
+  max-width: 100%;
 }
 
-.notice-body {
-  flex: 1;
-  min-width: 0;
+.notice-actions .ghost {
+  white-space: normal;
+}
+
+.notice-details {
+  margin-top: 4px;
+  font-size: var(--t-sm);
+}
+
+.notice-details summary {
+  cursor: pointer;
+  color: var(--nezumi);
+  width: max-content;
+  max-width: 100%;
+  padding-block: 2px;
+}
+
+.notice-details-text {
+  margin-top: 4px;
+  color: var(--nezumi);
+  white-space: pre-wrap;
 }
 
 /* Release notes in the update notice: collapsed by default, scrolls instead of
-   pushing the page down (the notices stick to the top of the content). */
+   pushing the page down. */
 .update-notes {
   margin-top: 6px;
   font-size: var(--t-sm);
@@ -627,6 +840,8 @@ input[type="range"] {
   padding: 0;
   display: grid;
   gap: 6px;
+  /* Percentages and sizes that change every second do not shift sideways (X-18). */
+  font-variant-numeric: tabular-nums;
 }
 
 .startdl-items li {
@@ -656,10 +871,141 @@ input[type="range"] {
 
 /* ---------- Transcript ---------- */
 
+/* The shortcuts in one line; the full list folds open (T6). */
 .shortcut-note {
   margin: 10px 0 0;
   font-size: var(--t-sm);
   color: var(--nezumi);
+}
+
+.shortcut-details summary {
+  cursor: pointer;
+  min-height: 24px;
+  padding-block: 2px;
+}
+
+.shortcut-more {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.shortcut-list {
+  margin: 6px 0 0;
+  padding-inline-start: 1.2em;
+}
+
+.shortcut-problem {
+  margin: 4px 0 0;
+  color: var(--beni);
+}
+
+/* Sticky on the subtitle page: switches, 匯出 and 加入術語表 stay at hand while reading back (T8).
+   The scroller's 30 px top padding is taken back twice: the margin starts the header at the scroller's
+   edge (nothing scrolls above it), and top: -30px because sticky offsets count from inside that padding. */
+.transcript-head {
+  position: sticky;
+  top: -30px;
+  z-index: 4;
+  margin-top: -30px;
+  padding-top: 30px;
+  background: var(--usuai);
+}
+
+/* With rows on screen they show what the explanation says; the sticky header keeps only the tools. */
+#page-transcript[data-has-lines="true"] .transcript-head .page-lede {
+  display: none;
+}
+
+/* 清除整份紀錄 sits apart from 匯出 (T3), after a thin divider. */
+/* The rule sits in the middle of the tools' 16 px gap, so it takes no room of its own; when the button
+   wraps to the start of a line (narrow or long languages) main.ts marks it and the rule goes away. */
+.tool-clear {
+  position: relative;
+}
+
+.tool-clear::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -9px;
+  top: 20%;
+  bottom: 20%;
+  border-inline-start: 1px solid var(--rule);
+}
+
+.tool-clear.is-line-start::before {
+  display: none;
+}
+
+/* Why 加入術語表 waits, shown when it is pressed without a selection (T17). */
+.tool-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+/* The compute host role (T10): the page is the 運算主機 panel; the h1 says it, so the panel's label is for
+   screen readers only, and the subtitle tools have nothing to act on. */
+#page-transcript[data-role="serve"] .transcript-only {
+  display: none;
+}
+
+#page-transcript[data-role="serve"] .serve-panel-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 「已清除 N 句［復原］」 (T3). */
+.transcript-cleared {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 14px 0 0;
+  padding: 8px 14px;
+  max-width: 60ch;
+  border-left: 4px solid var(--ai-soft);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+}
+
+.transcript-cleared .link-button {
+  margin-top: 0;
+}
+
+/* 「↓ 有 N 句新字幕」: sticks to the bottom of the view while the user reads further up (T8). */
+.new-lines {
+  position: sticky;
+  bottom: 16px;
+  z-index: 3;
+  display: block;
+  margin: 12px auto 0;
+  padding: 6px 16px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary-bg);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 18px rgb(24 32 58 / 0.2);
+  cursor: pointer;
+}
+
+.new-lines:hover {
+  background: var(--primary-bg-hover);
+}
+
+/* One source language: each row's 「日」 says nothing (T20). */
+.transcript.one-language .utt {
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+
+.transcript.one-language .utt-lang {
+  display: none;
 }
 
 /* Export menu: a disclosure in the page tools, its panel floats below it. */
@@ -670,7 +1016,7 @@ input[type="range"] {
 .export-menu summary {
   list-style: none;
   padding: 8px 18px;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-s);
   background: var(--paper);
   cursor: pointer;
@@ -686,6 +1032,7 @@ input[type="range"] {
   border-color: var(--nezumi);
 }
 
+/* Hangs right-aligned from 匯出, or left-aligned when that would cross the rail (data-align, T13/X-11). */
 .export-panel {
   position: absolute;
   right: 0;
@@ -693,7 +1040,7 @@ input[type="range"] {
   z-index: 5;
   display: grid;
   gap: 8px;
-  width: min(320px, 80vw);
+  width: min(320px, calc(100vw - 268px - 48px));
   padding: 14px;
   border-radius: var(--radius-s);
   background: var(--paper);
@@ -708,6 +1055,11 @@ input[type="range"] {
 
 .export-panel .field-help {
   margin: 0;
+}
+
+.export-menu[data-align="start"] .export-panel {
+  right: auto;
+  left: 0;
 }
 
 .transcript {
@@ -769,20 +1121,24 @@ input[type="range"] {
   overflow-wrap: anywhere;
 }
 
+/* Softer than the original by mixing, not opacity: a faded tail inside it then keeps its own contrast (X-15). */
 .utt-tr {
   margin: 2px 0 0;
+  /* Older WebKitGTK (Linux) has no color-mix(): it keeps the first declaration. */
   color: var(--sumi);
-  opacity: 0.82;
+  color: color-mix(in srgb, var(--sumi) 82%, var(--usuai));
   overflow-wrap: anywhere;
 }
 
 /*
- * The utterance still being heard: yellow edge. Of the original and of the
- * translation only the tail that may still change is faded; the settled prefixes
- * (`stable_chars`, `translation_stable_chars`, lib/stable.ts) look final.
+ * The utterance still being heard: yellow edge, and 「辨識中」 for screen readers
+ * (X-15). Of the original and of the translation only the tail that may still
+ * change is quieter; the settled prefixes (`stable_chars`,
+ * `translation_stable_chars`, lib/stable.ts) look final. The tail is grey, not
+ * transparent, so it stays readable in the light theme (≥ 4.5:1 on the page).
  */
 .utt.is-partial .utt-unstable {
-  opacity: 0.5;
+  color: var(--nezumi);
 }
 
 /* Furigana (docs/specs/furigana.md): readings over the kanji of Japanese originals.
@@ -825,13 +1181,161 @@ input[type="range"] {
 }
 
 .empty {
-  padding: 48px 0;
-  max-width: 46ch;
+  padding: 36px 0 48px;
+  max-width: 62ch;
   color: var(--nezumi);
 }
 
+.empty-body {
+  margin: 0;
+}
+
+/* T2: the loading steps under 「正在載入模型（1/2：…）…」. */
+.empty-progress {
+  display: block;
+  width: min(320px, 100%);
+  margin-top: 12px;
+  accent-color: var(--primary-bg);
+}
+
+/* The ready-to-start checklist (lib/ready-checklist.ts): a mark, the words, the fix. */
+.ready-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  color: var(--sumi);
+}
+
+.ready-list li {
+  display: grid;
+  grid-template-columns: 1.6em minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: baseline;
+}
+
+.empty-title:focus {
+  outline: none;
+}
+
+.empty-title:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
+.ready-mark {
+  font-weight: 700;
+  text-align: center;
+  color: var(--nezumi);
+}
+
+.ready-list li[data-state="done"] .ready-mark {
+  color: var(--ok);
+}
+
+.ready-list li[data-state="error"] .ready-mark,
+.ready-list li[data-state="error"] .ready-text {
+  color: var(--beni);
+}
+
+.ready-list li[data-id="start"] .ready-text {
+  font-weight: 700;
+}
+
+.ready-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ready-detail {
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.ready-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ready-first-run {
+  margin: 18px 0 0;
+  font-size: var(--t-sm);
+}
+
+.ready-first-run .link-button {
+  margin: 0 0 0 6px;
+  display: inline;
+}
+
+/* T4: where subtitles stopped without the user. */
+.utt-break {
+  padding: 10px 0;
+  text-align: center;
+  color: var(--nezumi);
+  letter-spacing: 0.04em;
+}
+
+/* 「沒有聽到聲音」 (lib/metrics.ts no_audio): under the latest line, where the eye is while waiting. */
+.no-audio {
+  margin: 16px 0;
+  padding: 12px 16px;
+  max-width: 60ch;
+  border-left: 4px solid var(--kihada);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+}
+
+.no-audio p {
+  margin: 0 0 8px;
+}
+
+.no-audio-title {
+  font-weight: 700;
+}
+
+/* Suggestions on the models page (main/notice-bar.ts); WP3 gives the card its final layout. */
+.suggestions {
+  margin: 18px 0 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-m);
+  border-left: 4px solid var(--kihada);
+  background: var(--paper);
+}
+
+.suggestion-list {
+  display: grid;
+  gap: 10px;
+}
+
+.suggestions .notice {
+  box-shadow: none;
+  padding: 0;
+  border-left: 0;
+  background: transparent;
+}
+
+/* The 「模型」 item's count of suggestions; its label says it in words (aria-label). */
+.nav-dot {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.4em;
+  height: 1.4em;
+  margin-left: 8px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--kihada);
+  color: var(--kihada-ink);
+  font-size: var(--t-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
 .empty-title {
-  font-family: var(--font-mincho);
   font-size: var(--t-xl);
   color: var(--sumi);
   margin: 0 0 6px;
@@ -924,6 +1428,7 @@ input[type="range"] {
   align-items: center;
   gap: 8px;
   font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 progress {
@@ -1101,7 +1606,7 @@ output {
 textarea {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-s);
   background: var(--paper);
   font: inherit;
@@ -1133,7 +1638,7 @@ textarea {
   width: 16px;
   height: 16px;
   margin: 4px 0 0;
-  accent-color: var(--ai-soft);
+  accent-color: var(--primary-bg);
 }
 
 /* Translation server unreachable: what to do next (lib/translation-guide.ts). */
@@ -1265,6 +1770,10 @@ textarea {
 @media (max-width: 980px) {
   .content {
     padding: 24px 24px 40px;
+  }
+
+  .notices {
+    padding: 12px 24px 0;
   }
 
   .field-row {
@@ -1399,6 +1908,8 @@ textarea {
   font-size: 0.8em;
   font-weight: 700;
   line-height: 1.6;
+  /* A 24 px target (T15), still a small chip next to the text. */
+  min-height: 24px;
   color: #10162c;
   background: #8fd3ff;
   cursor: pointer;
@@ -1428,9 +1939,28 @@ textarea {
   width: min(100%, 18em);
 }
 
-/* v0.3 G5: stream info for the translator, in the rail under the audio source. */
+.voice-rename-hint {
+  margin-inline-start: 8px;
+  font-size: var(--t-xs);
+  color: var(--nezumi);
+}
+
+/* v0.3 G5: stream info for the translator, in the rail under the audio source. The heading reads as something
+   to open (bright, a marker, a 24 px target) and says what is in it while closed (R15/X-18). */
 .session-info summary {
   cursor: pointer;
+  color: var(--on-ai);
+  padding-block: 4px;
+  min-height: 24px;
+}
+
+.session-info-preview {
+  margin-inline-start: 0.5em;
+  color: var(--on-ai-dim);
+}
+
+.session-info[open] .session-info-preview {
+  display: none;
 }
 
 .rail-textarea {
@@ -1438,7 +1968,7 @@ textarea {
   margin-top: 6px;
   padding: 8px 10px;
   border-radius: var(--radius-s);
-  border: 1px solid rgb(255 255 255 / 0.18);
+  border: 1px solid rgb(255 255 255 / 0.42);
   background: var(--ai-deep);
   color: var(--on-ai);
   font: inherit;
@@ -1478,7 +2008,8 @@ textarea {
   font-weight: 700;
 }
 
-.compute-choice:disabled {
+.compute-choice:disabled,
+.compute-choice[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -1660,6 +2191,44 @@ textarea {
 .load-detail {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* The rail's load (R13): one line and a thin bar in the fixed foot; the chart opens below on a click. */
+.load-summary {
+  display: grid;
+  gap: 4px;
+  min-height: 24px;
+  padding-block: 2px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.load-summary::-webkit-details-marker {
+  display: none;
+}
+
+.load-summary .load-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.load-summary .load-text::after {
+  content: " ▾";
+  font-weight: 400;
+  color: var(--on-ai-dim);
+}
+
+.load[open] .load-summary .load-text::after {
+  content: " ▴";
+}
+
+.load-summary .load-bar {
+  height: 4px;
+}
+
+details.load > .load-chart,
+details.load > p {
+  margin-top: 6px;
 }
 
 .serve-identity-actions {
@@ -1899,7 +2468,8 @@ body[data-mode="serve"] .mode-bar {
   font-variant-numeric: tabular-nums;
 }
 
-/* The client link: filled (connected), ring (reconnecting), dashed ring (not connected); the word says it too. */
+/* The client link: filled (connected), pulsing ring (connecting, reconnecting), dashed ring (standby: connects
+   on Start, R7); the word says it too. */
 .mode-link {
   display: inline-flex;
   align-items: center;
@@ -1919,11 +2489,12 @@ body[data-mode="serve"] .mode-bar {
   background: currentColor;
 }
 
+.mode-link[data-link="connecting"] .mode-link-dot,
 .mode-link[data-link="reconnecting"] .mode-link-dot {
   animation: mode-link-pulse 1.2s ease-in-out infinite;
 }
 
-.mode-link[data-link="offline"] .mode-link-dot {
+.mode-link[data-link="standby"] .mode-link-dot {
   border-style: dashed;
   opacity: 0.8;
 }
@@ -1956,8 +2527,13 @@ body[data-mode="serve"] .start:focus-visible {
 }
 
 .start-note {
-  margin: -8px 0 0;
+  margin: -4px 0 0;
   color: var(--on-ai);
+}
+
+.start-note .link-button {
+  display: inline;
+  margin-left: 4px;
 }
 
 /* ---------- This computer as a compute host (compute-capacity.md 八, lib/serve.ts) ---------- */
@@ -2201,4 +2777,507 @@ body[data-mode="serve"] .start:focus-visible {
 
 .host-downloads .delete-confirm {
   flex-basis: 100%;
+}
+
+/* ---------- Settings page: saved field by field (v0.5 WP2) ---------- */
+
+/* S13: a field in a row starts at the top, so a taller neighbour does not stretch it. */
+.field {
+  align-content: start;
+}
+
+/* The label and the field's own 「已儲存」／「沒有存到［重試］」 share one line, so the answer never moves the page. */
+.field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.field-status {
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.field-status:empty {
+  display: none;
+}
+
+.field-status[data-state="saved"] {
+  color: var(--ok);
+}
+
+.field-status[data-state="failed"] {
+  color: var(--beni);
+}
+
+.field-status .link-button {
+  margin: 0 0 0 8px;
+  font-size: inherit;
+}
+
+/* 「尚未套用」 next to the legend of 語言 and 術語表 (not colour alone: it is a word). */
+.unapplied {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-s);
+  background: var(--kihada-soft);
+  color: var(--sumi);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.unapplied[hidden] {
+  display: none;
+}
+
+/* The anchors row sticks to the very top of the scroller, so nothing scrolls by in a gap above it:
+   the settings page takes the scroller's top padding itself. */
+.content:has(> #page-settings:not([hidden])) {
+  padding-top: 0;
+}
+
+#page-settings > .page-head {
+  padding-top: 30px;
+}
+
+/* S8: the anchors stay at the top of the scrolling page; the status region rides along at its end. */
+.settings-nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0 -8px;
+  padding: 8px;
+  background: var(--usuai);
+  border-bottom: 1px solid var(--rule);
+}
+
+.settings-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.settings-nav a {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  color: var(--sumi);
+  text-decoration: none;
+  font-size: var(--t-sm);
+}
+
+.settings-nav a:hover {
+  background: var(--paper);
+  text-decoration: underline;
+}
+
+.settings-announce {
+  margin: 0;
+  margin-inline-start: auto;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+  min-width: 0;
+}
+
+/* S10: anchors and revealInPage land below the sticky anchors row, never under it. */
+#page-settings :is(.block, .field, form, details) {
+  scroll-margin-top: calc(var(--settings-nav-h, 48px) + 12px);
+}
+
+/* The sections jumped to take focus (tabindex=-1) without a ring around the whole block. */
+#page-settings .block:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.next-start {
+  margin-bottom: 12px;
+}
+
+/* 「多台電腦一起用」: both remote sections folded under one heading. */
+.multi-block {
+  border-top: 1px solid var(--rule);
+  margin-top: 22px;
+}
+
+.multi-block > summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+
+.multi-block > summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+.multi-block .remote-section > .block,
+.multi-block fieldset.remote-section {
+  margin-top: 16px;
+}
+
+/* ---------- The pairing dialog: three steps, the address in large type, the time left (S5) ---------- */
+
+.pair-steps {
+  margin: 8px 0;
+  padding-inline-start: 1.4em;
+  display: grid;
+  gap: 4px;
+}
+
+.pair-address {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--usuai);
+}
+
+.pair-address > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.pair-address dt {
+  color: var(--nezumi);
+  font-size: var(--t-sm);
+}
+
+.pair-address dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pair-big {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: var(--t-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
+.pair-dialog .link-button {
+  margin: 0 0 0 10px;
+  color: var(--ai-soft);
+}
+
+@media (prefers-color-scheme: dark) {
+  .pair-dialog .link-button {
+    color: var(--focus);
+  }
+}
+
+.pair-countdown {
+  margin: 4px 0 0;
+  color: var(--nezumi);
+  font-variant-numeric: tabular-nums;
+}
+
+.pair-dialog .form-actions {
+  flex-wrap: wrap;
+}
+
+.pair-dialog .form-actions button[hidden] {
+  display: none;
+}
+
+/* ---------- Models page (v0.5 WP3) ---------- */
+
+/* M1: the head card says what is in use; the primary action is right under it. */
+.models-current {
+  margin-top: 22px;
+  padding: 18px 20px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+}
+
+.models-current + .block {
+  border-top: 0;
+}
+
+.current-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 20px;
+  margin: 6px 0 10px;
+}
+
+.current-list dt {
+  color: var(--nezumi);
+}
+
+.current-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.current-match,
+.rec-status {
+  margin: 0 0 8px;
+  max-width: 70ch;
+}
+
+.rec-status:empty {
+  display: none;
+}
+
+.current-actions {
+  margin-top: 4px;
+}
+
+.models-current .suggestions {
+  margin: 8px 0 12px;
+}
+
+.rec-why {
+  margin-top: 10px;
+}
+
+.rec-why .notes {
+  margin: 8px 0 12px;
+}
+
+/* M10: the check's words sit under the field they are about. */
+.field-checks:empty {
+  display: none;
+}
+
+.field-check {
+  margin: 4px 0 0;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.field-check.is-error {
+  color: var(--beni);
+}
+
+.combo-after p {
+  margin: 8px 0 0;
+}
+
+.hw-summary {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.sub-heading {
+  margin: 18px 0 4px;
+  font-size: var(--t-md);
+}
+
+.perf-measured {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-measured li[data-tone="over"] {
+  color: var(--beni);
+}
+
+/* Memory and speed are two separate labels (docs/specs/hardware.md 效能告知). */
+.perf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: baseline;
+}
+
+.perf-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  font-size: var(--t-xs);
+  color: var(--nezumi);
+  white-space: nowrap;
+}
+
+.perf-tag[data-tone="ok"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.perf-tag[data-tone="tight"] {
+  background: var(--kihada-soft);
+  border-color: transparent;
+  color: var(--sumi);
+}
+
+.perf-tag[data-tone="over"] {
+  background: var(--beni-soft);
+  border-color: transparent;
+  color: var(--beni);
+}
+
+.perf-tag[data-kind="estimate"] {
+  border-style: dashed;
+}
+
+.perf-over {
+  margin: 4px 0 0;
+  color: var(--beni);
+}
+
+/* M7: headings and sizes never break mid-word; long model names may wrap. */
+.models th {
+  white-space: nowrap;
+}
+
+.models td.num {
+  white-space: nowrap;
+}
+
+.models td {
+  min-width: 0;
+}
+
+.model-about {
+  margin: 2px 0 0;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+  max-width: 44ch;
+}
+
+.models .progress {
+  grid-template-columns: 120px auto auto;
+}
+
+.row-note {
+  margin: 0 0 4px;
+  font-size: var(--t-sm);
+  color: var(--ok);
+}
+
+.row-note[data-tone="bad"] {
+  color: var(--beni);
+}
+
+.download-error .field-error {
+  margin: 0;
+}
+
+.error-details {
+  margin: 2px 0 6px;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.error-details summary {
+  cursor: pointer;
+}
+
+.error-details p {
+  margin: 4px 0 0;
+}
+
+.gpu-tech {
+  margin-top: 10px;
+}
+
+.presets li .progress {
+  grid-template-columns: 120px auto auto;
+}
+
+.presets li .row-note-block {
+  flex-basis: 100%;
+}
+
+.tr-guide {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-left: 4px solid var(--beni);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+}
+
+.tr-guide p {
+  margin: 0 0 8px;
+  max-width: 70ch;
+}
+
+.host-fixes {
+  margin: 6px 0 10px;
+}
+
+.host-last {
+  color: var(--nezumi);
+  font-style: italic;
+}
+
+/* ---------- Performance notice on a Mac (hardware.md 效能告知 ①) ---------- */
+
+.perf-card {
+  margin: 18px 0 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--primary-bg);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+  max-width: 70ch;
+}
+
+.perf-card-label {
+  margin: 0;
+  color: var(--nezumi);
+  font-size: var(--t-sm);
+}
+
+.perf-preview,
+.about-preview {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  background: var(--kihada-soft);
+  color: var(--sumi);
+  font-size: var(--t-sm);
+}
+
+.about-preview[hidden] {
+  display: none;
+}
+
+.perf-verdict {
+  margin: 4px 0 10px;
+  font-size: var(--t-xl);
+}
+
+.perf-card-facts {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+  font-size: var(--t-sm);
+  color: var(--nezumi);
+}
+
+.perf-confirm-models,
+.quit-items {
+  margin: 0 0 8px;
+  padding-left: 1.2em;
+}
+
+/* ④: one line under the load block while subtitles cannot keep up. */
+.load-help {
+  margin: 2px 0 6px;
 }

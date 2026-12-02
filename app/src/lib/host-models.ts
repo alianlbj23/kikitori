@@ -13,9 +13,11 @@
  * choice wins), so everything about load here is a warning, not a gate.
  */
 
+import { downloadErrorText } from "./download-error";
 import { describeStatusError } from "./format";
 import { t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
+import { menuMark, modelTags, type PerfTag } from "./perf";
 import type { HostDownloadProgress, HostInfo, ModelFit } from "./remote";
 
 export type ModelSlot = "fast" | "final";
@@ -50,9 +52,6 @@ export function fitText(fit: ModelFit | null): string {
   return t(fit ? FIT_TEXT[fit] : "host.fit.unknown");
 }
 
-/** Marks a too-heavy option in the menu text too: an `<option>` cannot be styled reliably. */
-const OVER_MARK = "⚠ ";
-
 export interface HostModelOption {
   value: string;
   label: string;
@@ -61,10 +60,13 @@ export interface HostModelOption {
 
 /**
  * A recognition menu: the models the compute host has downloaded, in its
- * order, each labelled 建議 and how well it fits. 超出負荷 options stay listed
- * and selectable, only marked. The current model is always there, even when
- * the compute host no longer lists it as downloaded (marked so), so the menu
- * never silently shows another value.
+ * order. Only what matters is named (M13): 建議, and 「⚠ 可能吃緊」「⚠ 超出負荷」
+ * from the compute host's memory report or its measured speed — a model that
+ * simply fits says nothing (no 「跑得動」 on every line). 超出負荷 options stay
+ * listed and selectable, only marked (an `<option>` cannot be styled reliably,
+ * so the mark is text). The current model is always there, even when the
+ * compute host no longer lists it as downloaded (marked so), so the menu never
+ * silently shows another value.
  */
 export function hostSlotOptions(host: HostInfo, slot: ModelSlot): HostModelOption[] {
   const recommended = host.recommended?.[slot] ?? null;
@@ -72,11 +74,15 @@ export function hostSlotOptions(host: HostInfo, slot: ModelSlot): HostModelOptio
     .filter((m) => m.downloaded)
     .map((m): HostModelOption => {
       const fit = slotFit(host, slot, m.id);
-      const label = t(recommended === m.id ? "host.optionRecommended" : "host.option", {
-        model: m.id,
-        fit: fitText(fit),
-      });
-      return { value: m.id, label: fit === "over" ? OVER_MARK + label : label, fit };
+      const notes = [
+        recommended === m.id ? t("host.recommendedShort") : null,
+        // The speed is the final pass's (hardware.md): it says nothing about the real-time slot.
+        menuMark(fit, slot === "final" ? m.speed : null),
+      ].filter((n): n is string => n !== null);
+      const label = notes.length
+        ? t("common.parenthetical", { text: m.id, note: notes.join(t("common.clauseSeparator")) })
+        : m.id;
+      return { value: m.id, label, fit };
     });
   const current = host.current[slot];
   if (!options.some((o) => o.value === current)) {
@@ -149,6 +155,8 @@ export interface HostDownloadRow {
   need: string | null;
   fit: ModelFit | null;
   fitText: string;
+  /** Memory and speed, two labels (lib/perf.ts): 「記憶體夠」「還沒測過」. */
+  tags: PerfTag[];
   /** Downloading it is allowed, but asks once more (it would be 超出負荷 as the final model). */
   heavy: boolean;
   progress: HostDownloadProgress | null;
@@ -166,6 +174,7 @@ export function hostDownloadRows(
       need: m.need_mb > 0 ? t("hostModels.need", { memory: formatGb(m.need_mb) }) : null,
       fit: m.fit,
       fitText: fitText(m.fit),
+      tags: modelTags(m.fit, m.speed),
       heavy: m.fit === "over",
       progress: downloads.get(m.id) ?? null,
     }));
@@ -191,7 +200,10 @@ export function downloadPercent(p: HostDownloadProgress): number | null {
 /** The text next to a download's progress bar. */
 export function downloadText(p: HostDownloadProgress): string {
   if (p.state === "error") {
-    return t("hostModels.downloadFailed", { model: p.model, reason: p.error ?? t("common.unknownReason") });
+    // Item 10: with the compute host's code, the same plain sentence as this computer's own downloads;
+    // an older compute host sends none, and its own words are all there is.
+    const reason = p.code !== null ? downloadErrorText(p.error, p.code) : (p.error ?? t("common.unknownReason"));
+    return t("hostModels.downloadFailed", { model: p.model, reason });
   }
   const percent = downloadPercent(p);
   return percent === null ? t("hostModels.downloadingUnknown") : t("hostModels.downloading", { percent });
