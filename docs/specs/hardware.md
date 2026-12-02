@@ -433,9 +433,11 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
     （`re.fullmatch`：結尾的換行也不行）。比伺服器列出的名稱（`translation_server.is_listed_model_name()`：任何可列印字元，只用來
     顯示與比對「已安裝」）嚴格，因為這個名稱會轉送給伺服器。
   - 每行最多 64 KiB、必須是 JSON 物件；`status` 必須是 ≤ 200 字的字串；`error` 必須是字串（截斷 300 字、只留可列印字元後
-    放進 `PullError`）。進度欄位逐一驗證：`digest` 符合 `sha256:` 格式、`total` 為 0–10¹³ 的整數、`completed` 為非負整數
+    放進 `PullError`）。進度欄位逐一驗證：`digest` 是 `sha256:` 加 64 位十六進位字元，或精確的 `sha256:model`；`total` 為 0–10¹³ 的整數、`completed` 為非負整數
     （大於 total 時以 total 計）；不合法的進度行略過（不中斷）。不同的層最多 512 個（實際模型只有數層），超過 → `PullError`。
   - 進度：各層（digest）的 completed／total 加總後回報 `(completed, total)`，只在改變時回報；新的層出現時 total 會變大。
+    Ollama 的 tensor／transfer 路徑以 `status: "pulling model"`、`digest: "sha256:model"` 回報整個模型的進度，取代逐層回報；必須接受這個固定識別字，否則 UI 會停在初始 0，直到成功。它只用來分組進度，檔案驗證仍由 Ollama 負責。數字驗證、去重、取消、逾時與收到 `success` 才完成的規則不變。
+    依據：2026-12-02 查核的 [Ollama 官方原始碼](https://github.com/ollama/ollama/blob/abd187bdc55a9e6ebaf96fa0c6e142efd21a769d/server/images.go#L1527-L1533)；`tests/test_hardware_ollama.py` 以本機 HTTP 串流重播此格式，涵蓋進度、錯誤／缺少 success 與非法欄位。
   - 收到 `success` 才算完成；串流在那之前結束 → `PullError`。串流開始後狀態碼已是 200，官方文件說明錯誤只會以最後一行
     `{"error": …}` 出現（實測不存在的模型就是這樣）。HTTP 狀態碼不是 200 → `PullError("HTTP <code> from /api/pull: <error>")`
     （官方錯誤格式 `{"error": "…"}`，`application/json`）；401／403 → `OllamaAuthError`；3xx → `PullError`（寫明不跟隨轉址）。

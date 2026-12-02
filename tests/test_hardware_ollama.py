@@ -406,6 +406,78 @@ class OllamaServerTest(unittest.TestCase):
         self.assertIn((610, 1010), seen)
         self.assertEqual(seen[-1], (1010, 1010))
 
+    def test_pull_streams_transfer_model_progress(self) -> None:
+        # Ollama 的 transfer 路徑用整體模型識別字，並不是單一 blob 的 SHA-256。
+        self.server.lines = ndjson(
+            {"status": "pulling manifest"},
+            *(
+                {
+                    "status": "pulling model",
+                    "digest": "sha256:model",
+                    "total": 4_000_000_000,
+                    "completed": completed,
+                }
+                for completed in (0, 1_000_000_000, 1_000_000_000, 4_000_000_000)
+            ),
+            {"status": "writing manifest"},
+            {"status": "success"},
+        )
+        self.assertEqual(
+            self.pull(),
+            [
+                (0, 4_000_000_000),
+                (1_000_000_000, 4_000_000_000),
+                (4_000_000_000, 4_000_000_000),
+            ],
+        )
+
+    def test_transfer_progress_does_not_hide_failure(self) -> None:
+        seen: list[tuple[int, int]] = []
+        for ending in ({"error": "download failed"}, None):
+            with self.subTest(ending=ending):
+                seen.clear()
+                self.server.lines = ndjson(
+                    {
+                        "status": "pulling model",
+                        "digest": "sha256:model",
+                        "total": 1000,
+                        "completed": 1000,
+                    },
+                    *([] if ending is None else [ending]),
+                )
+                with self.assertRaises(PullError):
+                    pull_model(
+                        self.base,
+                        "qwen3.5:9b",
+                        progress=lambda done, total: seen.append((done, total)),
+                        cancel=threading.Event(),
+                        env={},
+                    )
+                self.assertEqual(seen, [(1000, 1000)])
+
+    def test_transfer_progress_rejects_invalid_fields(self) -> None:
+        progress = {
+            "status": "pulling model",
+            "digest": "sha256:model",
+            "total": 1000,
+            "completed": 500,
+        }
+        self.server.lines = ndjson(
+            *(
+                progress | fields
+                for fields in (
+                    {"digest": "sha256:models"},
+                    {"digest": "sha256:model\n"},
+                    {"total": "1000"},
+                    {"total": -1},
+                    {"completed": True},
+                    {"completed": -1},
+                )
+            ),
+            {"status": "success"},
+        )
+        self.assertEqual(self.pull(), [])
+
     def test_error_line_fails_the_pull(self) -> None:
         self.server.lines = ndjson(
             {"status": "pulling manifest"},

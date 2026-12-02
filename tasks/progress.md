@@ -247,3 +247,11 @@
 - 原因是測試暫存根目錄未 `resolve()`，但啟動器會解析實際路徑：macOS `/var` 對 `/private/var`、Windows `RUNNER~1` 對 `runneradmin`。除了命令字串比較，也讓模擬缺檔的路徑比對失效。
 - 在工作區建立 junction 暫存別名，先重現相同的 8 個失敗，再將 fixture 根目錄改為解析後路徑；26 個相關測試全部通過。保留全部測試與斷言，沒有修改啟動器、下載邏輯或 CI。
 - Ruff、212 檔格式與版本一致性通過；重現紀錄在 `build/ci-path-alias/red.log`／`green.log`，完整 Python 紀錄在 `python-full.log`。修正推送至同一測試分支，由既有 Actions 再驗證三平台。
+
+## 2026-12-02 — 修正 Ollama 整體模型下載進度被忽略
+
+- 使用者在 Mac 的 kikitori 模型頁看到 Qwen 下載一直是 0。對照官方 Ollama 原始碼，發現 tensor／transfer 路徑使用固定的 `sha256:model` 回報整體進度，原解析器只接受 64 位十六進位雜湊，會忽略所有數值；官方來源與固定 commit 記在 `docs/specs/hardware.md`。
+- 先以本機 HTTP 的 NDJSON 回應重現：即使已下載 1 GB／4 GB，回呼仍是空的。修正只精確接受官方固定識別字，原有逐層加總、數值驗證、取消、逾時與成功條件不變。
+- 新增三個測試，涵蓋整體進度與重複回報、到達 100% 後錯誤／斷線、非法識別字與數值。修正前有三個斷言失敗，修正後 Ollama 45 個測試通過。
+- 完整 Python 2276 個通過（既有 POSIX 權限測試在 Windows 略過 1 個）；前端型別、1978 個測試與 build，Rust fmt／Clippy／133 個測試，Ruff、212 檔格式與 0.5.0 版本檢查也通過。紀錄在 `build/ollama-progress/`，另經 agent 唯讀審查確認修改範圍與官方互斥下載路徑。
+- 目前證明的是官方回應格式的相容性缺陷；尚未取得 Mac 的 Ollama 版本與原始串流，更新後仍需實機確認。沒有修改版本、依賴、UI 或 CI。
