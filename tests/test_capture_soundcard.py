@@ -211,6 +211,93 @@ class ListDevicesTest(unittest.TestCase):
             backend.list_devices(sc, "linux")
 
 
+BT = "AC_80_0A_12_34_56"
+
+
+def bluetooth_fake(*, a2dp: bool = True) -> FakeSoundcard:
+    """預設 sink 是藍牙耳機的免持 profile；`a2dp` 時同一副耳機另有 A2DP sink。"""
+    mics = [
+        FakeMic("alsa_output.analog.monitor", "Monitor of Built-in", isloopback=True),
+        FakeMic(
+            f"bluez_sink.{BT}.headset_head_unit.monitor",
+            "Monitor of WH-1000XM5",
+            isloopback=True,
+        ),
+        FakeMic(f"bluez_source.{BT}.headset_head_unit", "WH-1000XM5", channels=1),
+        FakeMic("alsa_input.analog", "Built-in Mic", channels=1),
+    ]
+    if a2dp:
+        mics.append(
+            FakeMic(
+                f"bluez_sink.{BT}.a2dp_sink.monitor",
+                "Monitor of WH-1000XM5",
+                isloopback=True,
+            )
+        )
+    return FakeSoundcard(
+        mics,
+        default_speaker_id=f"bluez_sink.{BT}.headset_head_unit",
+        default_mic_id="alsa_input.analog",
+    )
+
+
+class HandsFreeTest(unittest.TestCase):
+    def test_linux_marks_bluetooth_hands_free_profiles(self) -> None:
+        devices = backend.list_devices(bluetooth_fake(), "linux")
+        self.assertEqual(
+            {d.id.split(":", 2)[2]: d.hands_free for d in devices},
+            {
+                "alsa_output.analog.monitor": False,
+                f"bluez_sink.{BT}.headset_head_unit.monitor": True,
+                f"bluez_source.{BT}.headset_head_unit": True,
+                "alsa_input.analog": False,
+                f"bluez_sink.{BT}.a2dp_sink.monitor": False,
+            },
+        )
+
+    def test_default_hands_free_monitor_is_replaced_by_a2dp_one(self) -> None:
+        sc = bluetooth_fake()
+        devices = backend.list_devices(sc, "linux")
+        self.assertEqual(
+            [d.id for d in devices if d.is_default and d.kind == "loopback"],
+            [f"soundcard:loopback:bluez_sink.{BT}.a2dp_sink.monitor"],
+        )
+        with self.assertLogs("kikitori.capture._soundcard_backend", "INFO"):
+            found = backend.find_microphone(sc, "linux", "loopback", None)
+        self.assertEqual(found.id, f"bluez_sink.{BT}.a2dp_sink.monitor")
+
+    def test_default_hands_free_monitor_without_a2dp_is_kept(self) -> None:
+        sc = bluetooth_fake(a2dp=False)
+        devices = backend.list_devices(sc, "linux")
+        self.assertEqual(
+            [d.id for d in devices if d.is_default and d.kind == "loopback"],
+            [f"soundcard:loopback:bluez_sink.{BT}.headset_head_unit.monitor"],
+        )
+        self.assertEqual(
+            backend.find_microphone(sc, "linux", "loopback", None).id,
+            f"bluez_sink.{BT}.headset_head_unit.monitor",
+        )
+
+    def test_chosen_hands_free_monitor_is_opened_as_chosen(self) -> None:
+        native = f"bluez_sink.{BT}.headset_head_unit.monitor"
+        self.assertEqual(
+            backend.find_microphone(bluetooth_fake(), "linux", "loopback", native).id,
+            native,
+        )
+
+    def test_macos_microphone_names(self) -> None:
+        sc = FakeSoundcard(
+            [
+                FakeMic("73", "MacBook Pro Microphone", channels=1),
+                FakeMic("81", "AirPods Pro Hands-Free", channels=1),
+            ],
+            None,
+            "73",
+        )
+        devices = backend.list_devices(sc, "darwin")
+        self.assertEqual([d.hands_free for d in devices], [False, True])
+
+
 class FindMicrophoneTest(unittest.TestCase):
     def test_default_loopback_and_microphone(self) -> None:
         sc = linux_fake()

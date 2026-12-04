@@ -85,17 +85,37 @@ export function sessionInfoPreview(text: string, max = SESSION_INFO_PREVIEW_CHAR
   return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : oneLine;
 }
 
+export interface DeviceMenuOption {
+  readonly id: string;
+  readonly label: string;
+}
+
 export interface DeviceMenuView {
   /** The default entry's text: the default device's own name, so the narrow menu shows the name (X-13). */
   readonly defaultLabel: string;
+  /** The devices of the mode after the default entry, hands-free endpoints carrying their warning. */
+  readonly options: readonly DeviceMenuOption[];
   /** The line under the menu: 「使用系統預設的裝置」 when the default is chosen, then what the source is for. */
   readonly hint: string;
+}
+
+/** The menu text of a device: a hands-free endpoint says what it does to the headset (「（會讓藍牙耳機變成通話音質）」). */
+function deviceLabel(d: DeviceInfo): string {
+  return d.hands_free ? t("common.parenthetical", { text: d.name, note: t("device.handsFree.tag") }) : d.name;
+}
+
+/** The device the session would open: the chosen one, or the default when none is chosen or it is gone. */
+function effectiveDevice(list: readonly DeviceInfo[], selected: string | null | undefined): DeviceInfo | undefined {
+  return (selected ? list.find((d) => d.id === selected) : undefined) ?? list.find((d) => d.is_default);
 }
 
 /**
  * The sound source menu's default entry and the hint under it. The 「預設：」
  * prefix moved out of the option into the hint: with it the 171 px menu cut
- * off the device name itself.
+ * off the device name itself. A hands-free endpoint in use replaces what the
+ * source is for with what to choose instead: the stereo endpoint of the same
+ * headset for video, another microphone for interpreting (a Bluetooth
+ * microphone only works in call quality).
  */
 export function deviceMenuView(
   mode: Mode,
@@ -106,11 +126,41 @@ export function deviceMenuView(
   const list = devices.filter((d) => d.kind === kind);
   const fallback = list.find((d) => d.is_default);
   const known = !!selected && list.some((d) => d.id === selected);
-  const purpose = t(mode === "media" ? "device.hint.media" : "device.hint.interpret");
+  const inUse = effectiveDevice(list, selected);
+  const advice = mode === "media" ? "device.handsFree.loopbackHint" : "device.handsFree.micHint";
+  const purpose = inUse?.hands_free
+    ? t(advice)
+    : t(mode === "media" ? "device.hint.media" : "device.hint.interpret");
   let hint = purpose;
   if (selected && !known) hint = t("device.hint.missing");
   else if (!selected) hint = t("device.hint.usingDefault", { purpose });
-  return { defaultLabel: fallback ? fallback.name : t("device.systemDefault"), hint };
+  return {
+    defaultLabel: fallback ? deviceLabel(fallback) : t("device.systemDefault"),
+    options: list.map((d) => ({ id: d.id, label: deviceLabel(d) })),
+    hint,
+  };
+}
+
+/**
+ * The Bluetooth microphone live interpreting would use, when it has not been
+ * pointed out yet (`reminded`): the main window tells once that it turns the
+ * headset into call quality. Null in video translation, for other
+ * microphones, for one already reminded of, and while the settings are not
+ * loaded (`selected` undefined): the default microphone may not be the one
+ * chosen, and a wrong reminder would use up the one for that microphone.
+ */
+export function handsFreeMicReminder(
+  mode: Mode,
+  devices: readonly DeviceInfo[],
+  selected: string | null | undefined,
+  reminded: ReadonlySet<string>,
+): string | null {
+  if (mode !== "interpret" || selected === undefined) return null;
+  const mic = effectiveDevice(
+    devices.filter((d) => d.kind === "microphone"),
+    selected,
+  );
+  return mic?.hands_free && !reminded.has(mic.id) ? mic.id : null;
 }
 
 /** What the rail's scrolling middle hides: something above the top edge, below the bottom edge, or both. */

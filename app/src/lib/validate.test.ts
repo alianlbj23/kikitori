@@ -173,6 +173,13 @@ describe("command results", () => {
     expect(() => parseDevices({ devices: [{ ...d, kind: "camera" }] })).toThrow();
   });
 
+  it("reads hands_free, treating its absence as false", () => {
+    const d = { id: "x", name: "耳機 (WH-1000XM5 Hands-Free)", kind: "loopback", is_default: false };
+    expect(parseDevices([{ ...d, hands_free: true }])[0]?.hands_free).toBe(true);
+    expect(parseDevices([d])[0]?.hands_free).toBe(false);
+    expect(() => parseDevices([{ ...d, hands_free: "yes" }])).toThrow();
+  });
+
   it("validates overlay style ranges", () => {
     const ok = {
       font_size: 32,

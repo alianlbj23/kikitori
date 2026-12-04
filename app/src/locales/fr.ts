@@ -41,6 +41,9 @@ export const fr: Messages = {
   "device.hint.missing":
     "Le périphérique choisi précédemment n’est pas disponible\u00A0; le périphérique par défaut du système sera utilisé.",
   "device.systemDefault": "Par défaut du système",
+  "device.handsFree.tag": "fait passer le casque Bluetooth en qualité d’appel",
+  "device.handsFree.loopbackHint": "Choisissez plutôt «\u00A0Casque / Stereo\u00A0» du même casque pour retrouver un son de qualité.",
+  "device.handsFree.micHint": "Le microphone d’un casque Bluetooth fait passer le casque en qualité d’appel. Préférez un microphone intégré ou filaire.",
   "start.start": "Démarrer",
   "start.stop": "Arrêter",
   "nav.label": "Pages",

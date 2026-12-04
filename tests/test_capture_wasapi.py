@@ -184,6 +184,82 @@ class ListDevicesTest(unittest.TestCase):
             backend.load_pyaudio(importer=failing)
 
 
+def bluetooth_module(*, stereo: bool = True) -> FakeModule:
+    """接著藍牙耳機的機器（名稱取自 zh-TW Windows 11 實機），預設輸出是免持端點。"""
+    mod = FakeModule()
+    mod.devices = [
+        dev(20, "喇叭 (4- Sum-16)", outputs=2),
+        dev(21, "耳機 (WH-1000XM5 Hands-Free)", outputs=1),
+        dev(26, "耳機 (WH-1000XM5)", inputs=1, rate=16000.0),
+        dev(27, "麥克風 (4- Sum-16)", inputs=2),
+        dev(28, "喇叭 (4- Sum-16) [Loopback]", inputs=2, loopback=True),
+        dev(31, "耳機 (WH-1000XM5 Hands-Free) [Loopback]", inputs=1, loopback=True),
+    ]
+    if stereo:
+        mod.devices[1:1] = [dev(22, "耳機 (WH-1000XM5)", outputs=2)]
+        mod.devices.append(
+            dev(32, "耳機 (WH-1000XM5) [Loopback]", inputs=2, loopback=True)
+        )
+    mod.default_loopback = 31
+    mod.default_input = 27
+    return mod
+
+
+class HandsFreeTest(unittest.TestCase):
+    def test_list_marks_hands_free_endpoints_and_their_microphone(self) -> None:
+        devices = backend.list_devices(bluetooth_module())  # type: ignore[arg-type]
+        self.assertEqual(
+            {d.name: d.hands_free for d in devices},
+            {
+                "耳機 (WH-1000XM5)": True,  # 麥克風
+                "麥克風 (4- Sum-16)": False,
+                "喇叭 (4- Sum-16) [Loopback]": False,
+                "耳機 (WH-1000XM5 Hands-Free) [Loopback]": True,
+                "耳機 (WH-1000XM5) [Loopback]": False,
+            },
+        )
+
+    def test_default_hands_free_loopback_is_replaced_by_stereo_one(self) -> None:
+        devices = backend.list_devices(bluetooth_module())  # type: ignore[arg-type]
+        defaults = [d.name for d in devices if d.is_default and d.kind == "loopback"]
+        self.assertEqual(defaults, ["耳機 (WH-1000XM5) [Loopback]"])
+
+    def test_default_hands_free_loopback_without_stereo_one_is_kept(self) -> None:
+        devices = backend.list_devices(bluetooth_module(stereo=False))  # type: ignore[arg-type]
+        defaults = [d.name for d in devices if d.is_default and d.kind == "loopback"]
+        self.assertEqual(defaults, ["耳機 (WH-1000XM5 Hands-Free) [Loopback]"])
+
+    def open_index(self, mod: FakeModule, kind: str, native_id: str | None) -> int:
+        src = backend.WasapiSource(
+            kind,  # type: ignore[arg-type]
+            native_id,
+            loader=lambda: mod,  # type: ignore[arg-type,return-value]
+        )
+        src.start()
+        src.stop()
+        return int(mod.open_calls[0]["input_device_index"])
+
+    def test_opening_the_default_loopback_uses_the_stereo_endpoint(self) -> None:
+        mod = bluetooth_module()
+        with self.assertLogs("kikitori.capture._wasapi_backend", "INFO") as logs:
+            self.assertEqual(self.open_index(mod, "loopback", None), 32)
+        self.assertIn("Hands-Free", "\n".join(logs.output))
+
+    def test_opening_the_default_without_stereo_endpoint_keeps_it(self) -> None:
+        mod = bluetooth_module(stereo=False)
+        self.assertEqual(self.open_index(mod, "loopback", None), 31)
+
+    def test_a_chosen_hands_free_endpoint_is_opened_as_chosen(self) -> None:
+        mod = bluetooth_module()
+        native = "耳機 (WH-1000XM5 Hands-Free) [Loopback]"
+        self.assertEqual(self.open_index(mod, "loopback", native), 31)
+
+    def test_default_microphone_is_not_replaced(self) -> None:
+        mod = bluetooth_module()
+        mod.default_input = 26
+        self.assertEqual(self.open_index(mod, "microphone", None), 26)
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 0.0

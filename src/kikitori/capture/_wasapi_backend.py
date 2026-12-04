@@ -6,6 +6,7 @@
 裝置以原生取樣率、原生聲道數、float32 開啟，不靠系統轉換格式。
 """
 
+import dataclasses
 import importlib
 import logging
 import threading
@@ -26,6 +27,7 @@ from kikitori.capture.errors import (
     DeviceLostError,
     DeviceNotFoundError,
 )
+from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternative
 from kikitori.capture.resample import MAX_CHANNELS
 from kikitori.capture.threaded import (
     JOIN_TIMEOUT,
@@ -70,13 +72,15 @@ class _Entry:
     native_id: str
     name: str
     info: dict[str, Any]
+    hands_free: bool = False
 
 
 def _enumerate(pa_mod: ModuleType, pa: Any) -> list[_Entry]:
     """列出 WASAPI 的 loopback 與輸入裝置。
 
     PortAudio 的裝置索引在裝置增減後會變動，所以對外 id 用裝置名稱；
-    同名裝置依出現順序加上 "#2"、"#3" 區分。
+    同名裝置依出現順序加上 "#2"、"#3" 區分。`hands_free` 依整份清單判斷（名稱看不出是
+    耳機的藍牙麥克風，要靠同一副耳機的免持播放端點才認得出來）。
     """
     try:
         infos = list(
@@ -98,7 +102,11 @@ def _enumerate(pa_mod: ModuleType, pa: Any) -> list[_Entry]:
         seen[(kind, name)] += 1
         n = seen[(kind, name)]
         entries.append(_Entry(kind, name if n == 1 else f"{name}#{n}", name, info))
-    return entries
+    flags = hands_free_flags([Endpoint(e.name, e.kind) for e in entries])
+    return [
+        dataclasses.replace(e, hands_free=flag)
+        for e, flag in zip(entries, flags, strict=True)
+    ]
 
 
 def _default_index(pa: Any, kind: DeviceKind) -> int | None:
@@ -113,14 +121,45 @@ def _default_index(pa: Any, kind: DeviceKind) -> int | None:
         return None
 
 
+def _default_entry(
+    entries: list[_Entry], kind: DeviceKind, index: int | None
+) -> tuple[_Entry | None, _Entry | None]:
+    """回傳（系統預設, `device_id` 為 None 時實際使用的裝置）。
+
+    預設 loopback 是藍牙免持端點時，只要開它的 loopback 就會把整副耳機切成通話音質；
+    同一副耳機有立體聲端點就改用它。找不到才沿用系統預設（麥克風不替換：免持模式就是
+    藍牙麥克風唯一的模式）。
+    """
+    position = next(
+        (
+            i
+            for i, e in enumerate(entries)
+            if e.kind == kind and int(e.info["index"]) == index
+        ),
+        None,
+    )
+    if position is None:
+        return None, None
+    system = entries[position]
+    if kind != "loopback":
+        return system, system
+    alternative = stereo_alternative(
+        [Endpoint(e.name, e.kind) for e in entries],
+        [e.hands_free for e in entries],
+        position,
+    )
+    return system, system if alternative is None else entries[alternative]
+
+
 def list_devices(pa_mod: ModuleType) -> list[DeviceInfo]:
-    """列出 WASAPI loopback 與麥克風裝置。"""
+    """列出 WASAPI loopback 與麥克風裝置；`is_default` 是 `device_id` 為 None 時實際開啟的裝置。"""
     with _PA_LOCK:
         pa = pa_mod.PyAudio()
         try:
             entries = _enumerate(pa_mod, pa)
             defaults = {
-                kind: _default_index(pa, kind) for kind in ("loopback", "microphone")
+                kind: _default_entry(entries, kind, _default_index(pa, kind))[1]
+                for kind in ("loopback", "microphone")
             }
         finally:
             pa.terminate()
@@ -129,7 +168,8 @@ def list_devices(pa_mod: ModuleType) -> list[DeviceInfo]:
             id=make_device_id(e.kind, e.native_id),
             name=e.name,
             kind=e.kind,
-            is_default=int(e.info["index"]) == defaults[e.kind],
+            is_default=e is defaults[e.kind],
+            hands_free=e.hands_free,
         )
         for e in entries
     ]
@@ -140,11 +180,18 @@ def _resolve(
 ) -> _Entry:
     entries = _enumerate(pa_mod, pa)
     if native_id is None:
-        index = _default_index(pa, kind)
-        match = [e for e in entries if e.kind == kind and int(e.info["index"]) == index]
-        if not match:
+        system, used = _default_entry(entries, kind, _default_index(pa, kind))
+        if system is None or used is None:
             raise DeviceNotFoundError(f"no default {kind} device")
-        return match[0]
+        if used is not system:
+            logger.info(
+                "default %s %r is a Bluetooth hands-free endpoint; using %r of the "
+                "same headset so it stays in stereo",
+                kind,
+                system.name,
+                used.name,
+            )
+        return used
     for e in entries:
         if e.kind == kind and e.native_id == native_id:
             return e

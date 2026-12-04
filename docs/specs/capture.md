@@ -30,6 +30,7 @@ class DeviceInfo:
     name: str
     kind: Literal["loopback", "microphone"]
     is_default: bool
+    hands_free: bool = False
 
 
 def list_devices() -> list[DeviceInfo]: ...
@@ -42,6 +43,8 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 - `start()` 之前呼叫 `read()`、或重複呼叫 `start()`：`CaptureError`。`stop()` 可重複呼叫。`stop()` 之後 `read()` 先回傳尚未讀走的資料，之後立刻回傳空陣列。
 - 擷取執行緒發生錯誤時，`read()` 先把已收到的資料交完，之後每次都拋出該錯誤（`CaptureError` 子類別）。
 - `open_source(device_id, kind)`：`device_id` 為 `None` 時開啟該 `kind` 的預設裝置；有指定 `device_id` 時開啟該裝置，`kind` 不再影響選擇（讓 macOS 使用者能在 `media` 模式選 BlackHole 這類「輸入裝置」當系統聲音來源）。`open_source` 只建立物件，`start()` 才真的開啟裝置。
+- `is_default`：`device_id` 為 `None` 時**實際會開啟**的裝置，通常就是系統預設；預設 loopback 是藍牙免持端點而被換成立體聲端點時，標在立體聲端點上（介面「預設」選項顯示的名稱才會是真的在錄的裝置）。
+- `hands_free`：藍牙耳機的免持（HFP／HSP）端點，或免持模式的麥克風；判斷方式見「藍牙耳機與免持端點」。
 - 裝置 id 是不透明字串，格式 `<backend>:<kind>:<原生 id>`（例：`wasapi:loopback:喇叭 (EMBERTON III) [Loopback]`、`soundcard:loopback:alsa_output.pci.analog-stereo.monitor`、`screencapturekit:loopback:system`）。呼叫端只能拿 `list_devices()` 給的 id 原樣傳回，不得自行解析。
 - 測試與管線用來源：`ArraySource`（已是 16 kHz int16 的陣列）、`FileSource`（WAV，可選依即時速度送出）。到結尾後 `read()` 回傳空陣列，`exhausted` 屬性為 `True`。
 
@@ -69,7 +72,7 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 ### Windows：WASAPI（PyAudioWPatch）
 
 - 只列 WASAPI host API 的裝置（PortAudio 也會列 MME／DirectSound，同一裝置會重複出現）。
-- 系統聲音：PyAudioWPatch 為每個輸出裝置列出一個 `isLoopbackDevice=True` 的輸入裝置（名稱加 `[Loopback]`）。預設 loopback = `get_default_wasapi_loopback()`（預設輸出裝置的 loopback）。
+- 系統聲音：PyAudioWPatch 為每個輸出裝置列出一個 `isLoopbackDevice=True` 的輸入裝置（名稱加 `[Loopback]`）。預設 loopback = `get_default_wasapi_loopback()`（預設輸出裝置的 loopback；它是藍牙免持端點時見「藍牙耳機與免持端點」）。
 - 麥克風：`maxInputChannels > 0` 且非 loopback 的裝置；預設 = WASAPI 的預設輸入裝置。
 - 原生 id 用**裝置名稱**：PortAudio 的裝置索引在裝置增減後會變；同名裝置依序加 `#2`、`#3`。開啟時在擷取執行緒內重新列舉並以名稱找回索引，**只開啟剛列舉出來的索引**——實測 PyAudioWPatch 對超出範圍的索引會直接 segfault，開啟前另以 `get_device_count()` 檢查。
 - 讀取：非阻塞輪詢 `get_read_available()`，有資料就 `read(available, exception_on_overflow=False)`，沒有就睡 5 ms。
@@ -79,7 +82,7 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 ### Linux：PulseAudio／PipeWire（pipewire-pulse）
 
 - 透過 soundcard 的 libpulse 用戶端；PipeWire 系統經 `pipewire-pulse` 相容層運作。
-- 系統聲音：`device.class == "monitor"` 的 source（`isloopback=True`）。預設 loopback = `<預設 sink 名稱>.monitor`。
+- 系統聲音：`device.class == "monitor"` 的 source（`isloopback=True`）。預設 loopback = `<預設 sink 名稱>.monitor`（藍牙免持 profile 時見「藍牙耳機與免持端點」）。
 - 麥克風：非 monitor 的 source；預設 = 伺服器的預設 source（若預設 source 本身是 monitor，則麥克風沒有預設）。
 - 以 `blocksize` 設定 fragsize（20 ms），否則 PulseAudio 預設的 fragment 會造成秒級延遲。
 - monitor source 在靜音時仍持續送出（全零的）資料，不需補零。
@@ -103,6 +106,36 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 - 替代方案：安裝 BlackHole（或 Loopback 等虛擬裝置），把系統輸出導到它，然後在 `media` 模式直接選它（它在清單中是 `microphone`）。
 - 麥克風：soundcard 的 CoreAudio 後端（`all_microphones()`，macOS 不支援 `include_loopback`），以 48 kHz 開啟（非原生取樣率時由 CoreAudio AudioConverter 轉換）。需要「麥克風」權限；權限由系統在第一次開啟時詢問，提示文字是 `NSMicrophoneUsageDescription`。被拒時 CoreAudio 多半只送出靜音、不報錯，無法可靠偵測——介面的「沒有聽到聲音」提示（主線 WP1）在 Mac 附上「打開系統設定」。soundcard 若真的回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`），對應到 `MicrophonePermissionError`。
 - 未來選項：macOS 14.2+ 的 Core Audio process tap 不需要螢幕錄製權限，但 PyObjC 尚無方便的綁定，先不做。
+
+## 藍牙耳機與免持端點
+
+**問題**：Windows（Linux 的 PipeWire／PulseAudio 也是）在有程式開啟藍牙耳機的「免持」端點（Hands-Free Profile, HFP／HSP 的播放端）或它的麥克風時，會把整副耳機從 A2DP（立體聲、高音質）切成通話模式（單聲道、窄頻）。使用者一邊用藍牙耳機看影片、一邊開 kikitori 時，影片音質會跟著變差——即使 kikitori 只是在錄那個端點的 loopback。
+
+**判斷**（`capture/hands_free.py`，純函式；`DeviceInfo.hands_free`）。系統 API 不直接說「這是藍牙免持端點」，PortAudio／soundcard 也只給名稱與 id，所以看命名特徵：
+
+1. **名稱裡的免持字樣，任何端點都算**（大小寫不拘，先做 NFKC）：`Hands-Free`／`Hands Free`／`Handsfree`（含 `Hands-Free AG Audio`）。Windows 的藍牙音訊驅動把這段服務名稱原樣接在裝置名稱後，**各語系都不翻譯**——zh-TW Windows 11 實機：播放端「耳機 (WH-1000XM5)」與「耳機 (WH-1000XM5 Hands-Free)」。另收各語系「免持」的說法給可能翻譯的驅動或 Linux 描述：`免持`、`免提`、`ハンズフリー`、`핸즈프리`、`freisprech`、`mains libres`、`manos libres`、`mãos livres`、`แฮนด์ฟรี`、`rảnh tay`、`bebas genggam`。這些字夠特定，出現在哪裡都算。
+2. **麥克風的外型字樣恰好是耳機本身**：括號前那段**完全等於** `Headset`、`頭戴式耳機`、`头戴式耳机`、`耳麦`、`ヘッドセット`、`헤드셋`、`Головной телефон`、`Гарнитура`，或 `耳機`、`耳机`、`Headphones`、`ヘッドホン`、`헤드폰`、`Kopfhörer`、`Наушники`。Windows 把藍牙耳機的麥克風這樣命名（實機：錄音端「耳機 (WH-1000XM5)」，名稱沒有 Hands-Free）。要求「完全相等」是為了不誤判有線耳麥：它們叫「耳麥式麥克風 (DualSense Wireless Controller)」（實機）、`Headset Microphone (Realtek(R) Audio)`、`Headset Earphone (HyperX …)`。**只用在麥克風**：播放端的「耳機 (…)」「Headphones (… Stereo)」是立體聲端點，`Headset (…)` 也可能是有線耳麥，播放端只認第 1 條。
+3. **同一副耳機的麥克風**：麥克風與某個免持端點屬於同一副耳機（見下方「同一副耳機」）也算——英文、德文等語系的藍牙麥克風名稱可能看不出是耳機，但開它一樣會切成通話模式。
+4. **Linux（PulseAudio／PipeWire）**：原生 id 帶 profile：`headset_head_unit`、`handsfree_head_unit`、`headset-head-unit(-msbc/-cvsd)`、`audio_gateway`、`hsp`／`hfp` 字樣都算。藍牙輸入端（`bluez_input.*`、`bluez_source.*`）在 A2DP 模式下不存在，有它就是免持模式的麥克風（錄它也會讓 WirePlumber 自動切到免持），但 id 帶 `a2dp` 的除外（那是手機把聲音送進電腦，不是耳機）。新版 PipeWire 的播放節點叫 `bluez_output.<位址>.1`，看不出 profile；錄它的 monitor 不會改變 profile，所以不影響。
+5. **macOS**：系統聲音走 ScreenCaptureKit，錄的是系統混音、不開任何藍牙端點，不受影響（`hands_free` 一律 false）。麥克風只照名稱判斷（第 1 條）；CoreAudio 的藍牙耳機麥克風通常只叫產品名（例如「AirPods Pro」），看不出來——已知限制。
+
+不採用的字樣：單獨的 `Headset` 出現在括號內（產品名，例如 `Speakers (Corsair VOID Wireless Gaming Headset)`，那是 2.4 GHz 無線、立體聲）；`Stereo`（是立體聲端點的後綴，反而是要找的那個）。
+
+已知限制（都只影響警告文字或預設的替換，不影響能不能錄音）：錄音端直接叫 `Headset (<產品名>)` 的 USB／有線耳麥麥克風會被第 2 條誤判（英文 Windows 的藍牙麥克風也可能這樣命名，無法只靠名稱分辨，選擇寧可多提醒一次）；Windows 的名稱鍵沒有藍牙位址，兩副同型號耳機會被當成同一副；除了 zh-TW Windows 11（實機）以外，各語系的命名是依常見寫法整理，尚未逐一實機確認。
+
+**同一副耳機**（`headset_key()`）：原生 id 有藍牙位址（Linux）就用位址；否則用名稱：去掉 `[Loopback]`、括號前的外型字樣、`Hands-Free (AG Audio)`／`Stereo`／上面的免持字樣、Windows 為同名裝置加的「2- 」前綴，再比對（大小寫不拘）。「耳機 (WH-1000XM5 Hands-Free) [Loopback]」與「耳機 (WH-1000XM5) [Loopback]」、Windows 10 的「Headset (X Hands-Free AG Audio)」與「Headphones (X Stereo)」都對得上。
+
+**預設不選免持端點**：`device_id` 為 `None`（「預設」）的 loopback 解析到免持端點時，若同一副耳機有非免持的 loopback（立體聲端點），改開立體聲端點並記一筆 info log（`default loopback … is a Bluetooth hands-free endpoint; using … of the same headset so it stays in stereo`）；找不到才沿用原本的（例如 PulseAudio 同時只有一個 profile 的 sink）。`devices.list` 的 `is_default` 跟著標在實際會開的那個。使用者自己選的免持端點照選擇開啟（介面會警告）；麥克風不替換——免持模式是藍牙麥克風唯一能用的模式，介面改成提醒。注意：Windows 的預設播放裝置被設成免持端點時，影片本身就播到免持端點（耳機早已是通話模式），換成錄立體聲端點會錄不到聲音（介面會出現「沒有聽到聲音」）；這時要把 Windows 的預設播放裝置改回「耳機／Stereo」。
+
+**介面**（`app/src/lib/rail.ts`）：聲音來源選單裡免持端點後面加「（會讓藍牙耳機變成通話音質）」；選中（或預設就是）免持 loopback 時，選單下的說明改成「改選同一副耳機的『耳機／Stereo』，音質會恢復。」；即時口譯要用的麥克風是免持麥克風時，說明改成、並以提醒列告知一次（每支麥克風每次執行一次）「用藍牙耳機的麥克風會讓耳機變成通話音質，建議改用內建或有線麥克風。」
+
+**使用者可以自己做的**：
+
+- 在 kikitori 選同一副耳機的「耳機／Headphones（Stereo）」那個來源，不要選帶 Hands-Free 的。
+- Windows 的預設播放裝置設成「耳機／Headphones（Stereo）」，不要設成帶 Hands-Free 的那個（設定 → 系統 → 音效）。
+- 用不到藍牙耳機的麥克風時，關掉免持服務，Windows 就不會再切成通話模式：控制台 →「裝置和印表機」（或 設定 → 藍牙與裝置 → 裝置 → 更多裝置和印表機設定）→ 在耳機上按右鍵 →「內容」→「服務」分頁 → 取消勾選「免持電話」（Handsfree Telephony）→ 套用。之後這副耳機在 Windows 上沒有麥克風；要恢復時把勾選加回來。
+- 即時口譯改用電腦內建或有線麥克風。
+- Linux：在音效設定（或 `pavucontrol` 的「設定」分頁）把耳機的 profile 固定為 A2DP（High Fidelity Playback）；WirePlumber 可關閉 `bluez5.autoswitch-profile`。
 
 ## 降混音與重採樣（`resample.py`）
 
@@ -164,5 +197,5 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 
 ## 驗證
 
-- 單元測試（`tests/test_capture*.py`）：重採樣頻率響應（1 kHz 保留、10 kHz 衰減 > 40 dB）、切塊不變性、降混音、緩衝丟棄與錯誤傳遞、`ArraySource`／`FileSource`、裝置清單對應與錯誤路徑（以假的 PyAudioWPatch／soundcard／ScreenCaptureKit 物件）。不開啟任何真實裝置。
+- 單元測試（`tests/test_capture*.py`）：免持端點的名稱／id 判斷、同一副耳機比對與預設 loopback 換成立體聲端點（`test_capture_hands_free.py`、各後端的 `HandsFreeTest`）、重採樣頻率響應（1 kHz 保留、10 kHz 衰減 > 40 dB）、切塊不變性、降混音、緩衝丟棄與錯誤傳遞、`ArraySource`／`FileSource`、裝置清單對應與錯誤路徑（以假的 PyAudioWPatch／soundcard／ScreenCaptureKit 物件）。不開啟任何真實裝置。
 - 手動檢查：`experiments/capture_check/check_capture.py`（互動選單）列出裝置、錄 N 秒、顯示音量並存 WAV。

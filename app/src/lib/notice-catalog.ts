@@ -29,6 +29,8 @@ export const NOTICE_KEYS = {
   firstRun: "first-run",
   gpuReminder: "gpu-reminder",
   guide: "translation-guide",
+  /** Live interpreting would use a Bluetooth headset's microphone (told once per microphone). */
+  handsFreeMic: "hands-free-mic",
   hostChanged: "host-changed",
   offer: "recommendation-offer",
   reconnect: "remote-reconnecting",

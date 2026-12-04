@@ -40,6 +40,9 @@ export const de: Messages = {
   "device.hint.missing":
     "Das zuvor gewählte Gerät ist nicht verfügbar; stattdessen wird der Systemstandard verwendet.",
   "device.systemDefault": "Systemstandard",
+  "device.handsFree.tag": "schaltet Bluetooth-Kopfhörer auf Telefonqualität",
+  "device.handsFree.loopbackHint": "Wählen Sie stattdessen „Kopfhörer / Stereo“ desselben Kopfhörers, dann klingt er wieder voll.",
+  "device.handsFree.micHint": "Das Mikrofon eines Bluetooth-Kopfhörers schaltet den Kopfhörer auf Telefonqualität. Verwenden Sie besser ein eingebautes oder kabelgebundenes Mikrofon.",
   "start.start": "Starten",
   "start.stop": "Stoppen",
   "nav.label": "Seiten",

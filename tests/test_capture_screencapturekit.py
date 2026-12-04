@@ -86,6 +86,8 @@ class SupportTest(unittest.TestCase):
         self.assertEqual(
             (d.id, d.kind, d.is_default), (backend.DEVICE_ID, "loopback", True)
         )
+        # ScreenCaptureKit 擷取系統混音，不開任何藍牙端點，不會讓耳機切成通話模式。
+        self.assertFalse(d.hands_free)
 
     @unittest.skipIf(sys.platform == "darwin", "PyObjC 在 macOS 上可用")
     def test_real_api_unavailable_off_macos(self) -> None:

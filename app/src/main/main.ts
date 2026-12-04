@@ -367,7 +367,14 @@ import {
   type NoticeInput,
   type NoticeText,
 } from "../lib/notices";
-import { deviceMenuView, modeNoteText, railSummary, scrollHints, sessionInfoPreview } from "../lib/rail";
+import {
+  deviceMenuView,
+  handsFreeMicReminder,
+  modeNoteText,
+  railSummary,
+  scrollHints,
+  sessionInfoPreview,
+} from "../lib/rail";
 import { readyChecklist, type ChecklistAction, type ChecklistRow } from "../lib/ready-checklist";
 import { platformOf, shortcutNoteView } from "../lib/shortcuts";
 import { ClearUndo, mergeLogs } from "../lib/transcript-clear";
@@ -1419,19 +1426,41 @@ function renderModeNotes(): void {
   renderTranscriptEmpty();
 }
 
+/** Bluetooth microphones already pointed out in this run (lib/rail.ts handsFreeMicReminder). */
+const remindedHandsFreeMics = new Set<string>();
+
 function renderDevices(): void {
-  const kind = state.mode === "media" ? "loopback" : "microphone";
-  const list = state.devices.filter((d) => d.kind === kind);
   const selected = state.mode === "media" ? state.settings?.media_device_id : state.settings?.interpret_device_id;
   // X-13: the default entry carries the device's own name; 「使用系統預設的裝置」 moved to the hint.
   const view = deviceMenuView(state.mode, state.devices, selected);
-  const options = [h("option", { value: "" }, view.defaultLabel), ...list.map((d) => h("option", { value: d.id }, d.name))];
+  const options = [
+    h("option", { value: "" }, view.defaultLabel),
+    ...view.options.map((o) => h("option", { value: o.id }, o.label)),
+  ];
   replace(el.device, ...options);
-  const known = list.some((d) => d.id === selected);
+  const known = view.options.some((o) => o.id === selected);
   el.device.value = selected && known ? selected : "";
   el.deviceHint.textContent = view.hint;
   // The 171 px menu cuts long names off: the whole name on hover.
   el.device.title = deviceName();
+  remindHandsFreeMic(selected);
+}
+
+/**
+ * A Bluetooth headset's microphone turns the headset into call quality for as
+ * long as it is open: say so once, the first time live interpreting would use
+ * it. The menu's warning and hint stay; this notice is the one that is seen.
+ */
+function remindHandsFreeMic(selected: string | null | undefined): void {
+  const mic = handsFreeMicReminder(state.mode, state.devices, selected, remindedHandsFreeMics);
+  if (mic === null) return;
+  remindedHandsFreeMics.add(mic);
+  notices.add({
+    kind: "confirm",
+    key: NOTICE_KEYS.handsFreeMic,
+    autoDismiss: false,
+    text: msg("device.handsFree.micHint"),
+  });
 }
 
 /** The sound source the menu shows (its option text). */
