@@ -349,6 +349,7 @@ import {
   engineLogNotice,
   failureNotice,
   gpuReminderNotice,
+  handsFreeNoticeKey,
   offerNotice,
   savedFileNotice,
   sessionErrorNotice,
@@ -369,7 +370,8 @@ import {
 } from "../lib/notices";
 import {
   deviceMenuView,
-  handsFreeMicReminder,
+  handsFreeAdvice,
+  pendingHandsFreeReminder,
   modeNoteText,
   railSummary,
   scrollHints,
@@ -1426,13 +1428,13 @@ function renderModeNotes(): void {
   renderTranscriptEmpty();
 }
 
-/** Bluetooth microphones already pointed out in this run (lib/rail.ts handsFreeMicReminder). */
-const remindedHandsFreeMics = new Set<string>();
+/** Hands-free devices already pointed out in this run (lib/rail.ts pendingHandsFreeReminder). */
+const remindedHandsFree = new Set<string>();
 
 function renderDevices(): void {
   const selected = state.mode === "media" ? state.settings?.media_device_id : state.settings?.interpret_device_id;
   // X-13: the default entry carries the device's own name; 「使用系統預設的裝置」 moved to the hint.
-  const view = deviceMenuView(state.mode, state.devices, selected);
+  const view = deviceMenuView(state.mode, state.devices, selected, PLATFORM);
   const options = [
     h("option", { value: "" }, view.defaultLabel),
     ...view.options.map((o) => h("option", { value: o.id }, o.label)),
@@ -1443,23 +1445,33 @@ function renderDevices(): void {
   el.deviceHint.textContent = view.hint;
   // The 171 px menu cuts long names off: the whole name on hover.
   el.device.title = deviceName();
-  remindHandsFreeMic(selected);
+  remindHandsFree(selected);
 }
 
 /**
- * A Bluetooth headset's microphone turns the headset into call quality for as
- * long as it is open: say so once, the first time live interpreting would use
- * it. The menu's warning and hint stay; this notice is the one that is seen.
+ * A Bluetooth headset's hands-free endpoint or microphone keeps the headset in
+ * call quality for as long as it is open: say once what to do about it, the
+ * first time the mode would use it. The menu's warning and hint stay; this
+ * notice is the one that is seen. A reminder about a device no longer in use
+ * (another source chosen, the system default changed, the other mode) is
+ * taken down: its advice no longer applies.
  */
-function remindHandsFreeMic(selected: string | null | undefined): void {
-  const mic = handsFreeMicReminder(state.mode, state.devices, selected, remindedHandsFreeMics);
-  if (mic === null) return;
-  remindedHandsFreeMics.add(mic);
+function remindHandsFree(selected: string | null | undefined): void {
+  const inUse = pendingHandsFreeReminder(state.mode, state.devices, selected, new Set());
+  for (const id of remindedHandsFree) {
+    if (id !== inUse) notices.removeByKey(handsFreeNoticeKey(id));
+  }
+  const id = pendingHandsFreeReminder(state.mode, state.devices, selected, remindedHandsFree);
+  const device = state.devices.find((d) => d.id === id);
+  if (!device) return;
+  remindedHandsFree.add(device.id);
+  // The list of the moment: the advice names the stereo endpoint it had, in whatever language is current when drawn.
+  const devices = state.devices;
   notices.add({
     kind: "confirm",
-    key: NOTICE_KEYS.handsFreeMic,
+    key: handsFreeNoticeKey(device.id),
     autoDismiss: false,
-    text: msg("device.handsFree.micHint"),
+    text: { lazy: () => handsFreeAdvice(devices, device, PLATFORM) },
   });
 }
 

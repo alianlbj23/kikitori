@@ -180,6 +180,14 @@ describe("command results", () => {
     expect(() => parseDevices([{ ...d, hands_free: "yes" }])).toThrow();
   });
 
+  it("reads stereo_device_id, treating its absence as null", () => {
+    const d = { id: "x", name: "耳機 (WH-1000XM5 Hands-Free)", kind: "loopback", is_default: false, hands_free: true };
+    expect(parseDevices([{ ...d, stereo_device_id: "y" }])[0]?.stereo_device_id).toBe("y");
+    expect(parseDevices([{ ...d, stereo_device_id: null }])[0]?.stereo_device_id).toBeNull();
+    expect(parseDevices([d])[0]?.stereo_device_id).toBeNull();
+    expect(() => parseDevices([{ ...d, stereo_device_id: 3 }])).toThrow();
+  });
+
   it("validates overlay style ranges", () => {
     const ok = {
       font_size: 32,

@@ -40,10 +40,12 @@ class AudioSource(Protocol):
 class DeviceInfo:
     """可供擷取的裝置。`id` 為不透明字串，只能原樣傳回 `open_source()`。
 
-    `is_default`：`device_id` 為 None 時實際會開啟的裝置（通常是系統預設，見 `hands_free`）。
+    `is_default`：系統預設裝置（`device_id` 為 None 時開啟它）。
     `hands_free`：藍牙耳機的免持（HFP／HSP）端點或免持模式的麥克風；開啟它會讓整副耳機切成
-    通話音質（`hands_free.py`）。預設 loopback 若是免持端點而同一副耳機有立體聲端點，
-    預設改用立體聲端點。
+    通話音質（`hands_free.py`）。預設是免持端點時也不自動換掉：預設播放裝置就是它時，聲音也
+    播到那裡，換掉只會錄到靜音；由介面請使用者改系統設定。
+    `stereo_device_id`：免持端點所屬耳機的同類型非免持端點（立體聲端點）的 id，給介面帶出
+    實際名稱；沒有或不是免持端點時為 None。
     """
 
     id: str
@@ -52,3 +54,4 @@ class DeviceInfo:
     is_default: bool
     # 有預設值：測試與假引擎沿用四個位置參數的寫法。
     hands_free: bool = False
+    stereo_device_id: str | None = None

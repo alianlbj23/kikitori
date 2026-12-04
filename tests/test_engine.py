@@ -238,6 +238,7 @@ class BasicProtocolTest(EngineTestCase):
         )
         self.assertTrue(all(isinstance(d["name"], str) for d in devices))
         self.assertEqual([d["hands_free"] for d in devices], [False, False])
+        self.assertEqual([d["stereo_device_id"] for d in devices], [None, None])
 
     def test_hardware_detect(self) -> None:
         result = self.engine.request("hardware.detect")["result"]

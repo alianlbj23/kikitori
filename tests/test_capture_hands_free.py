@@ -11,6 +11,7 @@ from kikitori.capture.hands_free import (
     headset_key,
     is_hands_free_endpoint,
     stereo_alternative,
+    stereo_alternatives,
 )
 
 
@@ -184,6 +185,12 @@ class StereoAlternativeTest(unittest.TestCase):
         flags = hands_free_flags(self.endpoints)
         self.assertIsNone(stereo_alternative(self.endpoints, flags, 0))
         self.assertIsNone(stereo_alternative(self.endpoints, flags, 3))
+
+    def test_every_endpoint_at_once(self) -> None:
+        flags = hands_free_flags(self.endpoints)
+        self.assertEqual(
+            stereo_alternatives(self.endpoints, flags), [None, 3, None, None, None]
+        )
 
     def test_rejects_mismatched_lengths_and_bad_index(self) -> None:
         with self.assertRaises(ValueError):

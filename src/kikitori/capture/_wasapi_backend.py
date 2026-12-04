@@ -27,7 +27,7 @@ from kikitori.capture.errors import (
     DeviceLostError,
     DeviceNotFoundError,
 )
-from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternative
+from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternatives
 from kikitori.capture.resample import MAX_CHANNELS
 from kikitori.capture.threaded import (
     JOIN_TIMEOUT,
@@ -121,57 +121,35 @@ def _default_index(pa: Any, kind: DeviceKind) -> int | None:
         return None
 
 
-def _default_entry(
-    entries: list[_Entry], kind: DeviceKind, index: int | None
-) -> tuple[_Entry | None, _Entry | None]:
-    """回傳（系統預設, `device_id` 為 None 時實際使用的裝置）。
-
-    預設 loopback 是藍牙免持端點時，只要開它的 loopback 就會把整副耳機切成通話音質；
-    同一副耳機有立體聲端點就改用它。找不到才沿用系統預設（麥克風不替換：免持模式就是
-    藍牙麥克風唯一的模式）。
-    """
-    position = next(
-        (
-            i
-            for i, e in enumerate(entries)
-            if e.kind == kind and int(e.info["index"]) == index
-        ),
-        None,
-    )
-    if position is None:
-        return None, None
-    system = entries[position]
-    if kind != "loopback":
-        return system, system
-    alternative = stereo_alternative(
-        [Endpoint(e.name, e.kind) for e in entries],
-        [e.hands_free for e in entries],
-        position,
-    )
-    return system, system if alternative is None else entries[alternative]
-
-
 def list_devices(pa_mod: ModuleType) -> list[DeviceInfo]:
-    """列出 WASAPI loopback 與麥克風裝置；`is_default` 是 `device_id` 為 None 時實際開啟的裝置。"""
+    """列出 WASAPI loopback 與麥克風裝置。
+
+    預設裝置一律照系統：預設播放裝置是藍牙免持端點時，影片本身也播到那裡，改錄立體聲端點
+    只會錄到靜音；所以不替換，只以 `hands_free`／`stereo_device_id` 讓介面告訴使用者怎麼改。
+    """
     with _PA_LOCK:
         pa = pa_mod.PyAudio()
         try:
             entries = _enumerate(pa_mod, pa)
             defaults = {
-                kind: _default_entry(entries, kind, _default_index(pa, kind))[1]
-                for kind in ("loopback", "microphone")
+                kind: _default_index(pa, kind) for kind in ("loopback", "microphone")
             }
         finally:
             pa.terminate()
+    ids = [make_device_id(e.kind, e.native_id) for e in entries]
+    stereo = stereo_alternatives(
+        [Endpoint(e.name, e.kind) for e in entries], [e.hands_free for e in entries]
+    )
     return [
         DeviceInfo(
-            id=make_device_id(e.kind, e.native_id),
+            id=device_id,
             name=e.name,
             kind=e.kind,
-            is_default=e is defaults[e.kind],
+            is_default=int(e.info["index"]) == defaults[e.kind],
             hands_free=e.hands_free,
+            stereo_device_id=None if alt is None else ids[alt],
         )
-        for e in entries
+        for e, device_id, alt in zip(entries, ids, stereo, strict=True)
     ]
 
 
@@ -180,18 +158,11 @@ def _resolve(
 ) -> _Entry:
     entries = _enumerate(pa_mod, pa)
     if native_id is None:
-        system, used = _default_entry(entries, kind, _default_index(pa, kind))
-        if system is None or used is None:
+        index = _default_index(pa, kind)
+        match = [e for e in entries if e.kind == kind and int(e.info["index"]) == index]
+        if not match:
             raise DeviceNotFoundError(f"no default {kind} device")
-        if used is not system:
-            logger.info(
-                "default %s %r is a Bluetooth hands-free endpoint; using %r of the "
-                "same headset so it stays in stereo",
-                kind,
-                system.name,
-                used.name,
-            )
-        return used
+        return match[0]
     for e in entries:
         if e.kind == kind and e.native_id == native_id:
             return e

@@ -25,7 +25,7 @@ from kikitori.capture.errors import (
     DeviceNotFoundError,
     MicrophonePermissionError,
 )
-from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternative
+from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternatives
 from kikitori.capture.resample import MAX_CHANNELS
 from kikitori.capture.threaded import (
     JOIN_TIMEOUT,
@@ -142,70 +142,32 @@ def _endpoints(mics: list[Any], platform: str) -> list[Endpoint]:
     ]
 
 
-def _preferred_loopback_id(
-    mics: list[Any],
-    endpoints: list[Endpoint],
-    flags: list[bool],
-    default_id: str | None,
-    *,
-    log: bool,
-) -> str | None:
-    """預設 monitor 是藍牙免持 profile 時，改用同一副耳機的 A2DP monitor（有的話）。
-
-    PulseAudio 同一時間通常只有一個 profile 的 sink，所以多半找不到而沿用預設；
-    PipeWire 等同時列出兩者的設定才會替換。
-    """
-    if default_id is None:
-        return None
-    position = next(
-        (
-            i
-            for i, m in enumerate(mics)
-            if str(m.id) == default_id and _kind_of(m) == "loopback"
-        ),
-        None,
-    )
-    if position is None:
-        return default_id
-    alternative = stereo_alternative(endpoints, flags, position)
-    if alternative is None:
-        return default_id
-    chosen = str(mics[alternative].id)
-    if log:
-        logger.info(
-            "default loopback %r is a Bluetooth hands-free endpoint; using %r of the "
-            "same headset so it stays in stereo",
-            default_id,
-            chosen,
-        )
-    return chosen
-
-
 def list_devices(sc: ModuleType, platform: str) -> list[DeviceInfo]:
     """列出 soundcard 看得到的 loopback（monitor）與麥克風裝置。
 
-    `is_default` 是 `native_id` 為 None 時 `find_microphone()` 實際找到的裝置。
+    預設 monitor 是藍牙免持 profile 時也不換掉（聲音就播在那個 sink），只以 `hands_free`／
+    `stereo_device_id` 讓介面請使用者切回 A2DP。
     """
     mics = _all_microphones(sc, platform)
     endpoints = _endpoints(mics, platform)
     flags = hands_free_flags(endpoints)
+    stereo = stereo_alternatives(endpoints, flags)
     defaults: dict[DeviceKind, str | None] = {
-        "loopback": _preferred_loopback_id(
-            mics, endpoints, flags, _default_loopback_id(sc, platform), log=False
-        ),
+        "loopback": _default_loopback_id(sc, platform),
         "microphone": _default_microphone_id(sc),
     }
+    ids = [make_device_id(_kind_of(m), str(m.id)) for m in mics]
     devices = []
-    for mic, flag in zip(mics, flags, strict=True):
+    for mic, device_id, flag, alt in zip(mics, ids, flags, stereo, strict=True):
         kind = _kind_of(mic)
-        native_id = str(mic.id)
         devices.append(
             DeviceInfo(
-                id=make_device_id(kind, native_id),
+                id=device_id,
                 name=str(mic.name),
                 kind=kind,
-                is_default=native_id == defaults[kind],
+                is_default=str(mic.id) == defaults[kind],
                 hands_free=flag,
+                stereo_device_id=None if alt is None else ids[alt],
             )
         )
     return devices
@@ -217,24 +179,16 @@ def find_microphone(
     """依原生 id（None 表示預設裝置）找到 soundcard 的 microphone 物件。
 
     只做完全比對；soundcard 自己的 get_microphone 會做名稱模糊比對，可能開錯裝置。
-    預設 loopback 是藍牙免持 profile 的 monitor 時，改用同一副耳機的 A2DP monitor（有的話）。
     """
-    mics = _all_microphones(sc, platform)
     if native_id is None:
-        if kind == "loopback":
-            endpoints = _endpoints(mics, platform)
-            native_id = _preferred_loopback_id(
-                mics,
-                endpoints,
-                hands_free_flags(endpoints),
-                _default_loopback_id(sc, platform),
-                log=True,
-            )
-        else:
-            native_id = _default_microphone_id(sc)
+        native_id = (
+            _default_loopback_id(sc, platform)
+            if kind == "loopback"
+            else _default_microphone_id(sc)
+        )
         if native_id is None:
             raise DeviceNotFoundError(f"no default {kind} device")
-    for mic in mics:
+    for mic in _all_microphones(sc, platform):
         if str(mic.id) == native_id and _kind_of(mic) == kind:
             return mic
     raise DeviceNotFoundError(f"{kind} device not found: {native_id}")

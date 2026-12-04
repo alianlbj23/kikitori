@@ -219,15 +219,28 @@ class HandsFreeTest(unittest.TestCase):
             },
         )
 
-    def test_default_hands_free_loopback_is_replaced_by_stereo_one(self) -> None:
+    def test_default_stays_the_system_default_even_when_hands_free(self) -> None:
+        # 不替換：預設播放裝置是免持端點時，影片也播到那裡，改錄立體聲端點只會錄到靜音。
         devices = backend.list_devices(bluetooth_module())  # type: ignore[arg-type]
         defaults = [d.name for d in devices if d.is_default and d.kind == "loopback"]
-        self.assertEqual(defaults, ["耳機 (WH-1000XM5) [Loopback]"])
-
-    def test_default_hands_free_loopback_without_stereo_one_is_kept(self) -> None:
-        devices = backend.list_devices(bluetooth_module(stereo=False))  # type: ignore[arg-type]
-        defaults = [d.name for d in devices if d.is_default and d.kind == "loopback"]
         self.assertEqual(defaults, ["耳機 (WH-1000XM5 Hands-Free) [Loopback]"])
+
+    def test_hands_free_loopback_names_its_stereo_endpoint(self) -> None:
+        devices = backend.list_devices(bluetooth_module())  # type: ignore[arg-type]
+        self.assertEqual(
+            {d.name: d.stereo_device_id for d in devices if d.kind == "loopback"},
+            {
+                "喇叭 (4- Sum-16) [Loopback]": None,
+                "耳機 (WH-1000XM5 Hands-Free) [Loopback]": (
+                    "wasapi:loopback:耳機 (WH-1000XM5) [Loopback]"
+                ),
+                "耳機 (WH-1000XM5) [Loopback]": None,
+            },
+        )
+
+    def test_no_stereo_endpoint_means_no_stereo_device_id(self) -> None:
+        devices = backend.list_devices(bluetooth_module(stereo=False))  # type: ignore[arg-type]
+        self.assertTrue(all(d.stereo_device_id is None for d in devices))
 
     def open_index(self, mod: FakeModule, kind: str, native_id: str | None) -> int:
         src = backend.WasapiSource(
@@ -239,15 +252,8 @@ class HandsFreeTest(unittest.TestCase):
         src.stop()
         return int(mod.open_calls[0]["input_device_index"])
 
-    def test_opening_the_default_loopback_uses_the_stereo_endpoint(self) -> None:
-        mod = bluetooth_module()
-        with self.assertLogs("kikitori.capture._wasapi_backend", "INFO") as logs:
-            self.assertEqual(self.open_index(mod, "loopback", None), 32)
-        self.assertIn("Hands-Free", "\n".join(logs.output))
-
-    def test_opening_the_default_without_stereo_endpoint_keeps_it(self) -> None:
-        mod = bluetooth_module(stereo=False)
-        self.assertEqual(self.open_index(mod, "loopback", None), 31)
+    def test_opening_the_default_loopback_opens_the_system_default(self) -> None:
+        self.assertEqual(self.open_index(bluetooth_module(), "loopback", None), 31)
 
     def test_a_chosen_hands_free_endpoint_is_opened_as_chosen(self) -> None:
         mod = bluetooth_module()

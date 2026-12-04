@@ -1,7 +1,7 @@
 """藍牙耳機「免持（HFP／HSP）」端點的判斷：只看裝置名稱與原生 id 的純函式。
 
 位於各平台後端（`_wasapi_backend.py`、`_soundcard_backend.py`）之下，給 `DeviceInfo.hands_free`
-與「預設 loopback 避開免持端點」用。為什麼需要：有程式開啟藍牙耳機的免持端點（或它的麥克風）時，
+與 `DeviceInfo.stereo_device_id`（介面建議改選的同一副耳機立體聲端點）用。為什麼需要：有程式開啟藍牙耳機的免持端點（或它的麥克風）時，
 系統會把整副耳機從 A2DP（立體聲）切成通話模式（單聲道窄頻），使用者看影片的音質跟著變差。
 系統 API 沒有直接說「這是藍牙免持端點」，PortAudio／soundcard 也只給名稱與 id，所以靠命名特徵判斷。
 規則與關鍵字的理由見 `docs/specs/capture.md` 的「藍牙耳機與免持端點」。
@@ -172,3 +172,10 @@ def stereo_alternative(
         ):
             return i
     return None
+
+
+def stereo_alternatives(
+    endpoints: Sequence[Endpoint], hands_free: Sequence[bool]
+) -> list[int | None]:
+    """每個端點的 `stereo_alternative()`；與 `endpoints` 同順序，非免持端點為 None。"""
+    return [stereo_alternative(endpoints, hands_free, i) for i in range(len(endpoints))]

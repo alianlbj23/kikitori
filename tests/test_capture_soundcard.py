@@ -255,19 +255,8 @@ class HandsFreeTest(unittest.TestCase):
             },
         )
 
-    def test_default_hands_free_monitor_is_replaced_by_a2dp_one(self) -> None:
+    def test_default_hands_free_monitor_stays_the_default(self) -> None:
         sc = bluetooth_fake()
-        devices = backend.list_devices(sc, "linux")
-        self.assertEqual(
-            [d.id for d in devices if d.is_default and d.kind == "loopback"],
-            [f"soundcard:loopback:bluez_sink.{BT}.a2dp_sink.monitor"],
-        )
-        with self.assertLogs("kikitori.capture._soundcard_backend", "INFO"):
-            found = backend.find_microphone(sc, "linux", "loopback", None)
-        self.assertEqual(found.id, f"bluez_sink.{BT}.a2dp_sink.monitor")
-
-    def test_default_hands_free_monitor_without_a2dp_is_kept(self) -> None:
-        sc = bluetooth_fake(a2dp=False)
         devices = backend.list_devices(sc, "linux")
         self.assertEqual(
             [d.id for d in devices if d.is_default and d.kind == "loopback"],
@@ -277,6 +266,19 @@ class HandsFreeTest(unittest.TestCase):
             backend.find_microphone(sc, "linux", "loopback", None).id,
             f"bluez_sink.{BT}.headset_head_unit.monitor",
         )
+
+    def test_hands_free_monitor_names_its_a2dp_monitor(self) -> None:
+        devices = backend.list_devices(bluetooth_fake(), "linux")
+        self.assertEqual(
+            {d.id: d.stereo_device_id for d in devices if d.stereo_device_id},
+            {
+                f"soundcard:loopback:bluez_sink.{BT}.headset_head_unit.monitor": (
+                    f"soundcard:loopback:bluez_sink.{BT}.a2dp_sink.monitor"
+                )
+            },
+        )
+        devices = backend.list_devices(bluetooth_fake(a2dp=False), "linux")
+        self.assertTrue(all(d.stereo_device_id is None for d in devices))
 
     def test_chosen_hands_free_monitor_is_opened_as_chosen(self) -> None:
         native = f"bluez_sink.{BT}.headset_head_unit.monitor"

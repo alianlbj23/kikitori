@@ -419,6 +419,7 @@ DEVICES: list[dict[str, Any]] = [
         "kind": "loopback",
         "is_default": True,
         "hands_free": False,
+        "stereo_device_id": None,
     },
     {
         "id": "fake:loopback:hdmi",
@@ -426,6 +427,7 @@ DEVICES: list[dict[str, Any]] = [
         "kind": "loopback",
         "is_default": False,
         "hands_free": False,
+        "stereo_device_id": None,
     },
     {
         "id": "fake:loopback:bt-stereo",
@@ -433,6 +435,7 @@ DEVICES: list[dict[str, Any]] = [
         "kind": "loopback",
         "is_default": False,
         "hands_free": False,
+        "stereo_device_id": None,
     },
     {
         "id": "fake:loopback:bt-hands-free",
@@ -440,6 +443,7 @@ DEVICES: list[dict[str, Any]] = [
         "kind": "loopback",
         "is_default": False,
         "hands_free": True,
+        "stereo_device_id": "fake:loopback:bt-stereo",
     },
     {
         "id": "fake:microphone:builtin",
@@ -447,6 +451,7 @@ DEVICES: list[dict[str, Any]] = [
         "kind": "microphone",
         "is_default": True,
         "hands_free": False,
+        "stereo_device_id": None,
     },
     {
         "id": "fake:microphone:bt",
@@ -454,6 +459,7 @@ DEVICES: list[dict[str, Any]] = [
         "kind": "microphone",
         "is_default": False,
         "hands_free": True,
+        "stereo_device_id": None,
     },
 ]
 

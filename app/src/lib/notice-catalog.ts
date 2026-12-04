@@ -29,8 +29,8 @@ export const NOTICE_KEYS = {
   firstRun: "first-run",
   gpuReminder: "gpu-reminder",
   guide: "translation-guide",
-  /** Live interpreting would use a Bluetooth headset's microphone (told once per microphone). */
-  handsFreeMic: "hands-free-mic",
+  /** Prefix of the hands-free reminders, one per device (`handsFreeNoticeKey`). */
+  handsFree: "hands-free",
   hostChanged: "host-changed",
   offer: "recommendation-offer",
   reconnect: "remote-reconnecting",
@@ -39,6 +39,15 @@ export const NOTICE_KEYS = {
   sessionError: "session-error",
   update: "update",
 } as const;
+
+/**
+ * The key of the reminder about one hands-free device. One key per device: a
+ * shared key would let the output's reminder replace the microphone's, which
+ * is never told again.
+ */
+export function handsFreeNoticeKey(deviceId: string): string {
+  return `${NOTICE_KEYS.handsFree}:${deviceId}`;
+}
 
 /** The page whose navigation item carries the suggestion dot. */
 export const SUGGESTION_PAGE = "models";

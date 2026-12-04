@@ -31,6 +31,7 @@ class DeviceInfo:
     kind: Literal["loopback", "microphone"]
     is_default: bool
     hands_free: bool = False
+    stereo_device_id: str | None = None
 
 
 def list_devices() -> list[DeviceInfo]: ...
@@ -43,8 +44,9 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 - `start()` 之前呼叫 `read()`、或重複呼叫 `start()`：`CaptureError`。`stop()` 可重複呼叫。`stop()` 之後 `read()` 先回傳尚未讀走的資料，之後立刻回傳空陣列。
 - 擷取執行緒發生錯誤時，`read()` 先把已收到的資料交完，之後每次都拋出該錯誤（`CaptureError` 子類別）。
 - `open_source(device_id, kind)`：`device_id` 為 `None` 時開啟該 `kind` 的預設裝置；有指定 `device_id` 時開啟該裝置，`kind` 不再影響選擇（讓 macOS 使用者能在 `media` 模式選 BlackHole 這類「輸入裝置」當系統聲音來源）。`open_source` 只建立物件，`start()` 才真的開啟裝置。
-- `is_default`：`device_id` 為 `None` 時**實際會開啟**的裝置，通常就是系統預設；預設 loopback 是藍牙免持端點而被換成立體聲端點時，標在立體聲端點上（介面「預設」選項顯示的名稱才會是真的在錄的裝置）。
+- `is_default`：系統預設裝置（`device_id` 為 `None` 時開啟它）。預設是藍牙免持端點時也照開，不換掉（見「藍牙耳機與免持端點」）。
 - `hands_free`：藍牙耳機的免持（HFP／HSP）端點，或免持模式的麥克風；判斷方式見「藍牙耳機與免持端點」。
+- `stereo_device_id`：免持端點所屬耳機的同類型非免持端點（立體聲端點）的 id，讓介面用實際名稱建議；沒有或不是免持端點時為 `None`。
 - 裝置 id 是不透明字串，格式 `<backend>:<kind>:<原生 id>`（例：`wasapi:loopback:喇叭 (EMBERTON III) [Loopback]`、`soundcard:loopback:alsa_output.pci.analog-stereo.monitor`、`screencapturekit:loopback:system`）。呼叫端只能拿 `list_devices()` 給的 id 原樣傳回，不得自行解析。
 - 測試與管線用來源：`ArraySource`（已是 16 kHz int16 的陣列）、`FileSource`（WAV，可選依即時速度送出）。到結尾後 `read()` 回傳空陣列，`exhausted` 屬性為 `True`。
 
@@ -121,13 +123,18 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 
 不採用的字樣：單獨的 `Headset` 出現在括號內（產品名，例如 `Speakers (Corsair VOID Wireless Gaming Headset)`，那是 2.4 GHz 無線、立體聲）；`Stereo`（是立體聲端點的後綴，反而是要找的那個）。
 
-已知限制（都只影響警告文字或預設的替換，不影響能不能錄音）：錄音端直接叫 `Headset (<產品名>)` 的 USB／有線耳麥麥克風會被第 2 條誤判（英文 Windows 的藍牙麥克風也可能這樣命名，無法只靠名稱分辨，選擇寧可多提醒一次）；Windows 的名稱鍵沒有藍牙位址，兩副同型號耳機會被當成同一副；除了 zh-TW Windows 11（實機）以外，各語系的命名是依常見寫法整理，尚未逐一實機確認。
+已知限制（都只影響警告文字與建議的名稱，不影響能不能錄音）：錄音端直接叫 `Headset (<產品名>)` 的 USB／有線耳麥麥克風會被第 2 條誤判（英文 Windows 的藍牙麥克風也可能這樣命名，無法只靠名稱分辨，選擇寧可多提醒一次）；Windows 的名稱鍵沒有藍牙位址，兩副同型號耳機會被當成同一副；除了 zh-TW Windows 11（實機）以外，各語系的命名是依常見寫法整理，尚未逐一實機確認。
 
 **同一副耳機**（`headset_key()`）：原生 id 有藍牙位址（Linux）就用位址；否則用名稱：去掉 `[Loopback]`、括號前的外型字樣、`Hands-Free (AG Audio)`／`Stereo`／上面的免持字樣、Windows 為同名裝置加的「2- 」前綴，再比對（大小寫不拘）。「耳機 (WH-1000XM5 Hands-Free) [Loopback]」與「耳機 (WH-1000XM5) [Loopback]」、Windows 10 的「Headset (X Hands-Free AG Audio)」與「Headphones (X Stereo)」都對得上。
 
-**預設不選免持端點**：`device_id` 為 `None`（「預設」）的 loopback 解析到免持端點時，若同一副耳機有非免持的 loopback（立體聲端點），改開立體聲端點並記一筆 info log（`default loopback … is a Bluetooth hands-free endpoint; using … of the same headset so it stays in stereo`）；找不到才沿用原本的（例如 PulseAudio 同時只有一個 profile 的 sink）。`devices.list` 的 `is_default` 跟著標在實際會開的那個。使用者自己選的免持端點照選擇開啟（介面會警告）；麥克風不替換——免持模式是藍牙麥克風唯一能用的模式，介面改成提醒。注意：Windows 的預設播放裝置被設成免持端點時，影片本身就播到免持端點（耳機早已是通話模式），換成錄立體聲端點會錄不到聲音（介面會出現「沒有聽到聲音」）；這時要把 Windows 的預設播放裝置改回「耳機／Stereo」。
+**預設不替換，只警告**：`device_id` 為 `None`（「預設」）的 loopback 是免持端點時照樣開啟。曾考慮改開同一副耳機的立體聲端點，但預設 loopback 就是 Windows 的預設播放裝置：它是免持端點時，影片本身也播到那裡（耳機早已是通話模式），改錄立體聲端點只會錄到靜音，所以不做（2026-12-04 決策）。根本的解法是使用者把系統的預設播放裝置改回立體聲端點，因此 `devices.list` 給 `stereo_device_id`，介面用實際名稱指引。使用者自己選的免持端點也照選擇開啟。
 
-**介面**（`app/src/lib/rail.ts`）：聲音來源選單裡免持端點後面加「（會讓藍牙耳機變成通話音質）」；選中（或預設就是）免持 loopback 時，選單下的說明改成「改選同一副耳機的『耳機／Stereo』，音質會恢復。」；即時口譯要用的麥克風是免持麥克風時，說明改成、並以提醒列告知一次（每支麥克風每次執行一次）「用藍牙耳機的麥克風會讓耳機變成通話音質，建議改用內建或有線麥克風。」
+**介面**（`app/src/lib/rail.ts`）：
+
+- 選單：免持端點後面加「（會讓藍牙耳機變成通話音質，改選「<立體聲端點名稱>」）」，沒有立體聲端點時只加「（會讓藍牙耳機變成通話音質）」。名稱用 `stereo_device_id` 那個裝置的實際名稱、去掉 `[Loopback]`（Windows 11 的立體聲端點名稱沒有「Stereo」，所以不寫死）。
+- 預設或選中的 loopback 是免持端點時，選單下的說明行與提醒列（每個裝置每次執行一次）顯示：Windows「Windows 的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請到「設定 › 系統 › 音效 › 輸出」改成「<立體聲端點名稱>」，再回來選它。」，沒有立體聲端點時改成「…改成同一副耳機不含 Hands-Free 的那個裝置，再回來選它。」；Linux（與 macOS，實際上不會遇到）「…請在系統的音效設定把這副耳機切換成 A2DP 設定檔（高音質播放），再回來選它。」平台看 WebView 的 user agent（`lib/shortcuts.ts` 的 `platformOf`）。
+- 即時口譯要用的麥克風是免持麥克風時，說明行與提醒列（每支麥克風每次執行一次）顯示「用藍牙耳機的麥克風會讓耳機變成通話音質，建議改用內建或有線麥克風。」
+- 設定還沒載入時不提醒（不知道使用者選的是哪個裝置）。每個裝置的提醒各自一則（不會互相取代）；該裝置不再被使用（改選別的來源、系統預設改了、換到另一個模式）時撤下。
 
 **使用者可以自己做的**：
 
@@ -197,5 +204,5 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 
 ## 驗證
 
-- 單元測試（`tests/test_capture*.py`）：免持端點的名稱／id 判斷、同一副耳機比對與預設 loopback 換成立體聲端點（`test_capture_hands_free.py`、各後端的 `HandsFreeTest`）、重採樣頻率響應（1 kHz 保留、10 kHz 衰減 > 40 dB）、切塊不變性、降混音、緩衝丟棄與錯誤傳遞、`ArraySource`／`FileSource`、裝置清單對應與錯誤路徑（以假的 PyAudioWPatch／soundcard／ScreenCaptureKit 物件）。不開啟任何真實裝置。
+- 單元測試（`tests/test_capture*.py`）：免持端點的名稱／id 判斷、同一副耳機比對與 `stereo_device_id`（`test_capture_hands_free.py`、各後端的 `HandsFreeTest`）、重採樣頻率響應（1 kHz 保留、10 kHz 衰減 > 40 dB）、切塊不變性、降混音、緩衝丟棄與錯誤傳遞、`ArraySource`／`FileSource`、裝置清單對應與錯誤路徑（以假的 PyAudioWPatch／soundcard／ScreenCaptureKit 物件）。不開啟任何真實裝置。
 - 手動檢查：`experiments/capture_check/check_capture.py`（互動選單）列出裝置、錄 N 秒、顯示音量並存 WAV。
