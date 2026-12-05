@@ -25,6 +25,7 @@ from kikitori.capture.errors import (
     DeviceNotFoundError,
     MicrophonePermissionError,
 )
+from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternatives
 from kikitori.capture.resample import MAX_CHANNELS
 from kikitori.capture.threaded import (
     JOIN_TIMEOUT,
@@ -132,23 +133,41 @@ def _all_microphones(sc: ModuleType, platform: str) -> list[Any]:
         raise map_error(exc) from exc
 
 
+def _endpoints(mics: list[Any], platform: str) -> list[Endpoint]:
+    # Linux 的原生 id 是 PulseAudio／PipeWire 的名稱，帶藍牙 profile 與位址；macOS 的是
+    # CoreAudio 的數字 id，沒有可判斷的資訊，只看名稱。
+    return [
+        Endpoint(str(m.name), _kind_of(m), str(m.id) if platform == "linux" else "")
+        for m in mics
+    ]
+
+
 def list_devices(sc: ModuleType, platform: str) -> list[DeviceInfo]:
-    """列出 soundcard 看得到的 loopback（monitor）與麥克風裝置。"""
+    """列出 soundcard 看得到的 loopback（monitor）與麥克風裝置。
+
+    預設 monitor 是藍牙免持 profile 時也不換掉（聲音就播在那個 sink），只以 `hands_free`／
+    `stereo_device_id` 讓介面請使用者切回 A2DP。
+    """
     mics = _all_microphones(sc, platform)
+    endpoints = _endpoints(mics, platform)
+    flags = hands_free_flags(endpoints)
+    stereo = stereo_alternatives(endpoints, flags)
     defaults: dict[DeviceKind, str | None] = {
         "loopback": _default_loopback_id(sc, platform),
         "microphone": _default_microphone_id(sc),
     }
+    ids = [make_device_id(_kind_of(m), str(m.id)) for m in mics]
     devices = []
-    for mic in mics:
+    for mic, device_id, flag, alt in zip(mics, ids, flags, stereo, strict=True):
         kind = _kind_of(mic)
-        native_id = str(mic.id)
         devices.append(
             DeviceInfo(
-                id=make_device_id(kind, native_id),
+                id=device_id,
                 name=str(mic.name),
                 kind=kind,
-                is_default=native_id == defaults[kind],
+                is_default=str(mic.id) == defaults[kind],
+                hands_free=flag,
+                stereo_device_id=None if alt is None else ids[alt],
             )
         )
     return devices

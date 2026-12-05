@@ -539,6 +539,12 @@ export function parseDevices(v: unknown): DeviceInfo[] {
       name: str(o, "name", ip, 512),
       kind: oneOf(o, "kind", ip, ["loopback", "microphone"] as const),
       is_default: bool(o, "is_default", ip),
+      // Engines before the hands-free check send no such field: nothing is flagged.
+      hands_free: boolOr(o, "hands_free", ip, false),
+      stereo_device_id:
+        o.stereo_device_id === undefined || o.stereo_device_id === null
+          ? null
+          : str(o, "stereo_device_id", ip, 512),
     };
   });
 }

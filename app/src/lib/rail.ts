@@ -12,6 +12,7 @@
 import { languageName, t } from "./i18n";
 import { AUTO_LANGUAGE } from "./languages";
 import { computeRole, formatHostPort, type ComputeSettings } from "./remote";
+import type { Platform } from "./shortcuts";
 import type { DeviceInfo, Mode, Settings } from "./types";
 
 /** The part of the settings the language line reads. */
@@ -85,32 +86,128 @@ export function sessionInfoPreview(text: string, max = SESSION_INFO_PREVIEW_CHAR
   return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : oneLine;
 }
 
+export interface DeviceMenuOption {
+  readonly id: string;
+  readonly label: string;
+}
+
 export interface DeviceMenuView {
   /** The default entry's text: the default device's own name, so the narrow menu shows the name (X-13). */
   readonly defaultLabel: string;
+  /** The devices of the mode after the default entry, hands-free endpoints carrying their warning. */
+  readonly options: readonly DeviceMenuOption[];
   /** The line under the menu: 「使用系統預設的裝置」 when the default is chosen, then what the source is for. */
   readonly hint: string;
+}
+
+/** PyAudioWPatch's suffix on loopback names: not part of the name the system's sound settings show. */
+const LOOPBACK_SUFFIX = /\s*\[loopback\]\s*$/i;
+
+/** A hands-free endpoint's stereo counterpart, by the name the system's sound settings show; null when there is none. */
+function stereoName(devices: readonly DeviceInfo[], d: DeviceInfo): string | null {
+  const stereo = d.stereo_device_id === null ? undefined : devices.find((x) => x.id === d.stereo_device_id);
+  return stereo ? stereo.name.replace(LOOPBACK_SUFFIX, "") : null;
+}
+
+/**
+ * The menu text of a device: a hands-free endpoint says what it does to the
+ * headset (「（會讓藍牙耳機變成通話音質）」) and, when the headset has one, which
+ * endpoint to choose instead, by its real name (Windows 11 has no 「Stereo」 in it).
+ */
+function deviceLabel(devices: readonly DeviceInfo[], d: DeviceInfo): string {
+  if (!d.hands_free) return d.name;
+  const stereo = stereoName(devices, d);
+  const note = stereo === null ? t("device.handsFree.tag") : t("device.handsFree.tagWithStereo", { stereoName: stereo });
+  return t("common.parenthetical", { text: d.name, note });
+}
+
+/** The device the session would open: the chosen one, or the default when none is chosen or it is gone. */
+function effectiveDevice(list: readonly DeviceInfo[], selected: string | null | undefined): DeviceInfo | undefined {
+  return (selected ? list.find((d) => d.id === selected) : undefined) ?? list.find((d) => d.is_default);
+}
+
+/**
+ * What to do about a hands-free device in use. A microphone: use another one
+ * (a Bluetooth microphone only works in call quality). An output: the engine
+ * records the default as it is (when the default output is the hands-free
+ * endpoint the video plays there too, so recording the stereo one would hear
+ * nothing), so the fix is the system's own output setting: Windows names the
+ * stereo endpoint when the headset has one; Linux switches the headset to
+ * A2DP (there the hands-free and stereo sinks rarely exist side by side).
+ * macOS records system audio through ScreenCaptureKit, which no hands-free
+ * endpoint is ever part of; it shares the Linux wording just in case.
+ * `chosen`: the endpoint was picked in the menu. When it is not also the
+ * default (the video plays on the default, not on it) choosing the stereo
+ * endpoint in the same menu is the whole fix, so that is all it asks.
+ */
+export function handsFreeAdvice(
+  devices: readonly DeviceInfo[],
+  device: DeviceInfo,
+  platform: Platform,
+  chosen = false,
+): string {
+  if (device.kind === "microphone") return t("device.handsFree.micHint");
+  const stereo = stereoName(devices, device);
+  if (chosen && !device.is_default && stereo !== null) {
+    return t("device.handsFree.outputChosen", { stereoName: stereo });
+  }
+  if (platform !== "windows") return t("device.handsFree.outputOther");
+  return stereo === null
+    ? t("device.handsFree.outputWindowsUnnamed")
+    : t("device.handsFree.outputWindows", { stereoName: stereo });
 }
 
 /**
  * The sound source menu's default entry and the hint under it. The 「預設：」
  * prefix moved out of the option into the hint: with it the 171 px menu cut
- * off the device name itself.
+ * off the device name itself. A hands-free device in use replaces what the
+ * source is for with what to do about it (`handsFreeAdvice`).
  */
 export function deviceMenuView(
   mode: Mode,
   devices: readonly DeviceInfo[],
   selected: string | null | undefined,
+  platform: Platform,
 ): DeviceMenuView {
   const kind = mode === "media" ? "loopback" : "microphone";
   const list = devices.filter((d) => d.kind === kind);
   const fallback = list.find((d) => d.is_default);
   const known = !!selected && list.some((d) => d.id === selected);
-  const purpose = t(mode === "media" ? "device.hint.media" : "device.hint.interpret");
+  const inUse = effectiveDevice(list, selected);
+  const purpose = inUse?.hands_free
+    ? handsFreeAdvice(devices, inUse, platform, known && inUse.id === selected)
+    : t(mode === "media" ? "device.hint.media" : "device.hint.interpret");
   let hint = purpose;
   if (selected && !known) hint = t("device.hint.missing");
   else if (!selected) hint = t("device.hint.usingDefault", { purpose });
-  return { defaultLabel: fallback ? fallback.name : t("device.systemDefault"), hint };
+  return {
+    defaultLabel: fallback ? deviceLabel(devices, fallback) : t("device.systemDefault"),
+    options: list.map((d) => ({ id: d.id, label: deviceLabel(devices, d) })),
+    hint,
+  };
+}
+
+/**
+ * The hands-free device the mode would use (the output in video translation,
+ * the microphone in live interpreting), when it has not been pointed out yet
+ * (`reminded`): the main window tells once what to do about it. Null for
+ * other devices, for one already reminded of, and while the settings are not
+ * loaded (`selected` undefined): the default may not be the one chosen, and a
+ * wrong reminder would use up the one for that device.
+ */
+export function pendingHandsFreeReminder(
+  mode: Mode,
+  devices: readonly DeviceInfo[],
+  selected: string | null | undefined,
+  reminded: ReadonlySet<string>,
+): string | null {
+  if (selected === undefined) return null;
+  const kind = mode === "media" ? "loopback" : "microphone";
+  const device = effectiveDevice(
+    devices.filter((d) => d.kind === kind),
+    selected,
+  );
+  return device?.hands_free && !reminded.has(device.id) ? device.id : null;
 }
 
 /** What the rail's scrolling middle hides: something above the top edge, below the bottom edge, or both. */

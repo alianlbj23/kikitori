@@ -18,6 +18,7 @@ import {
   failureNotice,
   fileName,
   gpuReminderNotice,
+  handsFreeNoticeKey,
   offerNotice,
   savedFileNotice,
   sessionErrorNotice,
@@ -68,6 +69,14 @@ const idle = { page: "transcript", running: false };
 const ids = (list: readonly Notice[]): string[] => list.map((n) => n.id);
 
 afterEach(() => setLocale("zh-TW"));
+
+describe("handsFreeNoticeKey", () => {
+  it("gives each device its own notice, so one reminder never replaces another", () => {
+    expect(handsFreeNoticeKey("wasapi:microphone:a")).not.toBe(handsFreeNoticeKey("wasapi:loopback:a"));
+    expect(handsFreeNoticeKey("x")).toBe(handsFreeNoticeKey("x"));
+    expect(handsFreeNoticeKey("x").startsWith(NOTICE_KEYS.handsFree)).toBe(true);
+  });
+});
 
 describe("the notice bar keeps what matters", () => {
   it("never pushes out an error, however many confirmations follow", () => {
