@@ -296,6 +296,9 @@ class _AsrGroup:
         """載入失敗時的 `(code, detail)`：等著的每一場都收到同一個 `status error`。"""
         self.cancelled = threading.Event()
         """載入中所有等著的 session 都停止了：ASR 載入完不預熱（載入本身不能中斷）。"""
+        self.retired = False
+        """這組已經決定收掉（失敗、被放棄或最後一場離開）；受 `RemoteServer._lock` 保護，
+        確保只收一次。"""
 
 
 @dataclass(frozen=True)
@@ -394,6 +397,8 @@ class RemoteServer:
         self._gpu_held = False
         self._group: _AsrGroup | None = None
         """目前的共用辨識模型（載入中或已載入）；最後一場離開後清掉。"""
+        self._closing_groups = 0
+        """已經收掉、但模型還沒關完的組數：關完之前不歸還 GPU 使用權（模型還在顯示卡上）。"""
         self._closing = False
 
     @property
@@ -650,9 +655,19 @@ class RemoteServer:
             self._changed()
 
     def _release_if_idle(self) -> None:
-        """沒有任何連線、也沒有等待續接的 session 時歸還 GPU 使用權。"""
+        """沒有連線、等待續接的 session、也沒有共用模型（載入中或還沒關完）時歸還 GPU 使用權。
+
+        共用模型的載入不能中斷：所有場次都走了、模型還在載入或關閉中就歸還的話，這台自己的
+        字幕會在同一張卡上同時載入另一份。
+        """
         with self._lock:
-            if not self._gpu_held or self._conns or self._sessions:
+            if (
+                not self._gpu_held
+                or self._conns
+                or self._sessions
+                or self._group is not None
+                or self._closing_groups
+            ):
                 return
             self._gpu_held = False
         self._release_gpu()
@@ -708,8 +723,12 @@ class RemoteServer:
                     continue
                 parsed = rp.parse_client(message)
                 if isinstance(parsed, rp.SessionStart):
-                    if session is not None and not session.ended.is_set():
-                        raise rp.ProtocolViolation("a session is already running")
+                    if session is not None:
+                        if not session.ended.is_set():
+                            raise rp.ProtocolViolation("a session is already running")
+                        # 上一場自己結束了（pipeline 回 idle）：先放掉它的元件與共用模型的
+                        # 名額，否則最後一台離開時模型也不會關閉
+                        self._end_session(session)
                     session = self._start_session(link, spki, parsed)
                 elif isinstance(parsed, rp.SessionResume):
                     if session is not None:
@@ -1036,12 +1055,18 @@ class RemoteServer:
                     other.overlapped = True
         session.attach(link)
         link.send(rp.session_started(session.id))
-        threading.Thread(
-            target=self._load,
-            args=(session, settings),
-            name=f"remote-session-{session.id}",
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=self._load,
+                args=(session, settings),
+                name=f"remote-session-{session.id}",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            # 開不了執行緒：這場不留在 `_sessions`，否則 GPU 使用權永遠不會歸還
+            logger.exception("cannot start remote session %d", session.id)
+            self._end_session(session)
+            raise
         self._changed()  # 這台的畫面立刻顯示「正在替〇〇處理」
         return session
 
@@ -1083,7 +1108,12 @@ class RemoteServer:
 
     def _expire(self, session: _Session) -> None:
         with self._lock:
-            if self._sessions.get(session.owner) is not session or session.attached:
+            if (
+                self._sessions.get(session.owner) is not session
+                or session.attached
+                # `_resume` 已在鎖內取消這個計時器、正要在鎖外接上連線：不能結束它
+                or session.retain is None
+            ):
                 return
             # 在同一把鎖內摘掉：之後到的 session.resume 一定看到「沒有可接回的 session」，
             # 不會剛接上就被結束（審查第 9 點）
@@ -1141,11 +1171,31 @@ class RemoteServer:
             if not group.ready.is_set():
                 group.cancelled.set()
                 return
-            shared, group.shared = group.shared, None
-            if self._group is group:
-                self._group = None
+            retired, shared = self._retire_group(group)
+        if retired:
+            self._finish_retire(shared)
+
+    def _retire_group(self, group: _AsrGroup) -> tuple[bool, SharedAsr | None]:
+        """收掉這組（呼叫端持有 `_lock`）：回傳（這次是否真的收掉, 要關閉的模型）。
+
+        關閉在鎖外做（`_finish_retire`）；`_closing_groups` 讓關完之前不歸還 GPU 使用權。
+        """
+        if group.retired:
+            return False, None
+        group.retired = True
+        shared, group.shared = group.shared, None
+        if self._group is group:
+            self._group = None
+        self._closing_groups += 1
+        return True, shared
+
+    def _finish_retire(self, shared: SharedAsr | None) -> None:
+        """關閉收掉的那組模型，再看 GPU 使用權能不能歸還。"""
         if shared is not None:
             self._close_shared(shared)
+        with self._lock:
+            self._closing_groups -= 1
+        self._release_if_idle()
 
     @staticmethod
     def _close_shared(shared: SharedAsr) -> None:
@@ -1179,17 +1229,16 @@ class RemoteServer:
             logger.exception("loading the shared ASR models failed")
             error = ("load_error", f"{type(exc).__name__}: {exc}")
         abandoned: SharedAsr | None = None
+        retired = False
         with self._lock:
             group.shared = shared
             group.error = error
             if error is not None or not group.users:
                 # 失敗、或載入中每一場都停了：下一場重新載入
-                abandoned, group.shared = group.shared, None
-                if self._group is group:
-                    self._group = None
+                retired, abandoned = self._retire_group(group)
             group.ready.set()
-        if abandoned is not None:
-            self._close_shared(abandoned)
+        if retired:
+            self._finish_retire(abandoned)
 
     def _wait_group(self, session: _Session, group: _AsrGroup) -> bool:
         """等共用模型載入結束；這場先被停止時回 False（它離開那組由 `_end_session` 處理）。"""

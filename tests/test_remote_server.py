@@ -1240,6 +1240,43 @@ class ManyComputersTest(SessionHelpers):
         self.assertEqual(self.components.builds, 1)
         self.stop(second)
 
+    def test_the_gpu_stays_taken_until_an_abandoned_load_is_closed(self) -> None:
+        # 載入中唯一的一場停止、連線也斷了：載入本身不能中斷，模型還在顯示卡上載入，
+        # 這時歸還 GPU 使用權會讓這台自己的字幕同時載入另一份（審查：_release_if_idle）
+        release = threading.Event()
+        self.components.gate = release
+        self.addCleanup(release.set)
+        ws = self.connect(self.client_id)
+        self.addCleanup(ws.close)
+        self.hello(ws)
+        ws.send(rp.client_session_start("media", Settings()))
+        self.assertTrue(self.components.loading.wait(WAIT))
+        ws.send(json.dumps({"type": "session.stop"}))
+        self.wait_state(ws, "idle")
+        ws.close()
+        threading.Event().wait(0.5)
+        self.assertTrue(self.gate.held)
+        release.set()
+        self.assertTrue(self.wait_gpu_released())
+        self.assertEqual(self.components.shared[0].closed, 1)
+
+    def test_a_new_session_after_one_ended_by_itself_releases_the_old_one(
+        self,
+    ) -> None:
+        # 上一場自己結束（音訊送完、pipeline 回 idle）後同一條連線再開一場：舊的那場的元件與
+        # 共用模型的名額要先放掉，否則最後一台離開時模型也不會關閉
+        audio = _speech_track()
+        ws = self.start(self.client_id)
+        self.feed(ws, audio)
+        self.finals_until_idle(ws)
+        shared = self.components.shared[0]
+        ws.send(rp.client_session_start("media", Settings()))  # type: ignore[arg-type]
+        self.wait_state(ws, "running")
+        self.stop(ws)
+        ws.close()
+        self.assertTrue(self.wait_gpu_released())
+        self.assertEqual(shared.closed, 1)
+
     def test_a_failed_load_reaches_every_waiting_session(self) -> None:
         release = threading.Event()
         self.components.gate = release
