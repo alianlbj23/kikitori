@@ -622,10 +622,39 @@ pub async fn remote_identity_reset(bridge: State<'_, EngineBridge>) -> CmdResult
         .await
 }
 
-/// Drops the computer currently using this compute host.
+/// 16 bytes of a fingerprint as at most 8 groups of 4 hex digits plus spaces.
+const MAX_FINGERPRINT_GROUPS: usize = 8;
+
+/// `remote.disconnect` parameters: one computer by the fingerprint the UI
+/// shows (`server.peers[*].fingerprint`), or all of them when none is given.
+pub fn remote_disconnect_params(fingerprint: Option<&str>) -> Result<Value, RequestError> {
+    let Some(fingerprint) = fingerprint else {
+        return Ok(json!({}));
+    };
+    let groups: Vec<&str> = fingerprint.split(' ').collect();
+    let valid = groups.len() <= MAX_FINGERPRINT_GROUPS
+        && groups.iter().all(|g| {
+            g.len() == 4
+                && g.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+    if !valid {
+        return Err(invalid(
+            "fingerprint must be groups of 4 lowercase hex digits separated by spaces",
+        ));
+    }
+    Ok(json!({ "fingerprint": fingerprint }))
+}
+
+/// Drops one computer using this compute host (by `fingerprint`), or every
+/// computer when none is given (remote-compute.md "一對多").
 #[tauri::command]
-pub async fn remote_disconnect(bridge: State<'_, EngineBridge>) -> CmdResult<Value> {
-    bridge.request("remote.disconnect", json!({}), QUICK).await
+pub async fn remote_disconnect(
+    bridge: State<'_, EngineBridge>,
+    fingerprint: Option<String>,
+) -> CmdResult<Value> {
+    let params = remote_disconnect_params(fingerprint.as_deref())?;
+    bridge.request("remote.disconnect", params, QUICK).await
 }
 
 /// Lets a new computer pair with this compute host; progress arrives as
@@ -891,14 +920,40 @@ pub fn check_host_info(value: Value) -> Result<HostInfo, String> {
     Ok(host)
 }
 
-/// `remote.host_info` result as the UI receives it: `{host}` with a checked
-/// `HostInfo`, or `host: null` when the compute host sent none or a malformed
-/// one. A bad report only loses the capacity labels, so it is not an error.
-pub fn host_info_result(result: Value) -> Value {
-    let host = match result {
-        Value::Object(mut o) => o.remove("host").unwrap_or(Value::Null),
-        _ => Value::Null,
-    };
+/// `welcome.serving` as `remote.host_info` passes it on: how many computers
+/// the compute host serves (remote-compute.md "一對多").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServingCounts {
+    pub computers: u8,
+    pub others: u8,
+    pub max: u8,
+}
+
+/// `compute.max_clients` is 1–8.
+const MAX_SERVING_COMPUTERS: u8 = 8;
+
+/// The ranges of `serving` (the engine's `parse_serving` and the UI's
+/// `parseServingCounts`): `0 ≤ others ≤ computers ≤ 8` and `1 ≤ max ≤ 8`.
+/// `computers` may exceed `max` for a while: lowering the limit does not drop
+/// computers already connected.
+pub fn check_serving(value: Value) -> Result<ServingCounts, String> {
+    let counts: ServingCounts = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    if counts.computers > MAX_SERVING_COMPUTERS
+        || counts.others > counts.computers
+        || !(1..=MAX_SERVING_COMPUTERS).contains(&counts.max)
+    {
+        return Err("serving counts are out of range".into());
+    }
+    Ok(counts)
+}
+
+/// `{host}` as the UI receives it (`remote.host_set_models`, and the `host` of
+/// `remote.host_info`): a checked `HostInfo`, or `host: null` when the compute
+/// host sent none or a malformed one. A bad report only loses the capacity
+/// labels, so it is not an error.
+pub fn host_result(result: &Value) -> Value {
+    let host = result.get("host").cloned().unwrap_or(Value::Null);
     if host.is_null() {
         return json!({ "host": null });
     }
@@ -909,6 +964,26 @@ pub fn host_info_result(result: Value) -> Value {
             json!({ "host": null })
         }
     }
+}
+
+/// `remote.host_info` result as the UI receives it: `{host, serving}`, each
+/// checked, or null when the compute host sent none (older versions) or a
+/// malformed one: a bad `serving` only loses the "N other computers" line.
+pub fn host_info_result(result: Value) -> Value {
+    let mut out = host_result(&result);
+    let serving = result.get("serving").cloned().unwrap_or(Value::Null);
+    out["serving"] = if serving.is_null() {
+        Value::Null
+    } else {
+        match check_serving(serving) {
+            Ok(counts) => json!(counts),
+            Err(e) => {
+                log::warn!("ignoring how many computers the compute host serves: {e}");
+                Value::Null
+            }
+        }
+    };
+    out
 }
 
 /// What the configured compute host can run, asked with one probe connection
@@ -995,7 +1070,7 @@ pub async fn remote_host_set_models(
     let result = bridge
         .request("remote.host_set_models", params, REMOTE_SOCKETS)
         .await?;
-    Ok(host_info_result(result))
+    Ok(host_result(&result))
 }
 
 /// Starts a model download on the compute host; progress arrives as
@@ -2023,6 +2098,70 @@ mod tests {
         }
     }
 
+    #[test]
+    fn remote_disconnect_params_name_one_computer_or_all() {
+        assert_eq!(remote_disconnect_params(None).unwrap(), json!({}));
+        let fp = "05aa 3f39 4a53 9a23 62d9 a1e4 cd57 cba2";
+        assert_eq!(
+            remote_disconnect_params(Some(fp)).unwrap(),
+            json!({ "fingerprint": fp })
+        );
+        assert_eq!(
+            remote_disconnect_params(Some("05aa")).unwrap(),
+            json!({ "fingerprint": "05aa" })
+        );
+        for bad in [
+            "",
+            "05AA 3f39",
+            "05aa-3f39",
+            "05aa  3f39",
+            " 05aa",
+            "05a",
+            "zzzz",
+            "<img src=x>",
+            "05aa 3f39 4a53 9a23 62d9 a1e4 cd57 cba2 0000",
+        ] {
+            assert!(
+                is_invalid_input(remote_disconnect_params(Some(bad))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_info_result_carries_checked_serving_counts() {
+        let counts = json!({"computers": 2, "others": 1, "max": 4});
+        let out = host_info_result(json!({ "host": null, "serving": counts }));
+        assert_eq!(out, json!({"host": null, "serving": counts}));
+        // Lowering the limit keeps the computers already connected.
+        let over = json!({"computers": 3, "others": 3, "max": 1});
+        assert_eq!(
+            host_info_result(json!({ "serving": over }))["serving"],
+            over
+        );
+        // An older compute host sends none.
+        assert_eq!(
+            host_info_result(json!({ "host": null })),
+            json!({"host": null, "serving": null})
+        );
+        for bad in [
+            json!({"computers": 2, "others": 3, "max": 4}),
+            json!({"computers": 9, "others": 0, "max": 8}),
+            json!({"computers": 1, "others": 0, "max": 0}),
+            json!({"computers": 1, "others": 0, "max": 9}),
+            json!({"computers": -1, "others": 0, "max": 4}),
+            json!({"computers": 1, "others": 0}),
+            json!({"computers": 1, "others": 0, "max": 4, "names": ["x"]}),
+            json!("2"),
+        ] {
+            assert_eq!(
+                host_info_result(json!({ "serving": bad }))["serving"],
+                Value::Null,
+                "{bad}"
+            );
+        }
+    }
+
     fn host_info_example() -> Value {
         json!({
             "gpu": {"name": "NVIDIA GeForce GTX 1080 Ti", "vram_total_mb": 11264},
@@ -2041,7 +2180,7 @@ mod tests {
 
     #[test]
     fn host_info_result_keeps_a_valid_report() {
-        let out = host_info_result(json!({ "host": host_info_example() }));
+        let out = host_result(&json!({ "host": host_info_example() }));
         let host = &out["host"];
         assert_eq!(host["gpu"]["name"], json!("NVIDIA GeForce GTX 1080 Ti"));
         assert_eq!(host["device"], json!("cuda"));
@@ -2061,19 +2200,19 @@ mod tests {
         cpu["recommended"] = Value::Null;
         cpu["translation_model"] = Value::Null;
         cpu["models"] = json!([]);
-        let out = host_info_result(json!({ "host": cpu }));
+        let out = host_result(&json!({ "host": cpu }));
         assert!(out["host"]["gpu"].is_null() && out["host"]["recommended"].is_null());
         assert_eq!(out["host"]["device"], json!("cpu"));
 
         // The compute host could not measure its hardware: fit is unknown, the report stays.
         let mut unknown = host_info_example();
         unknown["models"][0]["fit"] = Value::Null;
-        let out = host_info_result(json!({ "host": unknown }));
+        let out = host_result(&json!({ "host": unknown }));
         assert!(out["host"]["models"][0]["fit"].is_null());
         assert_eq!(out["host"]["models"][1]["fit"], json!("tight"));
 
         for none in [json!({"host": null}), json!({}), json!(null), json!("host")] {
-            assert_eq!(host_info_result(none), json!({"host": null}));
+            assert_eq!(host_result(&none), json!({"host": null}));
         }
     }
 
@@ -2099,7 +2238,7 @@ mod tests {
             let mut host = host_info_example();
             *host.pointer_mut(pointer).unwrap() = bad.clone();
             assert_eq!(
-                host_info_result(json!({ "host": host })),
+                host_result(&json!({ "host": host })),
                 json!({"host": null}),
                 "{pointer} = {bad}"
             );
@@ -2110,14 +2249,11 @@ mod tests {
                 .map(|i| json!({"id": format!("m{i}"), "downloaded": true, "need_mb": 1, "fit": "ok"}))
                 .collect(),
         );
-        assert_eq!(
-            host_info_result(json!({ "host": many })),
-            json!({"host": null})
-        );
+        assert_eq!(host_result(&json!({ "host": many })), json!({"host": null}));
         let mut missing = host_info_example();
         missing.as_object_mut().unwrap().remove("current");
         assert_eq!(
-            host_info_result(json!({ "host": missing })),
+            host_result(&json!({ "host": missing })),
             json!({"host": null})
         );
     }
@@ -2127,7 +2263,7 @@ mod tests {
         let mut host = host_info_example();
         host["current"]["translation"] = json!({"fast": "qwen3.5:4b", "final": "qwen3.5:9b"});
         host["translation_models"] = json!(["qwen3.5:4b", "qwen3.5:9b"]);
-        let out = host_info_result(json!({ "host": host }));
+        let out = host_result(&json!({ "host": host }));
         assert_eq!(
             out["host"]["current"]["translation"]["final"],
             json!("qwen3.5:9b")
@@ -2135,7 +2271,7 @@ mod tests {
         assert_eq!(out["host"]["translation_models"][1], json!("qwen3.5:9b"));
 
         // An older compute host: both absent, forwarded as null.
-        let out = host_info_result(json!({ "host": host_info_example() }));
+        let out = host_result(&json!({ "host": host_info_example() }));
         assert!(out["host"]["current"]["translation"].is_null());
         assert!(out["host"]["translation_models"].is_null());
 
@@ -2143,7 +2279,7 @@ mod tests {
         let mut unset = host_info_example();
         unset["current"]["translation"] = json!({"fast": "", "final": ""});
         unset["translation_models"] = Value::Null;
-        assert!(!host_info_result(json!({ "host": unset }))["host"].is_null());
+        assert!(!host_result(&json!({ "host": unset }))["host"].is_null());
     }
 
     #[test]
@@ -2155,7 +2291,7 @@ mod tests {
             host
         };
         let check = |host: Value| {
-            let out = host_info_result(json!({ "host": host }))["host"].clone();
+            let out = host_result(&json!({ "host": host }))["host"].clone();
             // The recognition part is always kept.
             assert_eq!(out["models"][0]["id"], json!("large-v3"));
             assert_eq!(out["current"]["final"], json!("large-v3"));
