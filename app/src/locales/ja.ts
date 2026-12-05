@@ -794,6 +794,9 @@ export const ja: Messages = {
   "compute.serve": "ほかのパソコンの処理を引き受ける",
   "compute.hintServeWaiting": "ほかのパソコンからの接続を待っています",
   "compute.hintServeBusy": "{name} の処理を担当中",
+  "compute.hintServeMany": {
+    other: "{count} 台のパソコンの処理を担当中",
+  },
   "compute.hintServeReconnect": "{name} との接続が切れました。再接続を待っています",
   "compute.hintServeError": "ほかのパソコンが接続できません：{error}",
   "compute.hintServeOff": "ほかのパソコンを受け入れる準備をしています",
@@ -809,7 +812,7 @@ export const ja: Messages = {
   "status.code.remote_not_configured": "処理ホスト（認識を手伝ってくれるパソコン）が設定されていません。設定ページの「このパソコンの処理を別のパソコンに任せる」でアドレスを入力し、ペアリングしてください。",
   "status.code.remote_unreachable": "処理ホストに接続できません。アドレスとポート、処理ホストで「ほかのパソコンからの接続を受け付ける」がオンになっているかを確認してください。",
   "status.code.remote_not_paired": "このパソコンは処理ホストとペアリングされていないか、処理ホスト側で削除されています。もう一度ペアリングしてください。",
-  "status.code.remote_busy": "処理ホストはほかのパソコンの処理中か、ホスト自身で使用中です。しばらくしてからお試しください。",
+  "status.code.remote_busy": "処理ホスト自身で字幕を実行中か、同時に接続できるパソコンが上限に達しています。しばらくしてからお試しください。",
   "status.code.remote_incompatible": "処理ホストの kikitori のバージョンがこのパソコンと互換性がありません。両方を同じバージョンに更新してください。",
   "status.code.remote_lost": "処理ホストとの接続が 30 秒以上切れたため、字幕を停止しました。",
   "status.code.remote_model_not_downloaded": "処理ホストに必要なモデルがありません。処理ホストでダウンロードしてから開始してください。",
@@ -861,6 +864,11 @@ export const ja: Messages = {
   "serve.peers": "ペアリング済みのパソコン",
   "serve.peersEmpty": "ペアリングしたパソコンはまだありません。",
   "serve.current": "接続中のパソコン",
+  "serve.maxClients": "同時に接続できるパソコンの上限",
+  "serve.maxClientsHelp": "複数のパソコンがこのパソコンのグラフィックカードを共有します。台数が多いほど、各パソコンの字幕は遅くなります。上限を下げても接続中のパソコンは切断されず、新しい接続だけを受け付けなくなります。",
+  "serve.maxClientsOption": {
+    other: "{count} 台",
+  },
   "serve.currentNone": "接続中のパソコンはありません。",
   "serve.peerConnected": "{name}：接続中",
   "serve.peerWaiting": "{name}：接続が切れ、再接続を待っています",
@@ -875,6 +883,7 @@ export const ja: Messages = {
   "error.serveSet": "「このパソコンがほかのパソコンの処理を手伝う」を切り替えられませんでした",
   "error.identityReset": "このパソコンの身元を作り直せませんでした",
   "error.disconnect": "接続を切れませんでした",
+  "error.saveMaxClients": "同時に接続できるパソコンの上限を保存できません",
   "pair.titleClient": "処理ホストとペアリング",
   "pair.titleServer": "新しいパソコンとペアリング",
   "pair.connecting": "{host} に接続しています…",
@@ -925,6 +934,10 @@ export const ja: Messages = {
   "host.failed": "処理ホストの情報を取得できません：{reason}",
   "host.noInfo": "処理ホストが性能を報告しませんでした（古いバージョンかもしれません）。",
   "host.notAsked": "処理ホストはまだ確認していません。",
+  "host.othersUsing": {
+    other: "この処理ホストはいま、ほかに {count} 台のパソコンが使っています",
+  },
+  "host.othersBlockChange": "ほかのパソコンがこの処理ホストを使っているため、いまはモデルを変更できません",
   "host.refresh": "再読み込み",
   "host.model": "確定字幕の認識モデル",
   "host.optionMissing": "{model}（処理ホストにありません）",
@@ -978,6 +991,12 @@ export const ja: Messages = {
   "serve.headConnected": "{name} が接続中、まだ字幕は開始していません",
   "serve.headBusy": {
     other: "{name} の処理を担当中・{count} 文処理済み",
+  },
+  "serve.headMany": {
+    other: "{count} 台のパソコンの処理を担当中（最大 {max} 台）",
+  },
+  "serve.rowBusy": {
+    other: "{name}・{mode}・{count} 文処理済み・{time}",
   },
   "serve.headReconnect": "{name} との接続が切れました。再接続を待っています",
   "serve.headError": "ほかのパソコンが接続できません",

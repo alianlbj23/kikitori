@@ -662,6 +662,112 @@ class BuildComponentsAsrTest(unittest.TestCase):
         loaded[0].close.assert_called_once_with()
 
 
+class SharedAsrTest(unittest.TestCase):
+    """運算主機一對多（ADR 0008）：載入一組共用模型、每場用 `with_options()` 換語言。"""
+
+    def setUp(self) -> None:
+        patches = [
+            mock.patch("kikitori.asr.load_transcriber"),
+            mock.patch("kikitori.vad.SileroVad"),
+            mock.patch("kikitori.hardware.installed_runtime_dir", return_value=None),
+            mock.patch("kikitori.hardware.auto_cpu_threads", return_value=4),
+            mock.patch.object(factory, "_require_downloaded"),
+        ]
+        self.load, *_ = [p.start() for p in patches]
+        for p in patches:
+            self.addCleanup(p.stop)
+        self.load.side_effect = lambda *a, **k: mock.MagicMock(name="holder")
+        self.settings = Settings().merged(
+            {
+                "asr": {
+                    "fast_model": "small",
+                    "final_model": "large-v3-turbo",
+                    "device": "cuda",
+                },
+                # 遠端翻譯服務：不預熱、不保溫，這裡只看 ASR
+                "translation": {"base_url": "https://api.example.com/v1"},
+            }
+        )
+
+    def test_load_shared_loads_each_model_once_without_language_limits(self) -> None:
+        events: list[tuple[str, int, int]] = []
+        shared = factory.load_shared_asr(
+            self.settings, "media", progress=lambda *e: events.append(e)
+        )
+        self.assertEqual(self.load.call_count, 2)
+        for call in self.load.call_args_list:
+            # 持有者不限制語言：每場的語言由 with_options 決定
+            self.assertIsNone(call.kwargs["options"].candidate_languages)
+            self.assertIsNone(call.kwargs["options"].forced_language)
+        self.assertEqual(shared.models, ("small", "large-v3-turbo"))
+        self.assertEqual(sorted(e[0] for e in events), ["asr_fast", "asr_final"])
+
+    def test_sessions_share_the_holders_with_their_own_languages(self) -> None:
+        shared = factory.load_shared_asr(self.settings, "media")
+        ja = Settings().merged({"source_language": "ja"})
+        ko = Settings().merged({"source_language": "ko"})
+        first = factory.build_shared_session_components(shared, ja, "media")
+        second = factory.build_shared_session_components(shared, ko, "media")
+        # 不再載入任何模型
+        self.assertEqual(self.load.call_count, 2)
+        fast_calls = shared.fast.with_options.call_args_list
+        final_calls = shared.final.with_options.call_args_list
+        self.assertEqual([c.args[0].forced_language for c in fast_calls], ["ja", "ko"])
+        self.assertEqual([c.args[0].beam_size for c in fast_calls], [1, 1])
+        self.assertEqual([c.args[0].forced_language for c in final_calls], ["ja", "ko"])
+        self.assertTrue(all(c.args[0].beam_size > 1 for c in final_calls))
+        self.assertIs(first.fast_transcriber, shared.fast.with_options.return_value)
+        self.assertIsNot(first.voice_model, None)
+        self.assertIsNot(first.fast_translator, second.fast_translator)
+
+    def test_close_closes_both_holders(self) -> None:
+        shared = factory.load_shared_asr(self.settings, "media")
+        shared.close()
+        shared.fast.close.assert_called_once()
+        shared.final.close.assert_called_once()
+
+    def test_a_failed_session_build_closes_its_copies(self) -> None:
+        shared = factory.load_shared_asr(self.settings, "media")
+        shared.final.with_options.side_effect = ValueError("unsupported language")
+        with self.assertRaises(ValueError):
+            factory.build_shared_session_components(shared, Settings(), "media")
+        shared.fast.with_options.return_value.close.assert_called_once()
+        shared.fast.close.assert_not_called()
+
+    def test_build_session_rejects_something_else(self) -> None:
+        with self.assertRaises(TypeError):
+            factory.build_shared_session_components(
+                mock.MagicMock(), Settings(), "media"
+            )
+
+    def test_warm_up_happens_once_when_loading(self) -> None:
+        local = self.settings.merged(
+            {"translation": {"base_url": "http://127.0.0.1:11434/v1"}}
+        )
+        events: list[tuple[str, int, int]] = []
+        with (
+            mock.patch.object(factory, "warm_up_translation") as warm,
+            mock.patch.object(factory, "attach_keep_warm", side_effect=lambda c, *a: c),
+        ):
+            shared = factory.load_shared_asr(
+                local, "media", progress=lambda *e: events.append(e)
+            )
+            factory.build_shared_session_components(shared, local, "media")
+            factory.build_shared_session_components(shared, local, "media")
+        warm.assert_called_once_with(local, "media")
+        self.assertEqual(events[-1], ("translation", 3, 3))
+
+    def test_stopped_while_loading_skips_the_warm_up(self) -> None:
+        local = self.settings.merged(
+            {"translation": {"base_url": "http://127.0.0.1:11434/v1"}}
+        )
+        cancelled = threading.Event()
+        cancelled.set()
+        with mock.patch.object(factory, "warm_up_translation") as warm:
+            factory.load_shared_asr(local, "media", cancelled=cancelled)
+        warm.assert_not_called()
+
+
 class RequireDownloadedTest(unittest.TestCase):
     """並行載入前的快速檢查：錯誤與 `load_transcriber(download=False)` 相同。"""
 

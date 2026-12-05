@@ -217,7 +217,7 @@
             </div>
             <p class="tool-hint transcript-only" id="glossary-hint" role="status" data-i18n="transcript.addToGlossaryHelp" hidden></p>
           </header>
-          <!-- This computer as a compute host (docs/specs/compute-capacity.md 八, lib/serve.ts): who it works for, its
+          <!-- This computer as a compute host (docs/specs/compute-capacity.md 八, lib/serve.ts): the computers it works for, its
                load (same view as the rail's 運算負荷) and models. The other computer's subtitles are never shown. -->
           <section class="serve-panel" id="serve-panel" aria-labelledby="serve-panel-heading" data-tone="waiting" hidden>
             <h2 class="serve-panel-label" id="serve-panel-heading" data-i18n="serve.panelLabel"></h2>
@@ -226,6 +226,8 @@
               <p class="serve-title" id="serve-title"></p>
             </div>
             <p class="serve-detail" id="serve-detail" hidden></p>
+            <!-- One row per computer using this one (ADR 0008), each with its own 中斷連線. -->
+            <ul class="serve-peer-list" id="serve-peer-list" hidden></ul>
             <div class="serve-grid">
               <div class="load serve-load" id="serve-load" data-level="unknown" hidden>
                 <h3 class="rail-heading" data-i18n="serve.loadHeading"></h3>
@@ -985,6 +987,11 @@
                   <span data-i18n="serve.enable"></span>
                 </label>
                 <p class="field-help" id="serve-state" role="status" aria-live="polite"></p>
+              </div>
+              <div class="field">
+                <label for="f-serve-max-clients" data-i18n="serve.maxClients"></label>
+                <select id="f-serve-max-clients" aria-describedby="serve-max-clients-help"></select>
+                <p class="field-help" id="serve-max-clients-help" data-i18n="serve.maxClientsHelp"></p>
               </div>
               <div class="form-actions">
                 <button type="button" class="ghost" id="serve-pair-open" data-i18n="serve.pairOpen" aria-describedby="serve-pair-help"></button>

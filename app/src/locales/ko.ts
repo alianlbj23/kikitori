@@ -797,6 +797,9 @@ export const ko: Messages = {
   "compute.serve": "다른 컴퓨터 대신 처리",
   "compute.hintServeWaiting": "다른 컴퓨터의 연결을 기다리는 중",
   "compute.hintServeBusy": "{name}의 처리를 맡는 중",
+  "compute.hintServeMany": {
+    other: "컴퓨터 {count}대의 처리를 맡는 중",
+  },
   "compute.hintServeReconnect": "{name}와 연결이 끊겼습니다. 다시 연결되기를 기다리는 중",
   "compute.hintServeError": "다른 컴퓨터가 연결할 수 없습니다: {error}",
   "compute.hintServeOff": "다른 컴퓨터의 연결을 준비하는 중",
@@ -812,7 +815,7 @@ export const ko: Messages = {
   "status.code.remote_not_configured": "처리 호스트(인식을 대신 해 주는 컴퓨터)가 설정되지 않았습니다. 설정 페이지의 '이 컴퓨터의 처리를 다른 컴퓨터에 맡기기'에서 주소를 입력하고 페어링하세요.",
   "status.code.remote_unreachable": "처리 호스트에 연결할 수 없습니다. 주소와 포트, 처리 호스트에서 '다른 컴퓨터의 연결 허용'이 켜져 있는지 확인하세요.",
   "status.code.remote_not_paired": "이 컴퓨터가 처리 호스트와 페어링되지 않았거나 처리 호스트에서 삭제되었습니다. 다시 페어링하세요.",
-  "status.code.remote_busy": "처리 호스트가 다른 컴퓨터를 처리 중이거나 자체적으로 사용 중입니다. 잠시 후 다시 시도하세요.",
+  "status.code.remote_busy": "처리 호스트가 자체적으로 자막을 실행 중이거나, 동시에 연결된 컴퓨터 수가 한도에 도달했습니다. 잠시 후 다시 시도하세요.",
   "status.code.remote_incompatible": "처리 호스트의 kikitori 버전이 이 컴퓨터와 호환되지 않습니다. 두 컴퓨터를 같은 버전으로 업데이트하세요.",
   "status.code.remote_lost": "처리 호스트와의 연결이 30초 넘게 끊겨 자막을 중지했습니다.",
   "status.code.remote_model_not_downloaded": "처리 호스트에 필요한 모델이 없습니다. 처리 호스트에서 다운로드한 뒤 다시 시작하세요.",
@@ -864,6 +867,11 @@ export const ko: Messages = {
   "serve.peers": "페어링된 컴퓨터",
   "serve.peersEmpty": "페어링된 컴퓨터가 아직 없습니다.",
   "serve.current": "연결된 컴퓨터",
+  "serve.maxClients": "동시에 연결할 수 있는 컴퓨터 수",
+  "serve.maxClientsHelp": "여러 컴퓨터가 이 컴퓨터의 그래픽카드를 함께 씁니다. 동시에 많을수록 각 컴퓨터의 자막이 느려집니다. 낮춰도 이미 연결된 컴퓨터는 끊기지 않고, 새 연결만 받지 않습니다.",
+  "serve.maxClientsOption": {
+    other: "{count}대",
+  },
   "serve.currentNone": "연결된 컴퓨터가 없습니다.",
   "serve.peerConnected": "{name}: 연결됨",
   "serve.peerWaiting": "{name}: 연결이 끊겨 다시 연결을 기다리는 중",
@@ -878,6 +886,7 @@ export const ko: Messages = {
   "error.serveSet": "'이 컴퓨터가 다른 컴퓨터의 처리를 돕기'를 전환하지 못했습니다",
   "error.identityReset": "이 컴퓨터의 신원을 다시 만들 수 없습니다",
   "error.disconnect": "연결을 끊지 못했습니다",
+  "error.saveMaxClients": "동시에 연결할 수 있는 컴퓨터 수를 저장할 수 없습니다",
   "pair.titleClient": "처리 호스트와 페어링",
   "pair.titleServer": "새 컴퓨터 페어링",
   "pair.connecting": "{host}에 연결하는 중…",
@@ -928,6 +937,10 @@ export const ko: Messages = {
   "host.failed": "처리 호스트 정보를 가져올 수 없습니다: {reason}",
   "host.noInfo": "처리 호스트가 성능을 알려주지 않았습니다(이전 버전일 수 있음).",
   "host.notAsked": "아직 처리 호스트를 확인하지 않았습니다.",
+  "host.othersUsing": {
+    other: "이 처리 호스트를 지금 다른 컴퓨터 {count}대도 쓰고 있습니다",
+  },
+  "host.othersBlockChange": "다른 컴퓨터가 이 처리 호스트를 쓰고 있어서 지금은 모델을 바꿀 수 없습니다",
   "host.refresh": "새로 고침",
   "host.model": "최종 자막 인식 모델",
   "host.optionMissing": "{model}(처리 호스트에 없음)",
@@ -981,6 +994,12 @@ export const ko: Messages = {
   "serve.headConnected": "{name}이(가) 연결되었지만 아직 자막을 시작하지 않았습니다",
   "serve.headBusy": {
     other: "{name}의 처리를 맡는 중 · {count}문장 처리함",
+  },
+  "serve.headMany": {
+    other: "컴퓨터 {count}대의 처리를 맡는 중 (최대 {max}대)",
+  },
+  "serve.rowBusy": {
+    other: "{name} · {mode} · {count}문장 처리함 · {time}",
   },
   "serve.headReconnect": "{name}와 연결이 끊겼습니다. 다시 연결되기를 기다리는 중",
   "serve.headError": "다른 컴퓨터가 연결할 수 없습니다",

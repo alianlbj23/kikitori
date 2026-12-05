@@ -400,6 +400,7 @@ class ValidationTest(unittest.TestCase):
                 "server_enabled": False,
                 "listen_host": "",
                 "listen_port": 47100,
+                "max_clients": 4,
             },
         )
         data = s.to_dict()
@@ -453,6 +454,24 @@ class ValidationTest(unittest.TestCase):
                 with self.assertRaises(SettingsError) as ctx:
                     Settings.from_dict(_with("compute", {"listen_port": value}))
                 self.assertIn("compute.listen_port", str(ctx.exception))
+
+    def test_compute_max_clients(self) -> None:
+        # 運算主機一對多（ADR 0008）：同時幾台電腦，1–8、預設 4
+        for value in (1, 4, 8):
+            with self.subTest(value=value):
+                s = Settings.from_dict(_with("compute", {"max_clients": value}))
+                self.assertEqual(s.compute.max_clients, value)
+                self.assertEqual(Settings.from_dict(s.to_dict()), s)
+        # 舊設定檔沒有這個欄位：用預設值
+        self.assertEqual(
+            Settings.from_dict(_with("compute", {"port": 50000})).compute.max_clients,
+            4,
+        )
+        for value in (0, 9, -1, "4", True, 2.0, None):
+            with self.subTest(value=value):
+                with self.assertRaises(SettingsError) as ctx:
+                    Settings.from_dict(_with("compute", {"max_clients": value}))
+                self.assertIn("compute.max_clients", str(ctx.exception))
 
     def test_retired_remote_model_keys_are_ignored(self) -> None:
         # compute-capacity 七取代「四」：A 不再指定這場的模型。開發中版本寫過的這兩欄讀得進來、

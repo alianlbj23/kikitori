@@ -25,6 +25,7 @@ from kikitori.remote.client import (
     RemoteClientSession,
     RemoteError,
     _check_metrics,
+    probe_host,
     probe_host_info,
     set_host_models,
 )
@@ -115,7 +116,7 @@ class RemoteClientCase(unittest.TestCase):
             identity=self.server_id,
             trust=self.trust,
             settings=Settings,
-            build_components=fake_services().build_components,
+            components=fake_services().shared_components,
             acquire_gpu=self.gate.acquire,
             release_gpu=self.gate.release,
             host="127.0.0.1",
@@ -505,7 +506,21 @@ class ProbeTest(RemoteClientCase):
     def test_probe_returns_the_validated_host_info(self) -> None:
         self.assertEqual(self.probe(), HOST_INFO)
         self.assertFalse(self.gate.held)
-        self.assertIsNone(self.server.owner_spki())
+        self.assertEqual(self.server.peers(), [])
+
+    def test_probe_host_also_tells_how_many_computers_are_served(self) -> None:
+        options: dict[str, Any] = {
+            "identity": self.client_id,
+            "servers": self.servers,
+            "host": "127.0.0.1",
+            "port": self.server.port,
+            "app_version": "0.5.0",
+        }
+        probe = probe_host(**options)
+        self.assertEqual(probe.host, HOST_INFO)
+        # probe 不佔名額
+        self.assertEqual(probe.serving, {"computers": 0, "others": 0, "max": 4})
+        self.assertEqual(self.server.peers(), [])
 
     def test_probe_works_while_the_host_is_busy(self) -> None:
         self.assertTrue(self.gate.acquire())

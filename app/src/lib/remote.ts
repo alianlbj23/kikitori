@@ -19,7 +19,7 @@
 
 import { isDownloadErrorCode, type DownloadErrorCode } from "./download-error";
 import { describeStatusError } from "./format";
-import { t, type StringKey } from "./i18n";
+import { t, tp, type StringKey } from "./i18n";
 import { formatGb } from "./load";
 import { parseModelSpeed, type ModelSpeed } from "./perf";
 import type { EngineState, GpuUsage } from "./types";
@@ -43,6 +43,11 @@ export interface ComputeSettings {
   listen_host: string;
   /** This computer's listening port as a compute host (B); pairing uses the next port. */
   listen_port: number;
+  /**
+   * How many computers this compute host serves at once (B, ADR 0008); lowering it
+   * below the computers already connected only turns new ones away.
+   */
+  max_clients: number;
 }
 
 export const DEFAULT_COMPUTE_PORT = 47100;
@@ -54,6 +59,9 @@ export const LISTEN_PORT_RANGE: readonly [number, number] = [1024, 65534];
  */
 export const COMPUTE_PORT_RANGE: readonly [number, number] = LISTEN_PORT_RANGE;
 export const MAX_HOST_CHARS = 253;
+/** `compute.max_clients`: the engine's `COMPUTE_MAX_CLIENTS_RANGE` and default. */
+export const MAX_CLIENTS_RANGE: readonly [number, number] = [1, 8];
+export const DEFAULT_MAX_CLIENTS = 4;
 /** Same character set as the engine (`_COMPUTE_HOST`) and Rust: no scheme, path, spaces or credentials. */
 const HOST_PATTERN = /^[A-Za-z0-9.:-]+$/;
 /** IPv4 or IPv6 text; the exact form is the engine's to check (`ipaddress.ip_address`). */
@@ -66,6 +74,7 @@ export const DEFAULT_COMPUTE: ComputeSettings = {
   server_enabled: false,
   listen_host: "",
   listen_port: DEFAULT_COMPUTE_PORT,
+  max_clients: DEFAULT_MAX_CLIENTS,
 };
 
 /** The engine's ASR model id format (registry ids such as `large-v3-turbo`). */
@@ -87,6 +96,10 @@ export function isValidPort(port: unknown): port is number {
 
 export function isValidListenPort(port: unknown): port is number {
   return isValidPort(port) && port <= LISTEN_PORT_RANGE[1];
+}
+
+export function isValidMaxClients(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= MAX_CLIENTS_RANGE[0] && v <= MAX_CLIENTS_RANGE[1];
 }
 
 type Obj = Record<string, unknown>;
@@ -123,6 +136,10 @@ export function computeFromSettings(v: unknown, warn: (field: string) => void): 
   let listenPort = isValidListenPort(port) ? port : d.listen_port;
   if (isValidListenPort(o.listen_port)) listenPort = o.listen_port;
   else if (o.listen_port !== undefined) warn("compute.listen_port");
+  // An engine from before one-to-many (v0.5) has no `max_clients`: the default, not a warning.
+  let maxClients = d.max_clients;
+  if (isValidMaxClients(o.max_clients)) maxClients = o.max_clients;
+  else if (o.max_clients !== undefined) warn("compute.max_clients");
   return {
     mode,
     host,
@@ -130,6 +147,7 @@ export function computeFromSettings(v: unknown, warn: (field: string) => void): 
     server_enabled: serverEnabled,
     listen_host: listenHost,
     listen_port: listenPort,
+    max_clients: maxClients,
   };
 }
 
@@ -403,11 +421,15 @@ export interface TrustedEntry {
 
 export type PeerState = "connected" | "waiting_resume";
 
+/** A computer using this compute host: connected, or its session waiting for it to come back. */
 export interface ServerPeer {
   name: string;
   fingerprint: string;
   state: PeerState;
 }
+
+/** The engine's bound on the computers it reports (`compute.max_clients` is at most 8). */
+export const MAX_SERVING_PEERS = 8;
 
 export interface RemoteServerStatus {
   enabled: boolean;
@@ -415,7 +437,8 @@ export interface RemoteServerStatus {
   listen_host: string;
   port: number;
   error: string | null;
-  peer: ServerPeer | null;
+  /** Every computer using this one (ADR 0008); empty when none. */
+  peers: ServerPeer[];
 }
 
 export interface RemoteStatus {
@@ -458,11 +481,29 @@ export interface ServingMetrics {
   gpu: GpuUsage | null;
 }
 
-/** `serving` (B): what this compute host is doing (compute-capacity.md 八). */
-export interface ServingEvent {
-  peer: ServerPeer | null;
+/** One computer in a `serving` event, with its session (null before it starts one). */
+export interface ServingPeer extends ServerPeer {
   session: ServingSession | null;
+}
+
+/**
+ * `serving` (B): what this compute host is doing (compute-capacity.md 八, ADR 0008):
+ * every computer using it, the limit, and the whole host's load.
+ */
+export interface ServingEvent {
+  peers: ServingPeer[];
+  max_clients: number;
   metrics: ServingMetrics | null;
+}
+
+/**
+ * `welcome.serving` (A): how many computers the compute host serves, how many of
+ * them are others than this one, and its limit (remote-compute.md 一對多 4).
+ */
+export interface ServingCounts {
+  computers: number;
+  others: number;
+  max: number;
 }
 
 /** `host_changed` (B): another computer changed this compute host's models. */
@@ -474,7 +515,7 @@ export interface HostChangedEvent {
 
 export type RemoteEvent =
   | { kind: "pairing"; pairing: PairingState }
-  | { kind: "server"; listening: boolean; peer: ServerPeer | null; error: string | null }
+  | { kind: "server"; listening: boolean; peers: ServerPeer[]; error: string | null }
   | ({ kind: "host_download" } & HostDownloadProgress)
   | ({ kind: "host_changed" } & HostChangedEvent)
   | ({ kind: "serving" } & ServingEvent);
@@ -531,14 +572,60 @@ export function parseTrustedEntry(v: unknown, path: string): TrustedEntry {
   };
 }
 
-function parsePeer(v: unknown, path: string): ServerPeer | null {
-  if (v === null || v === undefined) return null;
+function parsePeer(v: unknown, path: string): ServerPeer {
   const o = obj(v, path);
   const state = o.state;
   if (state !== "connected" && state !== "waiting_resume") {
     throw new ValidationError(`${path}.state`, "expected connected or waiting_resume");
   }
   return { name: boundedStr(o, "name", path, MAX_NAME_CHARS), fingerprint: fingerprint(o, "fingerprint", path), state };
+}
+
+/** `peers` of `server` / `serving`: missing is none (as Rust's `serde(default)`), at most 8. */
+function peerList(o: Obj, path: string): unknown[] {
+  if (o.peers === undefined) return [];
+  const v = list(o, "peers", path);
+  if (v.length > MAX_SERVING_PEERS) throw new ValidationError(`${path}.peers`, `more than ${MAX_SERVING_PEERS} entries`);
+  return v;
+}
+
+function parsePeers(o: Obj, path: string): ServerPeer[] {
+  return peerList(o, path).map((e, i) => parsePeer(e, `${path}.peers[${i}]`));
+}
+
+function parseServingPeer(v: unknown, path: string): ServingPeer {
+  const o = obj(v, path);
+  return {
+    ...parsePeer(o, path),
+    session: o.session === null || o.session === undefined ? null : parseServingSession(o.session, `${path}.session`),
+  };
+}
+
+/**
+ * `welcome.serving` as `remote.host_info` passes it on, or null when absent or
+ * malformed (a v0.5 compute host sends none; a bad one must not fail the probe).
+ * `computers` may exceed `max`: lowering the limit does not disconnect anyone.
+ */
+export function parseServingCounts(v: unknown): ServingCounts | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== "object" || Array.isArray(v)) {
+    console.warn("remote_host_info: ignoring malformed serving counts", v);
+    return null;
+  }
+  // Unknown keys are dropped, not refused (as the engine and Rust): a newer compute host may say more.
+  const o = asObj(v);
+  const whole = (x: unknown, low: number): x is number =>
+    typeof x === "number" && Number.isInteger(x) && x >= low && x <= MAX_SERVING_PEERS;
+  if (
+    !whole(o.computers, 0) ||
+    !whole(o.others, 0) ||
+    !whole(o.max, 1) ||
+    o.others > o.computers
+  ) {
+    console.warn("remote_host_info: ignoring malformed serving counts", v);
+    return null;
+  }
+  return { computers: o.computers, others: o.others, max: o.max };
 }
 
 /** `PairingState` (or the body of a `pairing` event). */
@@ -594,7 +681,7 @@ export function parseRemoteStatus(v: unknown): RemoteStatus {
       listen_host: listenHost,
       port,
       error: optBoundedStr(s, "error", sp, MAX_ERROR_CHARS),
-      peer: parsePeer(s.peer, `${sp}.peer`),
+      peers: parsePeers(s, sp),
     },
     addresses: [...new Set(addresses)],
     peers: list(o, "peers", p).map((e, i) => parseTrustedEntry(e, `${p}.peers[${i}]`)),
@@ -612,7 +699,7 @@ export function parseRemoteEvent(v: unknown): RemoteEvent {
     return {
       kind: "server",
       listening: flag(o, "listening", p),
-      peer: parsePeer(o.peer, `${p}.peer`),
+      peers: parsePeers(o, p),
       error: optBoundedStr(o, "error", p, MAX_ERROR_CHARS),
     };
   }
@@ -628,8 +715,8 @@ export function parseRemoteEvent(v: unknown): RemoteEvent {
   if (o.kind === "serving") {
     return {
       kind: "serving",
-      peer: parsePeer(o.peer, `${p}.peer`),
-      session: o.session === null || o.session === undefined ? null : parseServingSession(o.session, `${p}.session`),
+      peers: peerList(o, p).map((e, i) => parseServingPeer(e, `${p}.peers[${i}]`)),
+      max_clients: maxClients(o, p),
       metrics: o.metrics === null || o.metrics === undefined ? null : parseServingMetrics(o.metrics, `${p}.metrics`),
     };
   }
@@ -675,6 +762,13 @@ function parseHostDownload(o: Obj, p: string): HostDownloadProgress {
   };
 }
 
+function maxClients(o: Obj, p: string): number {
+  if (!isValidMaxClients(o.max_clients)) {
+    throw new ValidationError(`${p}.max_clients`, `expected an integer in ${MAX_CLIENTS_RANGE[0]}–${MAX_CLIENTS_RANGE[1]}`);
+  }
+  return o.max_clients;
+}
+
 function parseServingSession(v: unknown, p: string): ServingSession {
   const o = obj(v, p);
   const mode = boundedStr(o, "mode", p, 32);
@@ -710,7 +804,7 @@ function parseServingMetrics(v: unknown, p: string): ServingMetrics {
 
 /** A `server` event applied to the last status, so the section updates before `remote.status` answers. */
 export function withServerEvent(status: RemoteStatus, ev: Extract<RemoteEvent, { kind: "server" }>): RemoteStatus {
-  return { ...status, server: { ...status.server, listening: ev.listening, peer: ev.peer, error: ev.error } };
+  return { ...status, server: { ...status.server, listening: ev.listening, peers: ev.peers, error: ev.error } };
 }
 
 // ---------------------------------------------------------------- pairing dialog
@@ -1061,7 +1155,11 @@ export function computeRailView(c: ComputeSettings, rttMs: number | null, status
   if (server?.error) {
     return { hint: t("compute.hintServeError", { error: serverErrorText(server.error) }), error: true, rtt: null, action: null };
   }
-  const peer = server?.peer ?? null;
+  const peers = server?.peers ?? [];
+  if (peers.length > 1) {
+    return { hint: tp("compute.hintServeMany", peers.length), error: false, rtt: null, action: null };
+  }
+  const peer = peers[0];
   if (peer) {
     const key = peer.state === "connected" ? "compute.hintServeBusy" : "compute.hintServeReconnect";
     return { hint: t(key, { name: peer.name }), error: false, rtt: null, action: null };
@@ -1075,7 +1173,7 @@ export function needsLocalModels(c: ComputeSettings | null | undefined): boolean
   return (c?.mode ?? "local") === "local";
 }
 
-/** Text of the "目前連線中的電腦" line. */
+/** Text of one "目前連線中的電腦" row (or that there is none). */
 export function serverPeerText(peer: ServerPeer | null): string {
   if (!peer) return t("serve.currentNone");
   return t(peer.state === "connected" ? "serve.peerConnected" : "serve.peerWaiting", { name: peer.name });
@@ -1362,6 +1460,17 @@ export function parseHostInfoResult(v: unknown): HostInfo | null {
   return parseHostInfo(asObj(v).host);
 }
 
+/** `remote.host_info`'s result: the report plus `welcome.serving` (either may be null). */
+export interface HostProbe {
+  host: HostInfo | null;
+  serving: ServingCounts | null;
+}
+
+export function parseHostProbeResult(v: unknown): HostProbe {
+  const o = asObj(v);
+  return { host: parseHostInfo(o.host), serving: parseServingCounts(o.serving) };
+}
+
 /** "NVIDIA GeForce GTX 1080 Ti" → "GTX 1080 Ti": the brand words say nothing the user needs. */
 export function shortGpuName(name: string): string {
   const short = name
@@ -1375,6 +1484,22 @@ export function shortGpuName(name: string): string {
 export function hostSummary(host: HostInfo): string {
   if (!host.gpu) return t("host.cpu");
   return t("host.gpu", { name: shortGpuName(host.gpu.name), memory: formatGb(host.gpu.vram_total_mb) });
+}
+
+/**
+ * "這台運算主機目前還有 2 台電腦在用" (A, remote-compute.md 一對多): only when
+ * the compute host said other computers use it; null when none or not said.
+ */
+export function othersUsingText(serving: ServingCounts | null): string | null {
+  return serving !== null && serving.others > 0 ? tp("host.othersUsing", serving.others) : null;
+}
+
+/**
+ * Other computers use the compute host's models: changing them is refused there
+ * (`settings_error`), so the menus wait. Downloading is still allowed.
+ */
+export function hostModelsShared(serving: ServingCounts | null): boolean {
+  return serving !== null && serving.others > 0;
 }
 
 /** `remote.host_info` failures that already have plain words (the same as a session's). */

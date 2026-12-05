@@ -25,7 +25,11 @@ from kikitori.hardware import (
     HardwareInfo,
     ModelCombination,
 )
-from kikitori.pipeline.factory import AsrModelInfo, LoadProgress
+from kikitori.pipeline.factory import (
+    AsrModelInfo,
+    LoadProgress,
+    SharedComponentBuilder,
+)
 from kikitori.pipeline.types import Mode, PipelineComponents
 
 ProgressCallback = Callable[[int, int], None]
@@ -169,6 +173,8 @@ class EngineServices:
         open_source: `(device_id, kind)` → 尚未 start 的 `AudioSource`。
         build_components: `(settings, mode, *, progress, cancelled)` → pipeline 元件
             （可能要載入模型數秒，見 `ComponentBuilder`）。
+        shared_components: 替別台電腦運算時用：載入一組共用的辨識模型、從它建每一場的元件
+            （運算主機一對多，ADR 0008；見 `factory.SharedComponentBuilder`）。
         hardware: 硬體偵測、模型總覽與 GPU 執行環境。
         models: ASR 模型清單與下載。
         translation_models: 翻譯伺服器的狀態與（Ollama）模型下載。
@@ -184,6 +190,7 @@ class EngineServices:
     list_devices: Callable[[], list[DeviceInfo]]
     open_source: Callable[[str | None, DeviceKind], AudioSource]
     build_components: ComponentBuilder
+    shared_components: SharedComponentBuilder
     hardware: HardwareProvider
     models: ModelCatalog
     translation_models: TranslationModels
@@ -330,13 +337,18 @@ class DefaultTranslationModels:
 def default_services() -> EngineServices:
     """正式使用的服務：真實 capture、設定檔、factory 與 hardware 模組。"""
     from kikitori.capture import list_devices, open_source
-    from kikitori.pipeline.factory import build_session_components, release_asr_models
+    from kikitori.pipeline.factory import (
+        SharedSessionComponents,
+        build_session_components,
+        release_asr_models,
+    )
 
     return EngineServices(
         settings_store=SettingsStore(default_settings_path()),
         list_devices=list_devices,
         open_source=open_source,
         build_components=build_session_components,
+        shared_components=SharedSessionComponents(),
         hardware=DefaultHardwareProvider(),
         models=DefaultModelCatalog(),
         translation_models=DefaultTranslationModels(),

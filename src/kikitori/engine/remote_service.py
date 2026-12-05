@@ -12,7 +12,8 @@
 - 別台改這台的模型時（`_EngineHostManager`）：寫這台的設定檔、下載走引擎既有的下載機制
   （這台的介面照樣收到 `download_progress`），並送 `remote` 事件 `host_changed`。
 - 提供運算時每秒（沒有電腦連著時每 5 秒、狀態改變時立即）送 `remote` 事件 `serving`：
-  正在替誰處理、這場處理了幾句、這台的負荷（「八」；只有句數，不含別人的字幕內容）。
+  正在替哪些電腦處理、各自處理了幾句、整台的負荷（「八」；只有句數，不含別人的字幕內容）。
+  一台運算主機可以同時服務多台電腦（docs/specs/remote-compute.md「一對多」、ADR 0008）。
 
 配對狀態與伺服器狀態以 `remote` 事件送給介面。所有方法都可以在 stdio 請求執行緒上呼叫；
 開伺服器或配對埠只是開 socket，不會阻塞太久。例外是會連線運算主機的 `host_info()`、
@@ -21,6 +22,7 @@
 
 import ipaddress
 import logging
+import re
 import socket
 import threading
 from collections.abc import Callable, Collection, Mapping
@@ -30,7 +32,7 @@ from kikitori.config import Settings, SettingsError, SettingsStore
 from kikitori.engine import protocol as p
 from kikitori.hardware import HardwareInfo
 from kikitori.hardware.speed import SpeedStore
-from kikitori.pipeline.types import PipelineComponents
+from kikitori.pipeline.factory import SharedComponentBuilder
 from kikitori.remote import protocol as rp
 from kikitori.remote.capacity import HostCapacity
 from kikitori.remote.client import (
@@ -38,7 +40,7 @@ from kikitori.remote.client import (
     PROBE_TIMEOUT,
     HostDownload,
     RemoteError,
-    probe_host_info,
+    probe_host,
     set_host_models,
 )
 from kikitori.remote.host import fingerprint, local_addresses
@@ -74,6 +76,8 @@ REMOTE_PAIRING_BUSY = "remote_pairing_busy"
 REMOTE_PAIRING_CLOSED = "remote_pairing_closed"
 REMOTE_IDENTITY_ERROR = "remote_identity_error"
 REMOTE_NOT_FOUND = "remote_not_found"
+FINGERPRINT = re.compile(r"^[0-9a-f]{4}( [0-9a-f]{4}){0,15}$")
+"""`remote.disconnect` 的 `fingerprint`（`remote.host.fingerprint()` 的格式）。"""
 PAIRING_JOIN = 5.0
 HOST_INFO_TIMEOUT = PROBE_TIMEOUT
 """`remote.host_info` 最多等運算主機多久（秒）。"""
@@ -86,7 +90,6 @@ SERVING_IDLE_SECS = 5.0
 FOLLOW_JOIN = 5.0
 
 SendEvent = Callable[[str, Mapping[str, Any]], None]
-ComponentBuilder = Callable[..., PipelineComponents]
 StartDownload = Callable[[str, ProgressFn], None]
 """`(model, progress)`：用引擎的下載機制在背景下載 ASR 模型（`EngineServer`）。
 
@@ -205,7 +208,7 @@ class RemoteService:
         *,
         store: SettingsStore,
         send_event: SendEvent,
-        build_components: ComponentBuilder,
+        components: SharedComponentBuilder,
         acquire_gpu: Callable[[], bool],
         release_gpu: Callable[[], None],
         app_version: str,
@@ -218,7 +221,7 @@ class RemoteService:
         Args:
             store: 設定。
             send_event: 送 `remote` 事件給介面。
-            build_components: 替別台運算時建立 pipeline 元件。
+            components: 替別台運算時載入共用的辨識模型、建每一場的元件。
             acquire_gpu: 取得 GPU 使用權（與本機 session 共用）。
             release_gpu: 歸還 GPU 使用權。
             app_version: 握手時告訴對方的版本。
@@ -230,7 +233,7 @@ class RemoteService:
         self._speed = speed
         self._store = store
         self._send_event = send_event
-        self._build_components = build_components
+        self._components = components
         self._acquire_gpu = acquire_gpu
         self._release_gpu = release_gpu
         self._app_version = app_version
@@ -313,7 +316,7 @@ class RemoteService:
                 "listen_host": compute.listen_host,
                 "port": compute.listen_port,
                 "error": error,
-                "peer": self._peer_info(server),
+                "peers": self._peers(server),
             },
             "addresses": local_addresses(),
             "peers": [_entry(peer) for peer in self.trust.peers()],
@@ -321,17 +324,27 @@ class RemoteService:
             "pairing": pairing,
         }
 
-    def _peer_info(self, server: Any) -> dict[str, Any] | None:
+    def _peers(
+        self, server: Any, *, with_session: bool = False
+    ) -> list[dict[str, Any]]:
+        """正在使用這台的電腦 `[{name, fingerprint, state}]`（`with_session` 時再加 `session`）。"""
         if server is None:
-            return None
-        spki = server.owner_spki()
-        state = server.peer_state()
-        if spki is None or state is None:
-            return None
-        name = next(
-            (peer.name for peer in self.trust.peers() if peer.spki == spki), "?"
-        )
-        return {"name": name, "fingerprint": fingerprint(spki), "state": state}
+            return []
+        peers = server.peers()
+        if not peers:
+            return []
+        names = {peer.spki: peer.name for peer in self.trust.peers()}
+        result: list[dict[str, Any]] = []
+        for peer in peers:
+            entry: dict[str, Any] = {
+                "name": names.get(peer.spki, "?"),
+                "fingerprint": fingerprint(peer.spki),
+                "state": peer.state,
+            }
+            if with_session:
+                entry["session"] = peer.session
+            result.append(entry)
+        return result
 
     def _server_event(self) -> None:
         self._serving_wake.set()  # 連線的電腦或它的 session 變了：serving 事件立刻送一次
@@ -344,7 +357,7 @@ class RemoteService:
                 {
                     "kind": "server",
                     "listening": server is not None,
-                    "peer": self._peer_info(server),
+                    "peers": self._peers(server),
                     "error": error,
                 },
             )
@@ -412,7 +425,7 @@ class RemoteService:
             identity=self.identity(),
             trust=self.trust,
             settings=self._store.get,
-            build_components=self._build_components,
+            components=self._components,
             acquire_gpu=self._acquire_gpu,
             release_gpu=self._release_gpu,
             host=compute.listen_host,
@@ -478,15 +491,18 @@ class RemoteService:
                 # 只是給畫面的資訊：出錯（例如 stdout 已關）不能影響提供運算
                 logger.exception("cannot report what this computer is serving")
                 return
-            busy = data["peer"] is not None or data["session"] is not None
+            busy = bool(data["peers"])
             self._serving_wake.wait(SERVING_SECS if busy else SERVING_IDLE_SECS)
 
     def _serving_data(self, server: Any) -> dict[str, Any]:
-        """`{kind: serving, peer, session, metrics}`；不含字幕內容（只有句數）。"""
+        """`{kind: serving, peers, max_clients, metrics}`；不含字幕內容（只有句數）。
+
+        `peers` 每台電腦帶自己這一場的 `session`；`metrics` 是整台的負荷（「一對多」第 5 點）。
+        """
         return {
             "kind": "serving",
-            "peer": self._peer_info(server),
-            "session": server.session_info(),
+            "peers": self._peers(server, with_session=True),
+            "max_clients": self._store.get().compute.max_clients,
             "metrics": server.current_load(),
         }
 
@@ -519,11 +535,31 @@ class RemoteService:
         return () if server is None else tuple(server.session_models())
 
     def disconnect(self, params: dict[str, Any]) -> dict[str, Any]:
-        """`remote.disconnect`：斷開正在使用這台電腦的那台（B 的使用者拿回 GPU）。"""
-        p.reject_unknown_params(params)
+        """`remote.disconnect {fingerprint?}`：斷開正在使用這台電腦的某一台，沒給時全部斷開。
+
+        `fingerprint` 是 `RemoteStatus.server.peers[*].fingerprint`（介面顯示的那一串）；
+        找不到那一台（已經離開）時 `disconnected: false`。
+        """
+        p.reject_unknown_params(params, ("fingerprint",))
+        wanted = params.get("fingerprint")
+        if wanted is not None and (
+            not isinstance(wanted, str) or not FINGERPRINT.fullmatch(wanted)
+        ):
+            raise p.ProtocolError(
+                p.INVALID_PARAMS,
+                "fingerprint must be groups of 4 lowercase hex digits separated by spaces",
+            )
         with self._lock:
             server = self._server
-        return {"disconnected": bool(server is not None and server.disconnect())}
+        if server is None:
+            return {"disconnected": False}
+        if wanted is None:
+            return {"disconnected": bool(server.disconnect())}
+        spki = next(
+            (peer.spki for peer in server.peers() if fingerprint(peer.spki) == wanted),
+            None,
+        )
+        return {"disconnected": spki is not None and bool(server.disconnect(spki))}
 
     # --- 運算主機的能力（A） ---------------------------------------------------------
 
@@ -533,7 +569,8 @@ class RemoteService:
         會連線（最多 `HOST_INFO_TIMEOUT` 秒），要在背景工作執行緒上呼叫。
 
         Returns:
-            `{"host": HostInfo | None}`；運算主機沒送能力（舊版）或內容不合格時 `host` 為 null。
+            `{"host": HostInfo | None, "serving": {computers, others, max} | None}`；運算主機
+            沒送（舊版）或內容不合格時各自為 null。
 
         Raises:
             p.ProtocolError: `remote_not_configured`、`remote_unreachable`、`remote_not_paired`、
@@ -544,7 +581,7 @@ class RemoteService:
             raise p.ProtocolError("remote_not_configured", "no compute host is set")
         identity = self.identity()
         try:
-            host = probe_host_info(
+            probe = probe_host(
                 identity=identity,
                 servers=self.servers,
                 host=compute.host,
@@ -555,7 +592,7 @@ class RemoteService:
         except RemoteError as exc:
             logger.info("cannot ask the compute host what it can do: %s", exc)
             raise p.ProtocolError(exc.code, str(exc)) from exc
-        return {"host": host}
+        return {"host": probe.host, "serving": probe.serving}
 
     # --- 管理運算主機的模型（A，compute-capacity 七） ---------------------------------
 

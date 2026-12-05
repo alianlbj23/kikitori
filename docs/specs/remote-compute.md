@@ -24,7 +24,7 @@
   - **頻寬不是問題**：16 kHz int16 是 256 kbit/s，區網與 Tailscale 都綽綽有餘；VTuber 直播幾乎一直有 BGM，A 端 VAD 能省下的靜音本來就少。跨網際網路要省頻寬時再加 Opus 與 A 端 VAD（研究報告階段 6）。
 - **`latency_ms`**：B 量「句尾判定 → 送出完整字幕」，A 再加上量到的單程時間（RTT/2）。
 - **振假名**只需要文字，留在 A 標（不必在 B 下載辭典）。
-- **B 同時只服務一個對象**：B 自己在跑字幕時拒絕遠端連線（`busy`），遠端連線中 B 的「開始」也不能按（同一張 GPU 不能載兩份模型）。
+- **B 同時服務多台 A（一對多，2026-12-05 起；見「一對多」一節）**：上限 `compute.max_clients`（預設 4），所有連線共用同一組已載入的辨識模型。B 自己在跑字幕時仍拒絕遠端連線（`busy`），有遠端連線時 B 的「開始」也不能按。
 
 ## 協定（A ↔ B）
 
@@ -266,7 +266,7 @@ sequenceDiagram
 - B 只接受**同一個 SPKI**、在保留期間內、`session_id` 相符的 `session.resume`，否則回 `resume_failed`，A 改成 `error remote_lost`。斷線期間 pipeline 進入 error／idle 時記下最終狀態，續接時送出。
 - 補送限速約 8 倍即時：`PushSource` 上限 30 秒，一口氣補送會溢位讓 session 失敗。
 - 時間：A 從最後收到訊息起 10 秒判定斷線、30 秒放棄；B 從最後收到訊息起保留 45 秒（必須比 A 長）。驗收的「拔網路 40 秒」預期結果是 `remote_lost`＋一鍵改用本機。
-- 斷線與保留期間 B 照樣持有 GPU 使用權：其他電腦連進來仍是 `busy`。
+- 斷線與保留期間 B 照樣持有 GPU 使用權；保留中的 session 也算在 `max_clients` 裡（一對多一節）。
 
 ### B 的兩種宿主
 
@@ -302,14 +302,14 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 |---|---|---|---|
 | `remote.status` | `{}` | `RemoteStatus`（見下） | — |
 | `remote.server_set` | `{enabled: bool, listen_host?: str, port?: int}`（`port` 存進 `compute.listen_port`；`enabled: true` 時同時把 `compute.mode` 設成 `local`） | `RemoteStatus` | `invalid_params`、`invalid_settings`、`remote_no_listen_host`（開啟但沒有監聽位址）、`remote_port_in_use`、`remote_identity_error` |
-| `remote.disconnect` | `{}` | `{disconnected: bool}` | — |
+| `remote.disconnect` | `{fingerprint?: str}`（一對多：有給只斷開那一台，沒給全部斷開；值是 `server.peers[*].fingerprint`，4 個小寫十六進位字元一組、以空白分隔） | `{disconnected: bool}` | `invalid_params` |
 | `remote.pair_open` | `{}` | `RemoteStatus` | `remote_no_listen_host`、`remote_port_in_use`、`remote_pairing_busy`（已有配對在進行）、`remote_identity_error` |
 | `remote.pair` | `{host: str, port?: int}`（`port` 是運算主機的主埠，預設 `compute.port`；配對埠 = 主埠 + 1） | `{}` | `invalid_params`、`remote_pairing_busy`、`remote_identity_error` |
 | `remote.pair_confirm` | B：`{digits: str}`（6 位數字，可含空白、全形）；A：`{same: bool}` | `{}` | `invalid_params`、`remote_pairing_closed`（不是在等這個動作） |
 | `remote.pair_cancel` | `{}` | `{}` | — |
 | `remote.unpair` | `{spki: str, role: "peer"|"server"}`（`peer`＝允許連進來的電腦，`server`＝配對過的運算主機） | `RemoteStatus` | `invalid_params`、`remote_not_found` |
 | `remote.identity_reset` | `{}`：停止配對與監聽、刪掉並重建本機憑證、清空兩份配對清單，原本開著就用新身分繼續監聽（失敗寫進 `server.error`） | `RemoteStatus` | `invalid_params`、`session_active`（字幕進行中）、`settings_io_error` |
-| `remote.host_info` | `{}`：用 `compute.host`／`compute.port` 以 `intent: "probe"` 連一次（不開始字幕、不佔 B 的 GPU、B 忙碌時也回答），逾時 10 秒；在背景工作執行緒上處理（2026-11-24，compute-capacity） | `{host: HostInfo \| null}`（B 沒送或內容不合格時 null） | `invalid_params`、`remote_not_configured`、`remote_unreachable`（含逾時）、`remote_not_paired`、`remote_incompatible`（B 是不認得 probe 的舊版）、`remote_identity_error`、`remote_error`（B 的回應不合格） |
+| `remote.host_info` | `{}`：用 `compute.host`／`compute.port` 以 `intent: "probe"` 連一次（不開始字幕、不佔 B 的 GPU、B 忙碌時也回答），逾時 10 秒；在背景工作執行緒上處理（2026-11-24，compute-capacity） | `{host: HostInfo \| null, serving: {computers, others, max} \| null}`（B 沒送或內容不合格時 null；`serving` 見「一對多」第 4 點） | `invalid_params`、`remote_not_configured`、`remote_unreachable`（含逾時）、`remote_not_paired`、`remote_incompatible`（B 是不認得 probe 的舊版）、`remote_identity_error`、`remote_error`（B 的回應不合格） |
 | `remote.host_set_models` | `{asr?: {fast_model?, final_model?}, translation?: {fast_model?, final_model?}}`（至少一個模型；ASR 是 `[A-Za-z0-9._-]{1,100}`，翻譯模型是「可攜的模型名稱」（見下方 `HostInfo`）；其他欄位一律 `invalid_params`）：以 `intent: "manage"` 連一次，改 **B 的設定檔**（持久、下一場生效），逾時 15 秒；背景工作執行緒（2026-11-24，compute-capacity 七）。B 只檢查 registry、已下載、已安裝，**不因 `fit` 拒絕** | `{host: HostInfo \| null}`（B 套用後的能力，`fit` 依新組合重算） | `invalid_params`、`remote_not_configured`、`remote_unreachable`、`remote_not_paired`、`remote_incompatible`（B 不認得 manage）、`remote_identity_error`、`remote_unknown_model`、`remote_model_not_downloaded`、`remote_translation_model_missing`、`remote_error`（B 存不了設定，或回應不合格） |
 | `remote.host_download` | `{model}`（ASR 模型 id）：以 `intent: "manage"` 請 B 下載，等到 B 回「開始」（逾時 15 秒）；之後的進度在回應寫出後以 `remote` 事件 `host_download` 送出。B 的下載是 B 自己的，A 斷線不中斷 | `{model, started: true}` | `invalid_params`、連線錯誤（同上）、`remote_unknown_model`、`remote_download_in_progress`、`remote_error` |
 
@@ -322,7 +322,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
   "server": {
     "enabled": false, "listening": false, "listen_host": "192.168.8.236", "port": 47100,
     "error": null,
-    "peer": {"name": "DESKTOP-…", "fingerprint": "…", "state": "connected"}
+    "peers": [{"name": "DESKTOP-…", "fingerprint": "…", "state": "connected"}]
   },
   "addresses": ["192.168.8.236", "100.88.94.10"],
   "peers": [TrustedEntry],
@@ -331,17 +331,17 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 }
 ```
 
-- `identity` 讀不到時為 null、`identity_error` 是說明（不自動重建，由使用者按「重建這台電腦的身分」＝`remote.identity_reset`）。`server.port` 是 `compute.listen_port`。`server.peer.state`：`connected`／`waiting_resume`。
+- `identity` 讀不到時為 null、`identity_error` 是說明（不自動重建，由使用者按「重建這台電腦的身分」＝`remote.identity_reset`）。`server.port` 是 `compute.listen_port`。`server.peers` 是正在用這台的每一台電腦（一對多；沒有時空陣列），`state`：`connected`／`waiting_resume`。
 - `addresses`（`remote/host.py` 的 `local_addresses()`）：先用 UDP connect 探測作業系統往區網（192.0.2.1）與 Tailscale（100.100.100.100）會用的本機位址（不送封包）；找到可用的私有或 Tailscale 位址就**只列它們、不解析這台電腦的名稱**。一個都沒有時才 `getaddrinfo(gethostname())`，在背景執行緒做、最多等 2 秒（`NAME_RESOLVE_TIMEOUT`），逾時或失敗記 info 後當作沒有。原因：macOS 的主機名稱是 `xxx.local`，解析走 mDNS，解析不到時約 35 秒才放棄；每個 `remote.*` 回應都附 `RemoteStatus`，Mac 上每次操作都會卡住（2026-11-25 CI 的 macOS python job 有 42 段 30–70 秒的空檔，合計 1,573 秒，佔 28 分鐘的 92%，都在會呼叫 `RemoteService.status()` 的遠端測試）。
 - `server.enabled` 存在 `compute.server_enabled`：引擎啟動時若為 true 就自動開始監聽（失敗寫進 `server.error`，不讓引擎啟動失敗）。
 
 **事件 `remote`**（引擎 → Rust → 只送主視窗，Tauri 事件名 `engine://remote`）
 
 - `{kind: "pairing", ...PairingState}`：配對狀態每一步。
-- `{kind: "server", listening: bool, peer: {name, fingerprint, state} | null, error: str | null}`：伺服器開關、有電腦連上／斷線／等待續接、一場開始或結束時。
+- `{kind: "server", listening: bool, peers: [{name, fingerprint, state}], error: str | null}`（一對多前是單一的 `peer`）：伺服器開關、有電腦連上／斷線／等待續接、一場開始或結束時。
 - `{kind: "host_changed", by: str, asr: {fast, final}, translation: {fast, final}}`（B；compute-capacity 七）：配對過的電腦（`by` 是配對時的名稱）改了這台設定檔裡的模型；值是套用後的設定。介面重讀設定並通知使用者。
 - `{kind: "host_download", model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null, code: str | null}`（A；compute-capacity 七）：`remote.host_download` 的進度，約每秒一則，最後一則一定是 done 或 error。`code` 是 B 送來的下載錯誤代碼（`download_progress` 的 network／integrity／disk_full／cancelled／other；0.4 以前的 B 不送，此時 null）。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`code: null`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
-- `{kind: "serving", peer: {name, fingerprint, state} | null, session: {started_at_ms, sentences, mode} | null, metrics: {final_busy, rtf, backlog, gpu} | null}`（B；compute-capacity 八）：提供運算時，有電腦連著（或它的 session 等待續接）每 1 秒、沒有時每 5 秒，狀態改變（連上、斷線、一場開始或結束、開始提供運算）時立即送一次；停止提供運算後不再送。`started_at_ms` 是 Unix 毫秒；`sentences` 是這一場送出的完整字幕句數（不含「清掉即時字幕」的空結果）；`mode` 是 `media`／`interpret`；`metrics` 只在 pipeline 執行中才有，`final_busy`／`rtf`／`gpu` 與 `metrics` 事件同範圍（`gpu` 是最近一次取樣，用 CPU 時 null）。**不含字幕內容**。
+- `{kind: "serving", peers: [{name, fingerprint, state, session: {started_at_ms, sentences, mode} | null}], max_clients: int, metrics: {final_busy, rtf, backlog, gpu} | null}`（B；compute-capacity 八，一對多改成 `peers`）：提供運算時，有電腦連著（或它的 session 等待續接）每 1 秒、沒有時每 5 秒，狀態改變（連上、斷線、一場開始或結束、開始提供運算）時立即送一次；停止提供運算後不再送。`started_at_ms` 是 Unix 毫秒；`sentences` 是這一場送出的完整字幕句數（不含「清掉即時字幕」的空結果）；`mode` 是 `media`／`interpret`；`metrics` 只在有 pipeline 執行中才有，是整台的負荷（`final_busy` 為各場加總、上限 1；`rtf`、`backlog` 取各場最大值），範圍與 `metrics` 事件相同（`gpu` 是最近一次取樣，用 CPU 時 null）。`peers` 最多 8 台、`max_clients` 1–8。**不含字幕內容**。
 
 **遠端 session 在既有事件上的差別**
 
@@ -399,14 +399,14 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 |---|---|---|
 | `remote_status` | — | `remote.status` |
 | `remote_server_set` | `enabled: bool, listenHost?: string, port?: number` | `remote.server_set` |
-| `remote_disconnect` | — | `remote.disconnect` |
+| `remote_disconnect` | `fingerprint?: string`（格式同 `remote.disconnect`） | `remote.disconnect` |
 | `remote_pair_open` | — | `remote.pair_open` |
 | `remote_pair` | `host: string, port?: number` | `remote.pair` |
 | `remote_pair_confirm` | `digits?: string, same?: boolean`（剛好一個） | `remote.pair_confirm` |
 | `remote_pair_cancel` | — | `remote.pair_cancel` |
 | `remote_unpair` | `spki: string, role: "peer" \| "server"` | `remote.unpair` |
 | `remote_identity_reset` | — | `remote.identity_reset` |
-| `remote_host_info` | — | `remote.host_info`（結果再驗證一次 `HostInfo`，規則同上） |
+| `remote_host_info` | — | `remote.host_info`（結果再驗證一次 `HostInfo`，規則同上；`serving` 不合格時 null） |
 | `remote_host_set_models` | `asr?: {fastModel?, finalModel?}, translation?: {fastModel?, finalModel?}` | `remote.host_set_models`（結果再驗證 `HostInfo`） |
 | `remote_host_download` | `model: string` | `remote.host_download` |
 
@@ -490,6 +490,118 @@ A = 這台 Windows（`experiments/remote_compute/menu.py`），B = alian_server�
 另外採用：`pair.reveal` 附 `sig_A`（持有私鑰的證明）；T9 補 `remote.disconnect`、`remote.identity_reset`、`server_set` 的位址參數。
 測試修正：Linux 的 TLS 1.3 中，被拒的用戶端會先以為握手完成，之後在讀 HTTP 回應時才看到連線關閉（`InvalidMessage`）；這也是「拒絕」的一種，A 端同樣對應到 `remote_not_paired`。
 
+## 一對多（多台電腦共用一台運算主機，2026-12-05）
+
+使用者要求：「server 模式可以讓多台電腦連線，不要一對一，而是一對多」。依使用者的自主授權，以下決策直接採用推薦方案，理由記在 ADR 0008。
+
+### 決策
+
+1. **上限**：新設定 `compute.max_clients`，整數 1–8，預設 4。同時連線的電腦數（含保留中、等待續接的 session）到上限時，新的電腦回 `busy`（reason：`this computer is serving as many computers as it allows`）。B 自己在跑字幕時照舊回 `busy`；有任何遠端連線時 B 的「開始」照舊不能按（GPU 使用權仍是「本機」對「遠端」二選一）。
+2. **共用一組辨識模型**：同一時間 B 只載入一組 ASR 模型（B 設定裡的 `fast_model`／`final_model`）。
+   - 第一台開始時載入；之後開始的 session 直接共用，用 `WhisperTranscriber.with_options()` 換成自己的解碼參數（語言），不重新載入、不多佔權重的顯示記憶體。
+   - 載入中又有 session 開始：等同一次載入，不重複載入。只有等待中的 session 全部停止才放棄載入；放棄或失敗時，每個等待中的 session 都收到同樣的 `status error`。
+   - 最後一個使用者結束（包括保留期滿）才關閉、放回模型池。
+   - 每個 session 自己的元件照舊各一份：VAD（有狀態）、翻譯器、字幕過濾、說話者標籤、保溫。翻譯模型的預熱只在載入共用模型那次做。
+   - CTranslate2 的 `inter_threads`（並行解碼數）維持現狀，多台電腦的推論在同一組 worker 上排隊。RTX 5070 實測後決定不依 `max_clients` 提高 worker 數：2 個 worker 讓兩台都變慢、多佔約 700 MiB（下面的「實測」）。
+3. **換模型**（`hello intent manage` 的 `host.set_models`）：有**其他**電腦（不同 SPKI）的 session 在進行或保留中時拒絕，回 `host.error {code: "settings_error", detail: "other computers are using this computer's models"}`。不新增錯誤碼，因為 v0.5 的 A 收到不認得的 code 會當成協定錯誤。只有提出的那台自己在用時照舊可以換，下一場生效。下載（`host.download`）不受影響。
+4. **`welcome.serving`**（probe、session、manage 都帶）：`{computers: int, others: int, max: int}`。
+   - `computers`：目前連線加上保留中的電腦數。
+   - `others`：扣掉這次連進來的這台之後的數目。
+   - `max`：`max_clients`。
+   - v0.5 的 A 不檢查 `welcome` 的多餘欄位，會直接略過。新版 A 驗證範圍（整數，`0 ≤ others ≤ computers ≤ 8`、`1 ≤ max ≤ 8`），不合格或沒有時當成 null，不中斷連線。
+   - 實作時修正：**不要求 `computers ≤ max`**。B 調低 `max_clients` 時不斷開已連上的電腦（介面一節），這時 `computers` 本來就可能比 `max` 大；要求它會讓 A 把正確的數字丟掉。Python（`parse_serving`）、Rust（`check_serving`）、TS（`parseServingCounts`）三處同一條規則。
+5. **負荷**：
+   - 每台 A 的 `metrics` 照舊來自它自己的 pipeline，只有 `final_busy` 換成整台 B 的值：所有 session 的 `final_busy` 加總，上限 1。這樣 A 的負荷圖看到的是 B 整體忙不忙。
+   - `backlog` 維持自己的。`gpu` 照舊是整張卡。
+   - B 的 serving 事件的 `metrics`：`final_busy` 同上；`backlog` 取各 session 的最大值；`rtf` 取各 session 的最大值。
+6. **速度校正**：一場期間曾和別的 session 同時跑過，就不記實測速度，以免把共用時變慢的速度記成這台的速度。
+7. **重連**：照舊以 SPKI 為單位。每個 SPKI 最多一條連線、一場 session；同一個 SPKI 的新連線取代舊連線；續接只接自己的 session。
+8. **安全**：不變。配對窗口仍然一次只接受一個待配對連線。
+9. **翻譯**：每個 session 各自連 B 設定的翻譯伺服器（Ollama 自己處理並行請求），不改。
+
+### 引擎、Tauri 與事件（取代 T13 契約的對應欄位）
+
+- `RemoteStatus.server.peer` 改為 `server.peers: [{name, fingerprint, state}]`；沒有時是空陣列。
+- `remote` 事件 `{kind: "server", ...}` 的 `peer` 同樣改成 `peers`。
+- `{kind: "serving"}` 改為 `{kind: "serving", peers: [{name, fingerprint, state, session: {started_at_ms, sentences, mode} | null}], max_clients, metrics}`，取代原本的 `peer` 與 `session`。
+  - `metrics` 照第 5 點彙總。
+  - 有電腦連著時每 1 秒送一次，沒有時每 5 秒。
+- 引擎和介面一起發布，不保留舊欄位。
+- `remote.disconnect {fingerprint?: str}`：
+  - 有給：斷開那一台，回 `{disconnected: bool}`。
+  - 沒給：全部斷開（與舊行為相容）。
+  - Tauri 指令 `remote_disconnect` 多一個選擇性參數 `fingerprint`。
+- `remote.host_info` 的結果多 `serving`，就是 `welcome.serving`，可以是 null。
+- 引擎 GPU 使用權（`_serving_peer`）的意義不變：只要有任何遠端電腦連著或保留中就持有。
+
+### 介面
+
+- **B（提供運算時的畫面）**：
+  - 標題「正在替 N 台電腦處理（最多 M 台）」。
+  - 每台電腦一列：名稱、狀態、模式、已處理時間、句數，加上自己的「中斷連線」按鈕。
+  - 負荷圖顯示整台的負荷。
+  - 角色區多一個「最多同時幾台電腦」選單（1–8），改了就存（ADR 0006）；降到比目前連線數還少時，不斷開已連上的電腦，只擋新的。
+- **A**：
+  - 運算主機的資訊旁顯示「這台運算主機目前還有 N 台電腦在用」（`others > 0` 時）。
+  - 換模型的按鈕在 `others > 0` 時停用，旁邊說明「其他電腦正在使用這台運算主機，現在不能換它的模型」。B 也會擋。
+  - `remote_busy` 的文字改成同時涵蓋兩種情況：運算主機自己正在跑字幕，或同時連線的電腦已達上限。
+- **無介面主機**（`remote/host.py`）：
+  - 「列出連線」列出全部電腦。
+  - 「斷開」用選單選要斷開哪一台，或全部。
+  - `s` 顯示整台的負荷與台數。
+- 13 種語言都要有。
+
+### 測試（新增）
+
+- `RemoteServer`：
+  - 兩台已配對的電腦同時開始，都收到字幕；`build`（載入模型）只呼叫一次，兩場各自 `with_options`。
+  - 第 `max_clients + 1` 台收到 `busy`，保留中的 session 也算。
+  - 最後一台離開後才釋放模型與 GPU 使用權；中間一台離開不影響另一台。
+  - 載入中第二台加入，等同一次載入；第一台在載入中停止、第二台還在時照常完成。
+  - 別台在用時 `set_models` 被拒；只有自己在用時可以換。
+  - `welcome.serving` 的數字正確（probe 不佔名額）。
+  - `final_busy` 彙總。
+  - 重疊過的 session 不記速度。
+  - 指定斷開某一台。
+- 引擎：
+  - serving 事件的 `peers`。
+  - `remote.disconnect` 帶與不帶 `fingerprint`。
+  - `compute.max_clients` 的驗證（範圍、型別、舊設定檔沒有這個欄位時用預設）。
+- A：`parse_server` 對 `welcome.serving` 的驗證（不合格時為 null）。
+- 介面：
+  - `validate.ts` 對新事件與 `RemoteStatus` 的驗證。
+  - B 的多台列表、各自的中斷按鈕。
+  - A 的「其他 N 台在用」與停用換模型。
+  - 13 種語言的鍵。
+
+### 實測
+
+2026-12-05，`experiments/multi_client/menu.py`（`--batch all`）。同一台電腦上起 `RemoteServer`（真的 `SharedSessionComponents`）與 A（127.0.0.1，各自新產生的身分），每種組合在獨立的子行程裡跑（模型池的閒置模型不跨組合）。
+
+- 硬體與設定：RTX 5070（12 GB），CUDA、`int8_float16`，即時 `large-v3-turbo`、完整 `large-v3`（兩個模型不同，現狀是各 1 個 worker）。
+- 音檔：`experiments/e2e_acceptance/data/final_ja.wav`（142 秒、13 句），以即時速度送。先用 `tts_en.wav` 暖機一場，量測不含載入時間。
+- 延遲：e2e＝A 收到完整字幕的時刻 −（開始送音訊的時刻＋句尾樣本 ÷ 16000），與 `experiments/remote_compute/menu.py` 相同。
+- **兩台同時送同一個音檔、同一刻開始**：每一句兩台在同一刻說完，是排隊最嚴重的情況；實際使用時各台說完的時間錯開，排隊會比這裡少。
+- 顯示記憶體：每 0.5 秒用 nvidia-smi 取樣整張卡（含其他程式與 Ollama），「開始前」是載入模型之前。
+
+| 組合 | 句數 | e2e 中位數 | e2e p90 | 各台（中位數／p90） | 顯示記憶體 開始前 → 峰值 |
+|---|---|---|---|---|---|
+| 1 台，不翻譯 | 13 | 1409 ms | 1551 ms | — | 2622 → 6222 MiB |
+| 2 台，不翻譯，worker 現狀 | 26 | 1588 ms | 2374 ms | 1403／1578、2144／2609 ms | 2609 → 6246 MiB |
+| 2 台，不翻譯，每個模型 2 個 worker | 26 | 2510 ms | 3238 ms | 2668／3153、2387／3238 ms | 2613 → 6950 MiB |
+| 1 台，翻譯（Ollama `qwen3.5:9b`，同一張卡） | 13 | 1738 ms | 2034 ms | — | 2626 → 11771 MiB |
+| 2 台，翻譯 | 26 | 2117 ms | 3035 ms | 1809／2233、2653／3223 ms | 8336 → 11693 MiB |
+
+（2 台翻譯那場開始前的 8336 MiB 是上一場留在 Ollama 裡的翻譯模型；兩場的峰值相近。）
+
+結論：
+
+- **共用模型的顯示記憶體**：第二台只多 24 MiB（6222 → 6246 MiB）；每台各載一份的話要多約 3.6 GB，12 GB 的卡連同翻譯模型放不下。
+- **排隊的代價**：兩台同一刻說完時，先排到的那台和一台時一樣（1403 ms），後排的那台中位數多約 0.7 秒（2144 ms）、p90 2609 ms。
+- **`inter_threads` 維持現狀，不依 `max_clients` 提高**：每個模型改成 2 個 worker 後，兩台都變慢（中位數 2510 ms，比排隊時後排那台還慢），顯示記憶體多約 700 MiB。完整路徑是 beam search，一場的解碼已經把 GPU 用滿，兩個解碼同時跑只是互相搶，總時間沒有變短。
+- 翻譯開著時多出來的延遲主要在 Ollama：兩台的翻譯請求在同一個 Ollama 上排隊（第 9 點，不改）。
+- 量測期間這台另外跑過一次約 4 秒的前端單元測試（在「1 台，翻譯」那場中），影響應可忽略。
+
 ## 依賴（需要使用者同意，版本固定）
 
 - **`websockets`**（BSD-3-Clause）：A 與 B 兩端的 WebSocket（純 Python、asyncio）。
@@ -519,5 +631,5 @@ A = 這台 Windows（`experiments/remote_compute/menu.py`），B = alian_server�
 ## 尚未決定
 
 - 預設埠 47100 是否需要讓使用者改（防火牆規則）——先可改。
-- B 同時服務多台 A：這一版只允許**一台**（第二台回 `busy`），多人共用留到之後。
+- ~~B 同時服務多台 A~~：2026-12-05 改為一對多，見「一對多」一節。
 - B 是否要能在沒有開 app 視窗時於背景提供服務（Windows 服務／systemd）——這一版需要 B 的 app 開著。

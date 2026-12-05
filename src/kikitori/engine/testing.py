@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +68,12 @@ from kikitori.pipeline import (
     PipelineComponents,
     default_transcript_filter,
 )
-from kikitori.pipeline.factory import AsrModelInfo, LoadProgress, UnknownModelError
+from kikitori.pipeline.factory import (
+    AsrModelInfo,
+    LoadProgress,
+    SharedAsr,
+    UnknownModelError,
+)
 from kikitori.speakers.model import (
     CAMPPLUS_ZH_EN,
     SPEAKER_MODEL_ID,
@@ -810,6 +815,56 @@ def _fake_spoken_language(settings: Settings, mode: Mode) -> str:
     return next(code for code in WHISPER_CODES if code != target)
 
 
+class FakeSharedAsr:
+    """假的共用辨識模型（`factory.SharedAsr`）：只記下模型與是否已關閉。"""
+
+    def __init__(self, models: tuple[str, str]) -> None:
+        self._models = models
+        self.closed = 0
+        """`close()` 被呼叫的次數（測試檢查「最後一場結束才關閉」）。"""
+
+    @property
+    def models(self) -> tuple[str, str]:
+        """（即時, 完整）ASR 模型 id。"""
+        return self._models
+
+    def close(self) -> None:
+        """記下關閉。"""
+        self.closed += 1
+
+
+class FakeSharedComponents:
+    """假的 `factory.SharedComponentBuilder`：載入時回報兩個 ASR 步驟，每場的元件用假的
+    `build_components` 建（不載入任何模型）。"""
+
+    def __init__(self, build: Callable[..., PipelineComponents]) -> None:
+        self._build = build
+
+    def load_shared(
+        self,
+        settings: Settings,
+        mode: Mode,
+        *,
+        progress: LoadProgress | None = None,
+        cancelled: threading.Event | None = None,
+    ) -> SharedAsr:
+        """檢查模型可載入（與假的 `build_components` 相同的錯誤）並回報進度。"""
+        return FakeSharedAsr(self._load(settings, progress))
+
+    def _load(
+        self, settings: Settings, progress: LoadProgress | None
+    ) -> tuple[str, str]:
+        # 借用假的 build_components 的檢查與進度回報；元件本身不留
+        self._build(settings, "media", progress=progress)
+        return (settings.asr.fast_model, settings.asr.final_model)
+
+    def build_session(
+        self, shared: SharedAsr, settings: Settings, mode: Mode
+    ) -> PipelineComponents:
+        """這場自己的假元件。"""
+        return self._build(settings, mode)
+
+
 def fake_services() -> EngineServices:
     """假模式的完整服務（硬體情境由 `KIKITORI_ENGINE_FAKE_HARDWARE`、翻譯伺服器情境由
     `KIKITORI_ENGINE_FAKE_TRANSLATION` 選擇）。"""
@@ -855,6 +910,7 @@ def fake_services() -> EngineServices:
         list_devices=lambda: list(FAKE_DEVICES),
         open_source=open_fake_source,
         build_components=build_components,
+        shared_components=FakeSharedComponents(build_components),
         hardware=FakeHardwareProvider(catalog, _fake_hardware_profile(), server),
         models=catalog,
         translation_models=server,

@@ -2,8 +2,9 @@
 
 - 端到端：一場進行中把連線切斷，客戶端自己重連、`session.resume`、補送音訊；完整字幕不重複、
   不漏句，結束是 idle，GPU 使用權歸還。
-- 運算主機的規則：只有同一台電腦、同一個 session 編號、保留期間內才能續接；保留期間其他電腦
-  是 busy；過期就結束並歸還 GPU；A 主動停止或送壞訊息不保留。
+- 運算主機的規則：只有同一台電腦、同一個 session 編號、保留期間內才能續接；保留中的 session
+  也佔名額（到 `compute.max_clients` 時其他電腦是 busy）；過期就結束並歸還 GPU；A 主動停止或
+  送壞訊息不保留。
 """
 
 import json
@@ -76,11 +77,12 @@ class ResumeCase(unittest.TestCase):
         self.servers = TrustStore(root / "a" / "servers.json")
         self.servers.add(self.b.cert_path.read_bytes(), "127.0.0.1")
         self.gate = Gate()
+        self.settings = Settings()
         self.server = RemoteServer(
             identity=self.b,
             trust=self.trust,
-            settings=Settings,
-            build_components=fake_services().build_components,
+            settings=lambda: self.settings,
+            components=fake_services().shared_components,
             acquire_gpu=self.gate.acquire,
             release_gpu=self.gate.release,
             host="127.0.0.1",
@@ -91,6 +93,12 @@ class ResumeCase(unittest.TestCase):
         )
         self.server.start()
         self.addCleanup(self.server.stop)
+
+    def peer_state(self) -> str | None:
+        """A（`self.a`）在運算主機上的狀態：連線中、等待續接或 None。"""
+        return next(
+            (p.state for p in self.server.peers() if p.spki == self.a.spki), None
+        )
 
     # --- 原始連線（測運算主機的規則） ---------------------------------------------
 
@@ -220,13 +228,28 @@ class ServerRulesTest(ResumeCase):
             self.recv_until(again, "resume_failed")["type"], "resume_failed"
         )
 
-    def test_another_computer_is_busy_while_a_session_waits(self) -> None:
+    def test_a_waiting_session_takes_a_place(self) -> None:
+        # 「一對多」：保留中的 session 也算在 max_clients 裡
+        self.settings = Settings().merged({"compute": {"max_clients": 1}})
         ws, _ = self.start_raw_session()
         self.drop(ws)
-        self.assertTrue(wait_for(lambda: self.server.peer_state() == "waiting_resume"))
+        self.assertTrue(wait_for(lambda: self.peer_state() == "waiting_resume"))
         stranger = self.raw(self.other)
         self.assertEqual(self.recv_until(stranger, "busy")["type"], "busy")
         self.assertTrue(self.gate.held)
+
+    def test_another_computer_can_start_while_a_session_waits(self) -> None:
+        ws, _ = self.start_raw_session()
+        self.drop(ws)
+        self.assertTrue(wait_for(lambda: self.peer_state() == "waiting_resume"))
+        other = self.raw(self.other)
+        self.assertEqual(self.recv_until(other, "welcome")["type"], "welcome")
+        other.send(rp.client_session_start("media", Settings()))
+        self.assertEqual(
+            self.recv_until(other, "session.started")["type"], "session.started"
+        )
+        # 別台開始不會把保留中的那場結束掉
+        self.assertEqual(self.peer_state(), "waiting_resume")
 
     def test_a_stop_is_not_kept_for_resuming(self) -> None:
         ws, _ = self.start_raw_session()
@@ -234,12 +257,12 @@ class ServerRulesTest(ResumeCase):
         self.recv_until(ws, "status")
         ws.close()
         self.assertTrue(wait_for(lambda: not self.gate.held))
-        self.assertIsNone(self.server.peer_state())
+        self.assertIsNone(self.peer_state())
 
     def test_disconnect_ends_a_waiting_session(self) -> None:
         ws, _ = self.start_raw_session()
         self.drop(ws)
-        self.assertTrue(wait_for(lambda: self.server.peer_state() == "waiting_resume"))
+        self.assertTrue(wait_for(lambda: self.peer_state() == "waiting_resume"))
         self.assertTrue(self.server.disconnect())
         self.assertTrue(wait_for(lambda: not self.gate.held))
 
@@ -251,7 +274,7 @@ class ExpiryTest(ResumeCase):
         ws, session_id = self.start_raw_session()
         self.drop(ws)
         self.assertTrue(wait_for(lambda: not self.gate.held))
-        self.assertIsNone(self.server.peer_state())
+        self.assertIsNone(self.peer_state())
         again = self.raw()
         self.recv_until(again, "welcome")
         again.send(rp.client_session_resume(session_id, 0))
