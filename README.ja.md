@@ -12,7 +12,7 @@ kikitori は、パソコンで再生中の音声（またはマイク）を聞�
 
 - 対応プラットフォーム：Windows 10/11 x64（主な検証環境）、Linux x64、macOS 14 以降の Apple Silicon（Preview：実機ではまだ検証していません。Intel Mac は非対応）
 - ライセンス：MIT（各モデルには別のライセンスがあります。「ライセンス」を参照）
-- 現在のバージョン：0.5.0（[更新内容](docs/release-notes/v0.5.0.md)）
+- 現在のバージョン：0.6.0（[更新内容](docs/release-notes/v0.6.0.md)）
 
 ## 機能
 
