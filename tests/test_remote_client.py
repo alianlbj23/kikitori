@@ -7,6 +7,7 @@
 
 import os
 import socket
+import ssl
 import tempfile
 import threading
 import time
@@ -273,6 +274,19 @@ class ConnectErrorTest(RemoteClientCase):
         self.trust.remove(self.client_id.spki)
         error = self.connect_error(self.client(Recorder()))
         self.assertEqual(error.code, "remote_not_paired")
+
+    def test_the_host_closing_before_its_certificate_is_read(self) -> None:
+        # B 拒絕我們時可能在讀它的憑證之前就關掉連線：websockets 的讀取執行緒把 socket 關了，
+        # CPython 的 SSLSocket 讀憑證時丟 AttributeError（_sslobj 已是 None）或 OSError/ValueError
+        for exc in (
+            AttributeError("'NoneType' object has no attribute 'getpeercert'"),
+            OSError("closed"),
+            ValueError("closed"),
+        ):
+            with self.subTest(exc=type(exc).__name__):
+                with mock.patch.object(ssl.SSLSocket, "getpeercert", side_effect=exc):
+                    error = self.connect_error(self.client(Recorder()))
+                self.assertEqual(error.code, "remote_not_paired")
 
     def test_busy(self) -> None:
         self.assertTrue(self.gate.acquire())  # B 自己在跑字幕

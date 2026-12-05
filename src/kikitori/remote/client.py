@@ -437,11 +437,21 @@ class RemoteClientSession:
 
     def _check_server_identity(self, connection: ClientConnection) -> None:
         sock = connection.socket
-        der = (
-            sock.getpeercert(binary_form=True)
-            if isinstance(sock, ssl.SSLSocket)
-            else None
-        )
+        try:
+            der = (
+                sock.getpeercert(binary_form=True)
+                if isinstance(sock, ssl.SSLSocket)
+                else None
+            )
+        except (AttributeError, OSError, ValueError) as exc:
+            # B 拒絕我們的憑證時（TLS 1.3 握手後才關），websockets 的讀取執行緒可能已經把
+            # socket 關掉；CPython 的 SSLSocket 這時讀憑證會丟 AttributeError（_sslobj 是
+            # None）或 OSError／ValueError。和上面「連線被關」一樣視為沒配對。
+            shutdown_socket(connection.socket)
+            raise RemoteError(
+                "remote_not_paired",
+                f"the compute host refused this computer (not paired?): {exc}",
+            ) from exc
         if not der or not self._servers.is_trusted(spki_sha256_der(der)):
             shutdown_socket(connection.socket)
             raise RemoteError(
