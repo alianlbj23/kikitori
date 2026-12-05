@@ -259,6 +259,15 @@ class RemoteServerCase(unittest.TestCase):
     def peer_spkis(self) -> list[bytes]:
         return [peer.spki for peer in self.server.peers()]
 
+    def wait_peer_spkis(self, expected: list[bytes]) -> list[bytes]:
+        # 被斷開的連線要等它的處理執行緒收尾才離開清單，A 端先看到斷線是常態
+        for _ in range(200):
+            spkis = self.peer_spkis()
+            if spkis == expected:
+                return spkis
+            threading.Event().wait(0.05)
+        return self.peer_spkis()
+
     def limit(self, max_clients: int) -> None:
         self.settings = Settings().merged({"compute": {"max_clients": max_clients}})
 
@@ -1345,7 +1354,7 @@ class ManyComputersTest(SessionHelpers):
         second.send(json.dumps({"type": "ping", "nonce": 5}))
         while rp.parse_server(second.recv(timeout=WAIT))["type"] != "pong":
             pass
-        self.assertEqual(self.peer_spkis(), [self.other.spki])
+        self.assertEqual(self.wait_peer_spkis([self.other.spki]), [self.other.spki])
         self.assertTrue(self.gate.held)
         self.assertFalse(self.server.disconnect(self.client_id.spki))
         # 不指定：全部斷開
