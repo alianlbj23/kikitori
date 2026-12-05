@@ -47,7 +47,9 @@ jobs:
         run: uv sync --locked
 
       - name: Unit tests
-        run: uv run python -m unittest discover -s tests
+        # -v 逐一印出測試名稱、-X faulthandler 在原生崩潰時印出各執行緒堆疊：
+        # 測試程序曾在 Windows 上無訊息結束（exit 1），要能看出死在哪個測試、怎麼死的。
+        run: uv run python -X faulthandler -m unittest discover -s tests -v
 
       - name: Lint
         run: uv run ruff check
