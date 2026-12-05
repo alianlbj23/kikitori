@@ -45,6 +45,7 @@ export const id: Messages = {
   "device.handsFree.outputWindows": "Perangkat pemutaran bawaan Windows (atau sumber yang Anda pilih) adalah titik panggilan headphone Bluetooth, jadi headphone berubah ke kualitas panggilan. Buka “Pengaturan › Sistem › Suara › Output”, ganti ke “{stereoName}”, lalu kembali dan pilih perangkat itu.",
   "device.handsFree.outputWindowsUnnamed": "Perangkat pemutaran bawaan Windows (atau sumber yang Anda pilih) adalah titik panggilan headphone Bluetooth, jadi headphone berubah ke kualitas panggilan. Buka “Pengaturan › Sistem › Suara › Output”, ganti ke perangkat dari headphone yang sama yang namanya tidak memuat Hands-Free, lalu kembali dan pilih perangkat itu.",
   "device.handsFree.outputOther": "Perangkat pemutaran bawaan sistem (atau sumber yang Anda pilih) adalah titik panggilan headphone Bluetooth, jadi headphone berubah ke kualitas panggilan. Di pengaturan suara, ganti headphone ke profil A2DP (pemutaran fidelitas tinggi), lalu kembali dan pilih perangkat itu.",
+  "device.handsFree.outputChosen": "Sumber yang Anda pilih adalah endpoint panggilan headphone Bluetooth, sehingga headphone berubah ke kualitas panggilan. Pilih “{stereoName}” di menu di atas.",
   "device.handsFree.micHint": "Memakai mikrofon headphone Bluetooth membuat headphone berubah ke kualitas panggilan; sebaiknya gunakan mikrofon bawaan atau berkabel.",
   "start.start": "Mulai",
   "start.stop": "Hentikan",

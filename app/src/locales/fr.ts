@@ -46,6 +46,7 @@ export const fr: Messages = {
   "device.handsFree.outputWindows": "Le périphérique de lecture par défaut de Windows (ou la source choisie) est le point de terminaison d’appel du casque Bluetooth, c’est pourquoi le casque est en qualité d’appel. Dans «\u00A0Paramètres › Système › Son › Sortie\u00A0», choisissez «\u00A0{stereoName}\u00A0», puis revenez le sélectionner ici.",
   "device.handsFree.outputWindowsUnnamed": "Le périphérique de lecture par défaut de Windows (ou la source choisie) est le point de terminaison d’appel du casque Bluetooth, c’est pourquoi le casque est en qualité d’appel. Dans «\u00A0Paramètres › Système › Son › Sortie\u00A0», choisissez le périphérique du même casque sans «\u00A0Hands-Free\u00A0» dans son nom, puis revenez le sélectionner ici.",
   "device.handsFree.outputOther": "Le périphérique de lecture par défaut du système (ou la source choisie) est le point de terminaison d’appel du casque Bluetooth, c’est pourquoi le casque est en qualité d’appel. Dans les paramètres du son, passez le casque au profil A2DP (lecture haute fidélité), puis revenez le sélectionner ici.",
+  "device.handsFree.outputChosen": "La source choisie est le point de terminaison d’appel du casque Bluetooth, ce qui le fait passer en qualité téléphonique. Choisissez plutôt « {stereoName} » dans le menu ci-dessus.",
   "device.handsFree.micHint": "Le microphone d’un casque Bluetooth fait passer le casque en qualité d’appel. Préférez un microphone intégré ou filaire.",
   "start.start": "Démarrer",
   "start.stop": "Arrêter",

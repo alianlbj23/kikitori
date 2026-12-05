@@ -45,6 +45,7 @@ export const ja: Messages = {
   "device.handsFree.outputWindows": "Windows の既定の再生デバイス（または選択したソース）が Bluetooth ヘッドホンの通話用エンドポイントのため、ヘッドホンが通話音質になっています。「設定 › システム › サウンド › 出力」で「{stereoName}」に変更してから、ここで選び直してください。",
   "device.handsFree.outputWindowsUnnamed": "Windows の既定の再生デバイス（または選択したソース）が Bluetooth ヘッドホンの通話用エンドポイントのため、ヘッドホンが通話音質になっています。「設定 › システム › サウンド › 出力」で、同じヘッドホンのうち名前に Hands-Free が付かないデバイスに変更してから、ここで選び直してください。",
   "device.handsFree.outputOther": "システムの既定の再生デバイス（または選択したソース）が Bluetooth ヘッドホンの通話用エンドポイントのため、ヘッドホンが通話音質になっています。サウンド設定でヘッドホンを A2DP プロファイル（高音質再生）に切り替えてから、ここで選び直してください。",
+  "device.handsFree.outputChosen": "選んだ音声ソースは Bluetooth ヘッドホンの通話用エンドポイントで、ヘッドホンが通話音質になります。上のメニューで「{stereoName}」を選び直してください。",
   "device.handsFree.micHint": "Bluetooth ヘッドホンのマイクを使うとヘッドホンが通話音質になります。内蔵マイクか有線マイクの使用をおすすめします。",
   "start.start": "開始",
   "start.stop": "停止",

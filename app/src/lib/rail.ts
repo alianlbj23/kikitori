@@ -136,11 +136,22 @@ function effectiveDevice(list: readonly DeviceInfo[], selected: string | null | 
  * A2DP (there the hands-free and stereo sinks rarely exist side by side).
  * macOS records system audio through ScreenCaptureKit, which no hands-free
  * endpoint is ever part of; it shares the Linux wording just in case.
+ * `chosen`: the endpoint was picked in the menu. When it is not also the
+ * default (the video plays on the default, not on it) choosing the stereo
+ * endpoint in the same menu is the whole fix, so that is all it asks.
  */
-export function handsFreeAdvice(devices: readonly DeviceInfo[], device: DeviceInfo, platform: Platform): string {
+export function handsFreeAdvice(
+  devices: readonly DeviceInfo[],
+  device: DeviceInfo,
+  platform: Platform,
+  chosen = false,
+): string {
   if (device.kind === "microphone") return t("device.handsFree.micHint");
-  if (platform !== "windows") return t("device.handsFree.outputOther");
   const stereo = stereoName(devices, device);
+  if (chosen && !device.is_default && stereo !== null) {
+    return t("device.handsFree.outputChosen", { stereoName: stereo });
+  }
+  if (platform !== "windows") return t("device.handsFree.outputOther");
   return stereo === null
     ? t("device.handsFree.outputWindowsUnnamed")
     : t("device.handsFree.outputWindows", { stereoName: stereo });
@@ -164,7 +175,7 @@ export function deviceMenuView(
   const known = !!selected && list.some((d) => d.id === selected);
   const inUse = effectiveDevice(list, selected);
   const purpose = inUse?.hands_free
-    ? handsFreeAdvice(devices, inUse, platform)
+    ? handsFreeAdvice(devices, inUse, platform, known && inUse.id === selected)
     : t(mode === "media" ? "device.hint.media" : "device.hint.interpret");
   let hint = purpose;
   if (selected && !known) hint = t("device.hint.missing");

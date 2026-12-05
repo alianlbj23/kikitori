@@ -47,6 +47,7 @@ export const ko: Messages = {
   "device.handsFree.outputWindows": "Windows의 기본 재생 장치(또는 선택한 소스)가 블루투스 헤드폰의 통화용 엔드포인트라서 헤드폰이 통화 음질로 바뀌었습니다. '설정 › 시스템 › 소리 › 출력'에서 '{stereoName}'(으)로 바꾼 다음 돌아와서 선택하세요.",
   "device.handsFree.outputWindowsUnnamed": "Windows의 기본 재생 장치(또는 선택한 소스)가 블루투스 헤드폰의 통화용 엔드포인트라서 헤드폰이 통화 음질로 바뀌었습니다. '설정 › 시스템 › 소리 › 출력'에서 같은 헤드폰 중 이름에 Hands-Free가 없는 장치로 바꾼 다음 돌아와서 선택하세요.",
   "device.handsFree.outputOther": "시스템의 기본 재생 장치(또는 선택한 소스)가 블루투스 헤드폰의 통화용 엔드포인트라서 헤드폰이 통화 음질로 바뀌었습니다. 소리 설정에서 헤드폰을 A2DP 프로필(고음질 재생)로 바꾼 다음 돌아와서 선택하세요.",
+  "device.handsFree.outputChosen": "선택한 소스는 블루투스 헤드폰의 통화용 엔드포인트라서 헤드폰이 통화 음질로 바뀝니다. 위 메뉴에서 \"{stereoName}\"을(를) 대신 선택하세요.",
   "device.handsFree.micHint": "블루투스 헤드폰의 마이크를 쓰면 헤드폰이 통화 음질로 바뀝니다. 내장 마이크나 유선 마이크를 쓰는 것이 좋습니다.",
   "start.start": "시작",
   "start.stop": "중지",

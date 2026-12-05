@@ -45,6 +45,7 @@ export const vi: Messages = {
   "device.handsFree.outputWindows": "Thiết bị phát mặc định của Windows (hoặc nguồn bạn chọn) là điểm cuối cuộc gọi của tai nghe Bluetooth, nên tai nghe đang ở chất lượng cuộc gọi. Vào “Cài đặt › Hệ thống › Âm thanh › Đầu ra”, đổi sang “{stereoName}”, rồi quay lại chọn nó.",
   "device.handsFree.outputWindowsUnnamed": "Thiết bị phát mặc định của Windows (hoặc nguồn bạn chọn) là điểm cuối cuộc gọi của tai nghe Bluetooth, nên tai nghe đang ở chất lượng cuộc gọi. Vào “Cài đặt › Hệ thống › Âm thanh › Đầu ra”, đổi sang thiết bị của cùng tai nghe không có chữ Hands-Free trong tên, rồi quay lại chọn nó.",
   "device.handsFree.outputOther": "Thiết bị phát mặc định của hệ thống (hoặc nguồn bạn chọn) là điểm cuối cuộc gọi của tai nghe Bluetooth, nên tai nghe đang ở chất lượng cuộc gọi. Trong phần cài đặt âm thanh, hãy chuyển tai nghe sang cấu hình A2DP (phát chất lượng cao), rồi quay lại chọn nó.",
+  "device.handsFree.outputChosen": "Nguồn bạn chọn là điểm cuối cuộc gọi của tai nghe Bluetooth, khiến tai nghe chuyển sang chất lượng cuộc gọi. Hãy chọn “{stereoName}” trong menu phía trên.",
   "device.handsFree.micHint": "Dùng micrô của tai nghe Bluetooth sẽ khiến tai nghe chuyển sang chất lượng cuộc gọi; nên dùng micrô tích hợp hoặc micrô có dây.",
   "start.start": "Bắt đầu",
   "start.stop": "Dừng",

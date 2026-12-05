@@ -45,6 +45,7 @@ export const ptBR: Messages = {
   "device.handsFree.outputWindows": "O dispositivo de reprodução padrão do Windows (ou a fonte que você escolheu) é o ponto de chamada do fone Bluetooth, por isso o fone está com qualidade de chamada. Em “Configurações › Sistema › Som › Saída”, mude para “{stereoName}” e depois volte aqui para escolhê-lo.",
   "device.handsFree.outputWindowsUnnamed": "O dispositivo de reprodução padrão do Windows (ou a fonte que você escolheu) é o ponto de chamada do fone Bluetooth, por isso o fone está com qualidade de chamada. Em “Configurações › Sistema › Som › Saída”, mude para o dispositivo do mesmo fone sem “Hands-Free” no nome e depois volte aqui para escolhê-lo.",
   "device.handsFree.outputOther": "O dispositivo de reprodução padrão do sistema (ou a fonte que você escolheu) é o ponto de chamada do fone Bluetooth, por isso o fone está com qualidade de chamada. Nas configurações de som, mude o fone para o perfil A2DP (reprodução de alta fidelidade) e depois volte aqui para escolhê-lo.",
+  "device.handsFree.outputChosen": "A fonte que você escolheu é o ponto de chamada dos fones Bluetooth, o que os deixa com qualidade de chamada. Escolha “{stereoName}” no menu acima.",
   "device.handsFree.micHint": "Usar o microfone de um fone Bluetooth deixa o fone com qualidade de chamada; prefira um microfone embutido ou com fio.",
   "start.start": "Iniciar",
   "start.stop": "Parar",

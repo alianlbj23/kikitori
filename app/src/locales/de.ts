@@ -45,6 +45,7 @@ export const de: Messages = {
   "device.handsFree.outputWindows": "Das Standard-Wiedergabegerät von Windows (oder die gewählte Quelle) ist der Telefon-Endpunkt des Bluetooth-Kopfhörers, deshalb klingt der Kopfhörer wie am Telefon. Stellen Sie unter „Einstellungen › System › Sound › Ausgabe“ auf „{stereoName}“ um und wählen Sie es dann hier aus.",
   "device.handsFree.outputWindowsUnnamed": "Das Standard-Wiedergabegerät von Windows (oder die gewählte Quelle) ist der Telefon-Endpunkt des Bluetooth-Kopfhörers, deshalb klingt der Kopfhörer wie am Telefon. Stellen Sie unter „Einstellungen › System › Sound › Ausgabe“ auf das Gerät desselben Kopfhörers ohne „Hands-Free“ im Namen um und wählen Sie es dann hier aus.",
   "device.handsFree.outputOther": "Das Standard-Wiedergabegerät des Systems (oder die gewählte Quelle) ist der Telefon-Endpunkt des Bluetooth-Kopfhörers, deshalb klingt der Kopfhörer wie am Telefon. Schalten Sie den Kopfhörer in den Toneinstellungen auf das A2DP-Profil (High Fidelity) um und wählen Sie ihn dann hier aus.",
+  "device.handsFree.outputChosen": "Die gewählte Quelle ist der Telefon-Endpunkt des Bluetooth-Kopfhörers, deshalb klingt der Kopfhörer wie am Telefon. Wählen Sie oben im Menü stattdessen „{stereoName}“.",
   "device.handsFree.micHint": "Das Mikrofon eines Bluetooth-Kopfhörers schaltet den Kopfhörer auf Telefonqualität. Verwenden Sie besser ein eingebautes oder kabelgebundenes Mikrofon.",
   "start.start": "Starten",
   "start.stop": "Stoppen",

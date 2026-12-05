@@ -148,10 +148,23 @@ describe("deviceMenuView with a Bluetooth headset", () => {
   });
 
   it("tells how to change the Windows output to the stereo endpoint by its name", () => {
-    expect(deviceMenuView("media", devices, "hf", "windows").hint).toBe(
-      "Windows 的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請到「設定 › 系統 › 音效 › 輸出」改成「耳機 (WH-1000XM5)」，再回來選它。",
+    const defaultHf = [stereo, { ...handsFree, is_default: true }];
+    expect(deviceMenuView("media", defaultHf, null, "windows").hint).toBe(
+      "使用系統預設的裝置。Windows 的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請到「設定 › 系統 › 音效 › 輸出」改成「耳機 (WH-1000XM5)」，再回來選它。",
     );
     expect(deviceMenuView("media", devices, "stereo", "windows").hint).toBe("影片翻譯會擷取電腦正在播放的聲音。");
+  });
+
+  it("only asks to choose the stereo endpoint in the menu when the hands-free one was chosen there", () => {
+    expect(deviceMenuView("media", devices, "hf", "windows").hint).toBe(
+      "你選的來源是藍牙耳機的通話端點，會讓耳機變成通話音質。請在上面的選單改選「耳機 (WH-1000XM5)」。",
+    );
+  });
+
+  it("still sends a chosen hands-free endpoint to the Windows setting when it is also the default", () => {
+    // The video plays on the default: choosing the stereo endpoint alone would record nothing.
+    const defaultHf = [stereo, { ...handsFree, is_default: true }];
+    expect(deviceMenuView("media", defaultHf, "hf", "windows").hint).toMatch(/^Windows 的預設播放裝置/);
   });
 
   it("describes the stereo endpoint without a name when the headset has none", () => {
@@ -161,7 +174,7 @@ describe("deviceMenuView with a Bluetooth headset", () => {
   });
 
   it("asks for the A2DP profile on Linux", () => {
-    expect(deviceMenuView("media", devices, "hf", "linux").hint).toBe(
+    expect(deviceMenuView("media", [stereo, { ...handsFree, is_default: true }], "hf", "linux").hint).toBe(
       "系統的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請在系統的音效設定把這副耳機切換成 A2DP 設定檔（高音質播放），再回來選它。",
     );
   });
@@ -216,6 +229,15 @@ describe("handsFreeAdvice", () => {
 
   it("falls back to the unnamed advice when the stereo endpoint is not listed", () => {
     expect(handsFreeAdvice([handsFree], handsFree, "windows")).toContain("不含 Hands-Free 的那個裝置");
+  });
+
+  it("names the stereo endpoint to choose in the menu for a chosen, non-default hands-free endpoint", () => {
+    const chosen = { ...handsFree, is_default: false };
+    expect(handsFreeAdvice([chosen, stereo], chosen, "windows", true)).toBe(
+      "你選的來源是藍牙耳機的通話端點，會讓耳機變成通話音質。請在上面的選單改選「Headphones (WH-1000XM4 Stereo)」。",
+    );
+    expect(handsFreeAdvice([chosen], chosen, "windows", true)).toContain("不含 Hands-Free 的那個裝置");
+    expect(handsFreeAdvice([handsFree, stereo], handsFree, "windows", true)).toMatch(/^Windows 的預設播放裝置/);
   });
 
   it("uses the A2DP wording off Windows, macOS included", () => {

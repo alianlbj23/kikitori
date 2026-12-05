@@ -1467,11 +1467,12 @@ function remindHandsFree(selected: string | null | undefined): void {
   remindedHandsFree.add(device.id);
   // The list of the moment: the advice names the stereo endpoint it had, in whatever language is current when drawn.
   const devices = state.devices;
+  const chosen = device.id === selected;
   notices.add({
     kind: "confirm",
     key: handsFreeNoticeKey(device.id),
     autoDismiss: false,
-    text: { lazy: () => handsFreeAdvice(devices, device, PLATFORM) },
+    text: { lazy: () => handsFreeAdvice(devices, device, PLATFORM, chosen) },
   });
 }
 

@@ -45,6 +45,7 @@ export const zhCN: Messages = {
   "device.handsFree.outputWindows": "Windows 的默认播放设备（或你选择的来源）是蓝牙耳机的通话端点，所以耳机变成了通话音质。请到“设置 › 系统 › 声音 › 输出”改成“{stereoName}”，再回来选择它。",
   "device.handsFree.outputWindowsUnnamed": "Windows 的默认播放设备（或你选择的来源）是蓝牙耳机的通话端点，所以耳机变成了通话音质。请到“设置 › 系统 › 声音 › 输出”改成同一副耳机中不含 Hands-Free 的那个设备，再回来选择它。",
   "device.handsFree.outputOther": "系统的默认播放设备（或你选择的来源）是蓝牙耳机的通话端点，所以耳机变成了通话音质。请在系统的声音设置中把这副耳机切换为 A2DP 配置文件（高保真播放），再回来选择它。",
+  "device.handsFree.outputChosen": "你选的来源是蓝牙耳机的通话端点，会让耳机变成通话音质。请在上面的菜单改选“{stereoName}”。",
   "device.handsFree.micHint": "使用蓝牙耳机的麦克风会让耳机变成通话音质，建议改用内置或有线麦克风。",
   "start.start": "开始",
   "start.stop": "停止",
