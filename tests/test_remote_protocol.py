@@ -710,5 +710,56 @@ class HostInfoTest(unittest.TestCase):
         self.assertIsNone(m["host"])
 
 
+class ServingTest(unittest.TestCase):
+    """「一對多」：A 驗證 `welcome.serving`，不合格或沒有時當 null、連線照常。"""
+
+    def parse(self, serving: object) -> Any:
+        welcome = json.loads(rp.welcome("0.5.0", {"fast": "a", "final": "b"}))
+        welcome["serving"] = serving
+        return rp.parse_server(json.dumps(welcome))["serving"]
+
+    def test_valid_counts_are_kept(self) -> None:
+        for serving in (
+            {"computers": 0, "others": 0, "max": 1},
+            {"computers": 3, "others": 2, "max": 4},
+            {"computers": 8, "others": 8, "max": 8},
+            # 上限剛被調低：已連上的不斷開，台數暫時超過上限
+            {"computers": 3, "others": 2, "max": 1},
+        ):
+            with self.subTest(serving=serving):
+                self.assertEqual(self.parse(serving), serving)
+        # 只留認得的欄位
+        self.assertEqual(
+            self.parse({"computers": 1, "others": 0, "max": 4, "names": ["x"]}),
+            {"computers": 1, "others": 0, "max": 4},
+        )
+
+    def test_missing_is_null(self) -> None:
+        # v0.5 的 B 不送
+        welcome = json.loads(rp.welcome("0.5.0", {}))
+        del welcome["serving"]
+        self.assertIsNone(rp.parse_server(json.dumps(welcome))["serving"])
+        self.assertIsNone(self.parse(None))
+
+    def test_invalid_is_null(self) -> None:
+        for serving in (
+            "2",
+            [2, 1, 4],
+            {"computers": 2, "others": 3, "max": 4},
+            {"computers": 9, "others": 0, "max": 8},
+            {"computers": 1, "others": 0, "max": 0},
+            {"computers": 1, "others": 0, "max": 9},
+            {"computers": -1, "others": 0, "max": 4},
+            {"computers": True, "others": 0, "max": 4},
+            {"computers": 1.0, "others": 0, "max": 4},
+            {"computers": 1, "others": 0},
+        ):
+            with (
+                self.subTest(serving=serving),
+                self.assertLogs("kikitori.remote.protocol", "WARNING"),
+            ):
+                self.assertIsNone(self.parse(serving))
+
+
 if __name__ == "__main__":
     unittest.main()

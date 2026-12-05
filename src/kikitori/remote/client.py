@@ -34,7 +34,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -260,6 +260,7 @@ class RemoteClientSession:
 
         self._models: dict[str, str] = {}
         self._host_info: dict[str, Any] | None = None
+        self._serving: dict[str, int] | None = None
         self._source: AudioSource | None = None
         self._cancelled = threading.Event()
         self._stopping = threading.Event()
@@ -279,6 +280,11 @@ class RemoteClientSession:
     def host_info(self) -> dict[str, Any] | None:
         """B 的能力（`welcome.host`，已驗證）；B 沒送或不合格時 None。"""
         return None if self._host_info is None else dict(self._host_info)
+
+    @property
+    def serving(self) -> dict[str, int] | None:
+        """B 正在服務幾台電腦（`welcome.serving`，已驗證）；B 沒送或不合格時 None。"""
+        return None if self._serving is None else dict(self._serving)
 
     @property
     def rtt_ms(self) -> float | None:
@@ -410,7 +416,9 @@ class RemoteClientSession:
         if kind == "busy":
             link.abort("busy")
             raise RemoteError(
-                "remote_busy", "the compute host is busy with another session"
+                "remote_busy",
+                "the compute host is busy: it is running subtitles itself or is "
+                "serving as many computers as it allows",
             )
         if kind == "incompatible":
             link.abort("incompatible")
@@ -424,6 +432,7 @@ class RemoteClientSession:
         models = reply["models"]
         self._models = {str(k)[:32]: str(v)[:200] for k, v in list(models.items())[:8]}
         self._host_info = reply.get("host")  # parse_server 已逐欄驗證（不合格為 None）
+        self._serving = reply.get("serving")
         return conn
 
     def _check_server_identity(self, connection: ClientConnection) -> None:
@@ -1013,6 +1022,18 @@ class _Invalid(Exception):
     """B 送來的某個欄位不合格（整則事件丟掉）。"""
 
 
+class HostProbe(NamedTuple):
+    """`probe_host()` 的結果（都已驗證）。
+
+    Attributes:
+        host: B 的能力（`HostInfo`）；B 沒送（舊版）或內容不合格時 None。
+        serving: B 正在服務幾台電腦 `{computers, others, max}`；B 沒送（v0.5 以前）或不合格時 None。
+    """
+
+    host: dict[str, Any] | None
+    serving: dict[str, int] | None
+
+
 def probe_host_info(
     *,
     identity: Identity,
@@ -1022,12 +1043,29 @@ def probe_host_info(
     app_version: str,
     timeout: float = PROBE_TIMEOUT,
 ) -> dict[str, Any] | None:
-    """查詢運算主機的能力（`HostInfo`，已驗證）；不開始字幕、不佔 B 的 GPU。
+    """查詢運算主機的能力（`HostInfo`，已驗證）；見 `probe_host()`（只回傳 `host`）。"""
+    return probe_host(
+        identity=identity,
+        servers=servers,
+        host=host,
+        port=port,
+        app_version=app_version,
+        timeout=timeout,
+    ).host
+
+
+def probe_host(
+    *,
+    identity: Identity,
+    servers: TrustStore,
+    host: str,
+    port: int,
+    app_version: str,
+    timeout: float = PROBE_TIMEOUT,
+) -> HostProbe:
+    """查詢運算主機的能力與正在服務幾台電腦；不開始字幕、不佔 B 的 GPU（也不佔名額）。
 
     與字幕連線用同一套連線與驗證（mTLS、SPKI pin、不走 proxy），只是 `hello` 帶 `intent: probe`。
-
-    Returns:
-        B 的能力；B 沒送（舊版）或內容不合格時 None。
 
     Raises:
         RemoteError: `remote_not_configured`、`remote_unreachable`（含逾時）、`remote_not_paired`、
@@ -1047,7 +1085,7 @@ def probe_host_info(
     conn.link.close(1000, "probe done")
     if not conn.link.join(max(0.0, deadline - time.monotonic())):
         conn.link.abort("probe done")
-    return client.host_info
+    return HostProbe(client.host_info, client.serving)
 
 
 def _ignore_status(

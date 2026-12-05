@@ -3,7 +3,8 @@
 位於 remote 模組的宿主層（docs/specs/remote-compute.md「B 的兩種宿主」）。與 GUI 共用同一個設定
 資料夾與 `compute/`（憑證、信任清單）。依使用者規則做成編號選單，不靠記指令參數：
 
-1. 開始提供運算（前景執行；執行中可按鍵配對、列出、斷開目前的電腦、看目前負荷）
+1. 開始提供運算（前景執行；執行中可按鍵配對、列出連線、選一台或全部斷開、看整台的負荷與台數；
+   可以同時替多台電腦處理，docs/specs/remote-compute.md「一對多」）
 2. 允許新的電腦配對（輸入另一台電腦上顯示的 6 位數）
 3. 已配對的電腦（列出／移除）
 4. 準備模型（套用硬體建議、下載辨識模型與翻譯模型；重用引擎的下載邏輯）
@@ -81,7 +82,8 @@ MENU = """
 """
 
 SERVING_HELP = (
-    "執行中：p＝配對新電腦  l＝已配對的電腦  d＝斷開目前的電腦  s＝目前負荷  q＝停止"
+    "執行中：p＝配對新電腦  l＝列出電腦與連線  d＝斷開（選一台或全部）"
+    "  s＝目前負荷與台數  q＝停止"
 )
 
 # 只用來讓作業系統挑出「往那個方向」會用的本機位址；UDP connect 不送出任何封包
@@ -209,7 +211,7 @@ def reachable_addresses(routed: list[str], named: list[str]) -> list[str]:
 
 
 class _Gate:
-    """GPU 使用權：無介面主機沒有自己的字幕 session，只有一台遠端電腦能用。"""
+    """GPU 使用權：無介面主機沒有自己的字幕 session；第一台電腦連上時取得，所有遠端電腦共用。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -327,7 +329,7 @@ class ComputeHost:
             ValueError: 還沒選監聽位址。
             OSError: 埠被佔用。
         """
-        from kikitori.pipeline.factory import build_session_components
+        from kikitori.pipeline.factory import SharedSessionComponents
         from kikitori.remote.server import RemoteServer
 
         compute = self.settings.compute
@@ -339,7 +341,7 @@ class ComputeHost:
             trust=self.trust,
             # 每場開始時重新讀檔：模型組合等用 B 目前的設定
             settings=self.reload_settings,
-            build_components=build_session_components,
+            components=SharedSessionComponents(),
             acquire_gpu=gate.acquire,
             release_gpu=gate.release,
             host=compute.listen_host,
@@ -677,9 +679,7 @@ def serve(host: ComputeHost, input_fn: InputFn, out: OutFn) -> None:
             elif command == "l":
                 list_peers(host, out)
             elif command == "d":
-                server = host.server
-                kicked = server is not None and server.disconnect()
-                out("已斷開目前的電腦。" if kicked else "目前沒有電腦連線。")
+                disconnect_from_menu(host, input_fn, out)
             elif command == "s":
                 out(load_line(host))
             elif command:
@@ -691,20 +691,59 @@ def serve(host: ComputeHost, input_fn: InputFn, out: OutFn) -> None:
         out("已停止提供運算。")
 
 
-def load_line(host: ComputeHost) -> str:
-    """目前負荷一行：完整辨識忙碌度、待處理句數、顯示卡記憶體（compute-capacity 六）。"""
+_PEER_STATES = {"connected": "連線中", "waiting_resume": "等待重新連線"}
+
+
+def disconnect_from_menu(host: ComputeHost, input_fn: InputFn, out: OutFn) -> bool:
+    """選單「斷開」：列出正在用這台的電腦，選一台或全部斷開；回傳是否斷開了任何一台。"""
     server = host.server
-    if server is None or server.owner_spki() is None:
+    peers = [] if server is None else server.peers()
+    if server is None or not peers:
+        out("目前沒有電腦連線。")
+        return False
+    names = {peer.spki: peer.name for peer in host.trust.peers()}
+    for i, peer in enumerate(peers, 1):
+        out(f"  {i}) {names.get(peer.spki, '?')}（{_PEER_STATES[peer.state]}）")
+    out("  a) 全部")
+    try:
+        answer = input_fn("要斷開哪一台？（空白取消）：").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    if not answer:
+        return False
+    if answer == "a":
+        kicked = server.disconnect()
+        out("已斷開所有電腦。" if kicked else "目前沒有電腦連線。")
+        return kicked
+    if not (answer.isdigit() and 1 <= int(answer) <= len(peers)):
+        out(f"無效的選項：{answer!r}")
+        return False
+    peer = peers[int(answer) - 1]
+    kicked = server.disconnect(peer.spki)
+    name = names.get(peer.spki, "?")
+    out(f"已斷開「{name}」。" if kicked else f"「{name}」已經離開了。")
+    return kicked
+
+
+def load_line(host: ComputeHost) -> str:
+    """目前負荷一行：台數、整台的完整辨識忙碌度、待處理句數、顯示卡記憶體（compute-capacity 六）。"""
+    server = host.server
+    peers = [] if server is None else server.peers()
+    if server is None or not peers:
         return "目前沒有電腦在用這台。"
-    metrics = server.current_metrics()
-    if metrics is None:
-        return "有電腦在用這台，模型還在載入（或正在等它重新連線）。"
-    busy = metrics.final_busy
+    count = (
+        f"正在替 {len(peers)} 台電腦處理（最多 {host.settings.compute.max_clients} 台）"
+    )
+    load = server.current_load()
+    if load is None:
+        return f"{count}；模型還在載入（或正在等它們重新連線）。"
+    busy = load["final_busy"]
     parts = [
+        count,
         "完整辨識忙碌度：還沒有資料"
         if busy is None
         else f"完整辨識忙碌度 {round(busy * 100)}%",
-        f"待處理 {metrics.backlog} 句",
+        f"待處理最多 {load['backlog']} 句",
     ]
     vram = host.vram()
     if vram is not None:
@@ -804,14 +843,19 @@ def _pair_finished(host: ComputeHost, update: PairingUpdate, out: OutFn) -> bool
 
 
 def list_peers(host: ComputeHost, out: OutFn) -> None:
-    """列出已配對的電腦（標出目前連線中的那台）。"""
+    """列出已配對的電腦，標出正在用這台的每一台（連線中、等待重新連線）。"""
     peers = host.trust.peers()
     if not peers:
         out("還沒有配對過任何電腦。")
         return
-    current = host.server.owner_spki() if host.server is not None else None
+    states = (
+        {}
+        if host.server is None
+        else {peer.spki: peer.state for peer in host.server.peers()}
+    )
     for i, peer in enumerate(peers, 1):
-        mark = "（連線中）" if peer.spki == current else ""
+        state = states.get(peer.spki)
+        mark = "" if state is None else f"（{_PEER_STATES[state]}）"
         out(f"  {i}) {peer.name}  {fingerprint(peer.spki)}  {peer.paired_at}{mark}")
 
 

@@ -183,7 +183,7 @@ class EngineRemoteCase(unittest.TestCase):
             identity=b_id,
             trust=self.b_trust,
             settings=Settings,
-            build_components=fake_services().build_components,
+            components=fake_services().shared_components,
             acquire_gpu=self.gate.acquire,
             release_gpu=self.gate.release,
             host="127.0.0.1",
@@ -345,15 +345,19 @@ class HostInfoTest(EngineRemoteCase):
 
     def test_host_info_returns_the_compute_hosts_capabilities(self) -> None:
         reply = self.call("remote.host_info", {})
-        self.assertEqual(reply.get("result"), {"host": HOST_INFO}, reply)
+        self.assertEqual(
+            reply.get("result"),
+            {"host": HOST_INFO, "serving": {"computers": 0, "others": 0, "max": 4}},
+            reply,
+        )
         # 只是查詢：沒有佔 B 的 GPU、沒有開始任何 session
         self.assertFalse(self.gate.held)
-        self.assertIsNone(self.remote.owner_spki())
+        self.assertEqual(self.remote.peers(), [])
         self.assertEqual(self.sink.events("status"), [])
 
     def test_host_info_is_answered_while_the_host_is_busy(self) -> None:
         self.assertTrue(self.gate.acquire())  # B 正在替別台或自己跑字幕
-        self.assertEqual(self.call("remote.host_info")["result"], {"host": HOST_INFO})
+        self.assertEqual(self.call("remote.host_info")["result"]["host"], HOST_INFO)
 
     def test_host_info_errors(self) -> None:
         self.assertEqual(
@@ -402,7 +406,11 @@ class HostSetModelsTest(EngineRemoteCase):
                 "translation": {"fast_model": "qwen3.5:9b"},
             },
         )
-        self.assertEqual(reply.get("result"), {"host": HOST_INFO}, reply)
+        self.assertEqual(
+            reply.get("result"),
+            {"host": HOST_INFO},
+            reply,
+        )
         self.assertEqual(
             self.manager.calls,
             [("A", {"final_model": "base"}, {"fast_model": "qwen3.5:9b"})],
