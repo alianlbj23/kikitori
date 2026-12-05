@@ -9,6 +9,7 @@ import errno
 import os
 import queue
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -39,6 +40,27 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def pairable(port: int) -> bool:
+    """`port` 的「主埠＋1」（配對埠）目前能不能綁定。"""
+    if port >= 65534:
+        return False
+    try:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", port + 1))
+    except OSError:
+        return False
+    return True
+
+
+def free_port_pair() -> int:
+    """回傳一個主埠，它與「主埠＋1」（配對埠）目前都沒人用（同 test_engine_remote_methods）。"""
+    for _ in range(50):
+        port = free_port()
+        if pairable(port):
+            return port
+    raise RuntimeError("no free port pair")
 
 
 class Script:
@@ -82,12 +104,31 @@ class HostCase(unittest.TestCase):
         return any(text in line for line in self.lines)
 
     def listen_on_loopback(self) -> int:
-        port = free_port()
+        # 配對埠是「主埠＋1」，也要是空的（見 LoopbackPortTest）
+        port = free_port_pair()
         # 監聽埠是 listen_port；port（這台連別台用的）留預設，確定主機不會用錯
         self.store.update(
             {"compute": {"listen_host": "127.0.0.1", "listen_port": port}}
         )
         return port
+
+
+class LoopbackPortTest(HostCase):
+    def test_the_pairing_port_next_to_the_main_port_is_free_too(self) -> None:
+        # Windows 依序配發臨時埠：「主埠＋1」（配對埠）常常剛被別的連線用掉，配對窗口就開不起來
+        # （2026-12-05 Windows CI：PairTest 兩個測試都因此失敗）
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            blocked = int(taken.getsockname()[1]) - 1
+            good = free_port_pair()
+            this_module = sys.modules[__name__]
+            with mock.patch.object(
+                this_module, "free_port", side_effect=[blocked, good]
+            ):
+                port = self.listen_on_loopback()
+        self.assertEqual(port, good)
+        self.assertEqual(self.store.get().compute.listen_port, good)
 
 
 class ListenHostTest(HostCase):
