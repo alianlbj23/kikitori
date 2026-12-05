@@ -21,6 +21,8 @@ experiments/silero_reset/data/
 
 # 遠端運算 GUI 驗收的截圖與 WebView2 設定資料夾（experiments/remote_compute/gui_cdp.mjs），不進 repo
 experiments/remote_compute/results/
+# 一對多實測（experiments/multi_client）的每次結果
+experiments/multi_client/results/
 
 # UI 審查腳本（experiments/ui-audit）的截圖與設定資料夾
 experiments/ui-audit/results/

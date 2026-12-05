@@ -74,7 +74,7 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 
 - 設定 `compute.remote_fast_model`、`compute.remote_final_model`：字串，空字串＝照運算主機的設定（預設）。只驗證格式（registry id 或空），是否下載由 B 判斷。
 - 遠端 session 開始時，非空的這兩個欄位放進 `session.start` 的 `settings.asr`。
-- 新引擎方法 `remote.host_info {}`：用設定的 `compute.host`／`compute.port`、`intent: "probe"` 連一次，回傳 `{host: HostInfo}`。錯誤碼沿用：`remote_not_configured`、`remote_unreachable`、`remote_not_paired`、`remote_incompatible`、`remote_identity_error`；逾時 10 秒。
+- 新引擎方法 `remote.host_info {}`：用設定的 `compute.host`／`compute.port`、`intent: "probe"` 連一次，回傳 `{host: HostInfo}`（一對多起另有 `serving`：運算主機目前替幾台電腦處理，見 `remote-compute.md`「一對多」）。錯誤碼沿用：`remote_not_configured`、`remote_unreachable`、`remote_not_paired`、`remote_incompatible`、`remote_identity_error`；逾時 10 秒。
 - Tauri 指令 `remote_host_info`（只進 `main.json`，結果再驗證一次）。
 
 ## 五、介面
@@ -90,7 +90,7 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 ## 六、無介面主機（`remote/host.py`）
 
 - 選單新增「選擇模型」：列出 `HostInfo.models`（編號、名稱、需要的記憶體、跑得動與否、已下載、建議、目前），選了未下載的就問要不要下載，再寫入 `asr.final_model`（即時模型不變）。
-- 提供運算中按 `s` 顯示目前的負荷一行（`final_busy`、VRAM）。
+- 提供運算中按 `s` 顯示目前的負荷一行（一對多起：台數與上限、整台的 `final_busy`、待處理最多的句數、VRAM）。
 
 ## 測試
 
@@ -130,11 +130,11 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 
 > 使用者：「變成 server 端時畫面 UI 應該要有什麼變化，不然沒感覺」。
 
-- **引擎**：B 在提供運算時，每秒送一次 `remote` 事件 `{kind: "serving", peer: {name, fingerprint, state} | null, session: {started_at_ms, sentences, mode} | null, metrics: {final_busy, rtf, backlog, gpu} | null}`（狀態改變時立即送一次；沒有連線時每 5 秒）。`sentences` 是這一場送出的完整字幕句數。
+- **引擎**：B 在提供運算時，每秒送一次 `remote` 事件 `{kind: "serving", peers: [{name, fingerprint, state, session: {started_at_ms, sentences, mode} | null}], max_clients, metrics: {final_busy, rtf, backlog, gpu} | null}`（狀態改變時立即送一次；沒有連線時每 5 秒）。`sentences` 是那一場送出的完整字幕句數。2026-12-05 一對多（ADR 0008）把原本單一的 `peer`／`session` 改成每台電腦一筆的 `peers`，`metrics` 是整台的負荷；細節見 `remote-compute.md`「一對多」。
 - **介面**（角色是「讓別台電腦用這台處理」時）：
   - 視窗頂端常駐標示「運算主機模式」（顏色與一般模式不同）。
-  - 字幕頁上方的「運算主機」面板取代空白提示：狀態圓點與大字（「等別台電腦連進來」／「正在替〇〇處理・已處理 N 句・12:34」）、這台的運算負荷（與第五節同一個元件：色條、折線、白話）、目前用的辨識與翻譯模型、按鈕「配對新電腦」「停止幫別台處理」。
-  - 有電腦連著時「開始」按鈕停用並說明「別台電腦正在使用這台的顯示卡」。
+  - 字幕頁上方的「運算主機」面板取代空白提示：狀態圓點與大字（「等別台電腦連進來」／一對多起「正在替 N 台電腦處理（最多 M 台）」）、每台電腦一列（「〇〇・影片翻譯・已處理 N 句・12:34」、還沒開始、連線中斷等待重連，各自一個「中斷連線」）、這台整台的運算負荷（與第五節同一個元件：色條、折線、白話）、目前用的辨識與翻譯模型、按鈕「配對新電腦」（還沒到上限時）「停止幫別台處理」。
+  - 有任何電腦連著（或等待重連）時「開始」按鈕停用並說明「別台電腦正在使用這台的顯示卡」。
   - 收到 `host_changed` 時顯示通知。
 - 不顯示 A 的字幕內容（只顯示句數），避免運算主機的人看到別人的對話。
 
@@ -147,6 +147,6 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 - 視窗頂端常駐**模式列**，顏色＋圖示＋文字三者一起（不只靠顏色，色弱也分得出來）：
   - 本機：低調，圖示（單台電腦）＋「這台電腦處理」；主色維持原本的靛藍。
   - 用戶端：天藍；圖示（兩台電腦與箭頭）＋「使用運算主機：GTX 1080 Ti・延遲 3 ms」與連線圓點（連著／重連中／未連線）。
-  - 運算主機：紫；圖示（伺服器）＋「運算主機模式：等別台電腦連進來」或「正在替〇〇處理・已處理 N 句」。
+  - 運算主機：紫；圖示（伺服器）＋「運算主機模式：等別台電腦連進來」或「正在替 N 台電腦處理（最多 M 台）」（一對多前是「正在替〇〇處理・已處理 N 句」）。
 - 模式主色同時用在視窗邊緣的細框、左側欄選中的角色、「開始」按鈕。模式色刻意避開負荷圖的綠、黃、紅。
 - 深淺色主題都要符合對比（文字 4.5:1）；切換模式時顏色以短轉場變化（尊重 `prefers-reduced-motion`）。
