@@ -6,6 +6,7 @@
 裝置以原生取樣率、原生聲道數、float32 開啟，不靠系統轉換格式。
 """
 
+import dataclasses
 import importlib
 import logging
 import threading
@@ -26,6 +27,7 @@ from kikitori.capture.errors import (
     DeviceLostError,
     DeviceNotFoundError,
 )
+from kikitori.capture.hands_free import Endpoint, hands_free_flags, stereo_alternatives
 from kikitori.capture.resample import MAX_CHANNELS
 from kikitori.capture.threaded import (
     JOIN_TIMEOUT,
@@ -70,13 +72,15 @@ class _Entry:
     native_id: str
     name: str
     info: dict[str, Any]
+    hands_free: bool = False
 
 
 def _enumerate(pa_mod: ModuleType, pa: Any) -> list[_Entry]:
     """列出 WASAPI 的 loopback 與輸入裝置。
 
     PortAudio 的裝置索引在裝置增減後會變動，所以對外 id 用裝置名稱；
-    同名裝置依出現順序加上 "#2"、"#3" 區分。
+    同名裝置依出現順序加上 "#2"、"#3" 區分。`hands_free` 依整份清單判斷（名稱看不出是
+    耳機的藍牙麥克風，要靠同一副耳機的免持播放端點才認得出來）。
     """
     try:
         infos = list(
@@ -98,7 +102,11 @@ def _enumerate(pa_mod: ModuleType, pa: Any) -> list[_Entry]:
         seen[(kind, name)] += 1
         n = seen[(kind, name)]
         entries.append(_Entry(kind, name if n == 1 else f"{name}#{n}", name, info))
-    return entries
+    flags = hands_free_flags([Endpoint(e.name, e.kind) for e in entries])
+    return [
+        dataclasses.replace(e, hands_free=flag)
+        for e, flag in zip(entries, flags, strict=True)
+    ]
 
 
 def _default_index(pa: Any, kind: DeviceKind) -> int | None:
@@ -114,7 +122,11 @@ def _default_index(pa: Any, kind: DeviceKind) -> int | None:
 
 
 def list_devices(pa_mod: ModuleType) -> list[DeviceInfo]:
-    """列出 WASAPI loopback 與麥克風裝置。"""
+    """列出 WASAPI loopback 與麥克風裝置。
+
+    預設裝置一律照系統：預設播放裝置是藍牙免持端點時，影片本身也播到那裡，改錄立體聲端點
+    只會錄到靜音；所以不替換，只以 `hands_free`／`stereo_device_id` 讓介面告訴使用者怎麼改。
+    """
     with _PA_LOCK:
         pa = pa_mod.PyAudio()
         try:
@@ -124,14 +136,20 @@ def list_devices(pa_mod: ModuleType) -> list[DeviceInfo]:
             }
         finally:
             pa.terminate()
+    ids = [make_device_id(e.kind, e.native_id) for e in entries]
+    stereo = stereo_alternatives(
+        [Endpoint(e.name, e.kind) for e in entries], [e.hands_free for e in entries]
+    )
     return [
         DeviceInfo(
-            id=make_device_id(e.kind, e.native_id),
+            id=device_id,
             name=e.name,
             kind=e.kind,
             is_default=int(e.info["index"]) == defaults[e.kind],
+            hands_free=e.hands_free,
+            stereo_device_id=None if alt is None else ids[alt],
         )
-        for e in entries
+        for e, device_id, alt in zip(entries, ids, stereo, strict=True)
     ]
 
 

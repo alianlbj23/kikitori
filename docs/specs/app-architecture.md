@@ -65,6 +65,8 @@ class DeviceInfo:
     name: str
     kind: Literal["loopback", "microphone"]
     is_default: bool
+    hands_free: bool = False  # 藍牙耳機的免持端點或免持模式的麥克風（見 capture.md）
+    stereo_device_id: str | None = None  # 免持端點所屬耳機的立體聲端點
 ```
 
 - 降混音與重採樣在 capture 內完成。

@@ -349,6 +349,7 @@ import {
   engineLogNotice,
   failureNotice,
   gpuReminderNotice,
+  handsFreeNoticeKey,
   offerNotice,
   savedFileNotice,
   sessionErrorNotice,
@@ -367,7 +368,15 @@ import {
   type NoticeInput,
   type NoticeText,
 } from "../lib/notices";
-import { deviceMenuView, modeNoteText, railSummary, scrollHints, sessionInfoPreview } from "../lib/rail";
+import {
+  deviceMenuView,
+  handsFreeAdvice,
+  pendingHandsFreeReminder,
+  modeNoteText,
+  railSummary,
+  scrollHints,
+  sessionInfoPreview,
+} from "../lib/rail";
 import { readyChecklist, type ChecklistAction, type ChecklistRow } from "../lib/ready-checklist";
 import { platformOf, shortcutNoteView } from "../lib/shortcuts";
 import { ClearUndo, mergeLogs } from "../lib/transcript-clear";
@@ -1419,19 +1428,52 @@ function renderModeNotes(): void {
   renderTranscriptEmpty();
 }
 
+/** Hands-free devices already pointed out in this run (lib/rail.ts pendingHandsFreeReminder). */
+const remindedHandsFree = new Set<string>();
+
 function renderDevices(): void {
-  const kind = state.mode === "media" ? "loopback" : "microphone";
-  const list = state.devices.filter((d) => d.kind === kind);
   const selected = state.mode === "media" ? state.settings?.media_device_id : state.settings?.interpret_device_id;
   // X-13: the default entry carries the device's own name; 「使用系統預設的裝置」 moved to the hint.
-  const view = deviceMenuView(state.mode, state.devices, selected);
-  const options = [h("option", { value: "" }, view.defaultLabel), ...list.map((d) => h("option", { value: d.id }, d.name))];
+  const view = deviceMenuView(state.mode, state.devices, selected, PLATFORM);
+  const options = [
+    h("option", { value: "" }, view.defaultLabel),
+    ...view.options.map((o) => h("option", { value: o.id }, o.label)),
+  ];
   replace(el.device, ...options);
-  const known = list.some((d) => d.id === selected);
+  const known = view.options.some((o) => o.id === selected);
   el.device.value = selected && known ? selected : "";
   el.deviceHint.textContent = view.hint;
   // The 171 px menu cuts long names off: the whole name on hover.
   el.device.title = deviceName();
+  remindHandsFree(selected);
+}
+
+/**
+ * A Bluetooth headset's hands-free endpoint or microphone keeps the headset in
+ * call quality for as long as it is open: say once what to do about it, the
+ * first time the mode would use it. The menu's warning and hint stay; this
+ * notice is the one that is seen. A reminder about a device no longer in use
+ * (another source chosen, the system default changed, the other mode) is
+ * taken down: its advice no longer applies.
+ */
+function remindHandsFree(selected: string | null | undefined): void {
+  const inUse = pendingHandsFreeReminder(state.mode, state.devices, selected, new Set());
+  for (const id of remindedHandsFree) {
+    if (id !== inUse) notices.removeByKey(handsFreeNoticeKey(id));
+  }
+  const id = pendingHandsFreeReminder(state.mode, state.devices, selected, remindedHandsFree);
+  const device = state.devices.find((d) => d.id === id);
+  if (!device) return;
+  remindedHandsFree.add(device.id);
+  // The list of the moment: the advice names the stereo endpoint it had, in whatever language is current when drawn.
+  const devices = state.devices;
+  const chosen = device.id === selected;
+  notices.add({
+    kind: "confirm",
+    key: handsFreeNoticeKey(device.id),
+    autoDismiss: false,
+    text: { lazy: () => handsFreeAdvice(devices, device, PLATFORM, chosen) },
+  });
 }
 
 /** The sound source the menu shows (its option text). */

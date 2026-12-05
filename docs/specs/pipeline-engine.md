@@ -621,6 +621,13 @@ UI 流程見 `ui.md`「自動推薦」。
 辭典在第一句需要標的字幕時才開啟，session 結束（送出結束狀態之前）、執行中關閉、引擎結束時釋放；沒有辭典或分析失敗時該句不帶 `ruby`、
 記一次 warning，字幕照常送出（`engine/furigana_service.py`）。
 
+### 協定變更（藍牙免持端點，2026-12-04）
+
+`protocol_version` 維持 1；全部是新增（細節與理由見 `capture.md`「藍牙耳機與免持端點」）：
+
+1. **`devices.list` 的 `DeviceInfo`** 新增 `hands_free: bool`：藍牙耳機的免持（HFP／HSP）端點或免持模式的麥克風；開啟它會讓整副耳機切成通話音質。舊 UI 忽略；UI 收到沒有這個欄位的結果（舊引擎）時當成 false。
+2. **`DeviceInfo`** 新增 `stereo_device_id: str | null`：免持端點所屬耳機的立體聲端點 id（同類型、非免持），介面用它的實際名稱建議使用者改系統的預設播放裝置；沒有或不是免持端點時為 null，舊引擎沒有這個欄位時 UI 當成 null。`is_default` 與 `session.start` 的預設裝置不變（照系統預設，免持端點也照開：替換會在預設播放裝置就是免持端點時錄到靜音）。
+
 ## 入口
 
 - `kikitori engine`：啟動 stdio 引擎（給 Tauri；開發時 `uv run kikitori engine`）。`python -m kikitori engine` 相同。
