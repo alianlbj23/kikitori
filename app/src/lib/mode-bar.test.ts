@@ -54,25 +54,31 @@ describe("mode bar", () => {
     expect([colours.size, icons.size]).toEqual([3, 3]);
   });
 
-  it("follows each serving event's sentence count (main.ts renders the bar on every one)", () => {
-    const status = { enabled: true, listening: true, listen_host: "", port: 47100, error: null, peer: null };
+  it("follows each serving event's computer count (main.ts renders the bar on every one)", () => {
+    const status = { enabled: true, listening: true, listen_host: "", port: 47100, error: null, peers: [] };
     const models = { asr: { fast: "a", final: "b" }, translation: { fast: "", final: "" } };
-    const event = (sentences: number): ServingEvent => ({
-      peer: { name: "A-PC", fingerprint: "aaaa", state: "connected" },
-      session: { started_at_ms: 0, sentences, mode: "media" },
+    const computer = (name: string, fingerprint: string) => ({
+      name,
+      fingerprint,
+      state: "connected" as const,
+      session: { started_at_ms: 0, sentences: 3, mode: "media" },
+    });
+    const event = (count: number): ServingEvent => ({
+      peers: [computer("A-PC", "aaaa"), computer("C-PC", "cccc")].slice(0, count),
+      max_clients: 4,
       metrics: null,
     });
     const bar = (serving: ServingState): string =>
       modeBarView(
         input(
           { server_enabled: true },
-          { serveHeadline: servePanelView({ serving, status, models, nowMs: 0 }).headline },
+          { serveHeadline: servePanelView({ serving, status, models, maxClients: 4, nowMs: 0 }).headline },
         ),
       ).text;
-    let serving = applyServing(emptyServing(), event(3));
-    expect(bar(serving)).toBe("運算主機模式：正在替 A-PC 處理・已處理 3 句");
-    serving = applyServing(serving, event(4));
-    expect(bar(serving)).toBe("運算主機模式：正在替 A-PC 處理・已處理 4 句");
+    let serving = applyServing(emptyServing(), event(1));
+    expect(bar(serving)).toBe("運算主機模式：正在替 1 台電腦處理（最多 4 台）");
+    serving = applyServing(serving, event(2));
+    expect(bar(serving)).toBe("運算主機模式：正在替 2 台電腦處理（最多 4 台）");
   });
 
   it("names the compute host's card and the latency while connected", () => {

@@ -922,8 +922,10 @@ pub fn check_host_info(value: Value) -> Result<HostInfo, String> {
 
 /// `welcome.serving` as `remote.host_info` passes it on: how many computers
 /// the compute host serves (remote-compute.md "一對多").
+/// Unknown keys are dropped rather than refused (as the engine's
+/// `parse_serving`): a newer compute host may say more without this computer
+/// losing the counts it understands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ServingCounts {
     pub computers: u8,
     pub others: u8,
@@ -2139,6 +2141,13 @@ mod tests {
             host_info_result(json!({ "serving": over }))["serving"],
             over
         );
+        // A newer compute host may say more: the known counts are kept, nothing else.
+        assert_eq!(
+            host_info_result(
+                json!({ "serving": {"computers": 1, "others": 0, "max": 4, "names": ["x"]} })
+            )["serving"],
+            json!({"computers": 1, "others": 0, "max": 4})
+        );
         // An older compute host sends none.
         assert_eq!(
             host_info_result(json!({ "host": null })),
@@ -2151,7 +2160,6 @@ mod tests {
             json!({"computers": 1, "others": 0, "max": 9}),
             json!({"computers": -1, "others": 0, "max": 4}),
             json!({"computers": 1, "others": 0}),
-            json!({"computers": 1, "others": 0, "max": 4, "names": ["x"]}),
             json!("2"),
         ] {
             assert_eq!(

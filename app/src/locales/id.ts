@@ -831,6 +831,9 @@ export const id: Messages = {
   "compute.serve": "Memproses untuk komputer lain",
   "compute.hintServeWaiting": "Menunggu komputer lain terhubung",
   "compute.hintServeBusy": "Sedang memproses untuk {name}",
+  "compute.hintServeMany": {
+    other: "Sedang memproses untuk {count} komputer",
+  },
   "compute.hintServeReconnect": "Koneksi ke {name} terputus; menunggu tersambung lagi",
   "compute.hintServeError": "Komputer lain tidak bisa terhubung: {error}",
   "compute.hintServeOff": "Bersiap menerima komputer lain",
@@ -846,7 +849,7 @@ export const id: Messages = {
   "status.code.remote_not_configured": "Host komputasi (komputer yang mengerjakan pengenalan untuk Anda) belum diatur. Masukkan alamatnya dan pasangkan di Pengaturan > Serahkan pekerjaan ke komputer lain.",
   "status.code.remote_unreachable": "Tidak dapat menjangkau host komputasi. Periksa alamat dan port, serta pastikan \"Terima koneksi dari komputer lain\" aktif di sana.",
   "status.code.remote_not_paired": "Komputer ini belum dipasangkan dengan host komputasi, atau host telah menghapusnya. Pasangkan ulang.",
-  "status.code.remote_busy": "Host komputasi sedang sibuk melayani komputer lain atau sesinya sendiri. Coba lagi nanti.",
+  "status.code.remote_busy": "Host komputasi sedang menjalankan subtitel sendiri, atau sudah melayani komputer sebanyak batas yang diizinkan. Coba lagi nanti.",
   "status.code.remote_incompatible": "Versi kikitori di host komputasi tidak kompatibel dengan versi ini. Perbarui keduanya ke versi yang sama.",
   "status.code.remote_lost": "Koneksi ke host komputasi terputus lebih dari 30 detik; subtitle dihentikan.",
   "status.code.remote_model_not_downloaded": "Host komputasi belum memiliki model yang diperlukan. Unduh di host komputasi, lalu mulai lagi.",
@@ -898,6 +901,11 @@ export const id: Messages = {
   "serve.peers": "Komputer yang dipasangkan",
   "serve.peersEmpty": "Belum ada komputer yang dipasangkan.",
   "serve.current": "Komputer yang terhubung",
+  "serve.maxClients": "Maksimal komputer sekaligus",
+  "serve.maxClientsHelp": "Komputer-komputer berbagi kartu grafis komputer ini: makin banyak sekaligus, makin lambat subtitel masing-masing. Menurunkannya tidak memutus siapa pun; hanya menolak komputer baru.",
+  "serve.maxClientsOption": {
+    other: "{count} komputer",
+  },
   "serve.currentNone": "Tidak ada komputer yang terhubung.",
   "serve.peerConnected": "{name}: terhubung",
   "serve.peerWaiting": "{name}: koneksi terputus, menunggu tersambung kembali",
@@ -912,6 +920,7 @@ export const id: Messages = {
   "error.serveSet": "Tidak dapat mengubah \"Kerjakan untuk komputer lain\"",
   "error.identityReset": "Tidak bisa membuat ulang identitas komputer ini",
   "error.disconnect": "Tidak dapat memutuskan koneksi",
+  "error.saveMaxClients": "Tidak bisa menyimpan jumlah maksimal komputer sekaligus",
   "pair.titleClient": "Pasangkan dengan host komputasi",
   "pair.titleServer": "Pasangkan komputer baru",
   "pair.connecting": "Menghubungkan ke {host}…",
@@ -962,6 +971,10 @@ export const id: Messages = {
   "host.failed": "Tidak bisa mengambil info host komputasi: {reason}",
   "host.noInfo": "Host komputasi tidak melaporkan kemampuannya (mungkin versi lama).",
   "host.notAsked": "Host komputasi belum diperiksa.",
+  "host.othersUsing": {
+    other: "{count} komputer lain sedang memakai host komputasi ini",
+  },
+  "host.othersBlockChange": "Komputer lain sedang memakai host komputasi ini, jadi modelnya belum bisa diganti sekarang",
   "host.refresh": "Muat ulang",
   "host.model": "Model pengenalan final",
   "host.optionMissing": "{model} (tidak ada di host komputasi)",
@@ -1015,6 +1028,12 @@ export const id: Messages = {
   "serve.headConnected": "{name} sudah terhubung tetapi belum memulai subtitel",
   "serve.headBusy": {
     other: "Sedang memproses untuk {name} · {count} kalimat selesai",
+  },
+  "serve.headMany": {
+    other: "Melayani {count} komputer (maksimal {max})",
+  },
+  "serve.rowBusy": {
+    other: "{name} · {mode} · {count} kalimat selesai · {time}",
   },
   "serve.headReconnect": "{name} kehilangan koneksi; menunggu tersambung lagi",
   "serve.headError": "Komputer lain tidak bisa terhubung",

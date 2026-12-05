@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { describeStatusError } from "./format";
 import { setLocale, t } from "./i18n";
@@ -22,6 +22,7 @@ import {
   hostInfoActions,
   hostInfoErrorText,
   hostInfoShortError,
+  hostModelsShared,
   hostSummary,
   isExpectedHostInfoFailure,
   isPairDialogFinished,
@@ -31,6 +32,7 @@ import {
   needsLocalModels,
   normalizeDigits,
   openPairDialog,
+  othersUsingText,
   pairAnswering,
   pairCommandDone,
   pairCommandFailed,
@@ -44,10 +46,12 @@ import {
   pairedDate,
   parseHostInfo,
   parseHostInfoResult,
+  parseHostProbeResult,
   parseListenPort,
   parsePairingState,
   parsePort,
   parseRemoteEvent,
+  parseServingCounts,
   trustedNames,
   parseRemoteStatus,
   reconnectNotice,
@@ -86,7 +90,7 @@ function statusPayload(over: Record<string, unknown> = {}): Record<string, unkno
       listen_host: "192.168.8.236",
       port: 47100,
       error: null,
-      peer: { name: "DESKTOP-1", fingerprint: "ffff ffff", state: "connected" },
+      peers: [{ name: "DESKTOP-1", fingerprint: "ffff ffff", state: "connected" }],
     },
     addresses: ["192.168.8.236", "100.88.94.10"],
     peers: [{ spki: SPKI_B, name: "DESKTOP-1", fingerprint: "ffff ffff ffff ffff", paired_at: "2026-11-20T03:04:05Z" }],
@@ -121,6 +125,7 @@ describe("settings.compute", () => {
         server_enabled: true,
         listen_host: "fd7a::1",
         listen_port: 47300,
+        max_clients: 2,
         // Removed by compute-capacity.md 七; an engine that still sends them is not an error.
         remote_fast_model: "",
         remote_final_model: "large-v3",
@@ -136,7 +141,19 @@ describe("settings.compute", () => {
       server_enabled: true,
       listen_host: "fd7a::1",
       listen_port: 47300,
+      max_clients: 2,
     });
+  });
+
+  it("reads how many computers this compute host serves at once, 1–8, 4 when an older engine says nothing", () => {
+    const warnings: string[] = [];
+    const read = (v: unknown) => computeFromSettings({ max_clients: v }, (f) => warnings.push(f)).max_clients;
+    expect(DEFAULT_COMPUTE.max_clients).toBe(4);
+    expect(computeFromSettings({}, (f) => warnings.push(f)).max_clients).toBe(4);
+    expect([read(1), read(8)]).toEqual([1, 8]);
+    expect(warnings).toEqual([]);
+    expect([read(0), read(9), read(2.5), read("4"), read(true), read(null)]).toEqual([4, 4, 4, 4, 4, 4]);
+    expect(warnings).toEqual(new Array(6).fill("compute.max_clients"));
   });
 
   it("keeps the listening port apart from the port this computer connects to", () => {
@@ -163,7 +180,15 @@ describe("settings.compute", () => {
   it("falls back field by field and names each malformed field", () => {
     const warnings: string[] = [];
     const c = computeFromSettings(
-      { mode: "cloud", host: "http://x/y", port: 80, server_enabled: "yes", listen_host: "0.0.0.0; rm", listen_port: -1 },
+      {
+        mode: "cloud",
+        host: "http://x/y",
+        port: 80,
+        server_enabled: "yes",
+        listen_host: "0.0.0.0; rm",
+        listen_port: -1,
+        max_clients: 99,
+      },
       (f) => warnings.push(f),
     );
     expect(c).toEqual(DEFAULT_COMPUTE);
@@ -174,6 +199,7 @@ describe("settings.compute", () => {
       "compute.server_enabled",
       "compute.listen_host",
       "compute.listen_port",
+      "compute.max_clients",
     ]);
   });
 
@@ -316,7 +342,7 @@ describe("remote.status", () => {
       listen_host: "192.168.8.236",
       port: 47100,
       error: null,
-      peer: { name: "DESKTOP-1", fingerprint: "ffff ffff", state: "connected" },
+      peers: [{ name: "DESKTOP-1", fingerprint: "ffff ffff", state: "connected" }],
     });
     expect(s.addresses).toEqual(["192.168.8.236", "100.88.94.10"]);
     expect(s.peers).toHaveLength(1);
@@ -330,12 +356,12 @@ describe("remote.status", () => {
       statusPayload({
         identity: null,
         identity_error: "cert.pem unreadable",
-        server: { enabled: false, listening: false, listen_host: "", port: 47100, error: null, peer: null },
+        server: { enabled: false, listening: false, listen_host: "", port: 47100, error: null, peers: [] },
       }),
     );
     expect(s.identity).toBeNull();
     expect(s.identity_error).toBe("cert.pem unreadable");
-    expect(s.server.peer).toBeNull();
+    expect(s.server.peers).toEqual([]);
     expect(s.server.listen_host).toBe("");
   });
 
@@ -344,7 +370,17 @@ describe("remote.status", () => {
     ["server missing", statusPayload({ server: undefined })],
     ["port out of range", statusPayload({ server: { ...(statusPayload().server as object), port: 80 } })],
     ["listen host not an IP", statusPayload({ server: { ...(statusPayload().server as object), listen_host: "x.com" } })],
-    ["peer state unknown", statusPayload({ server: { ...(statusPayload().server as object), peer: { name: "x", fingerprint: "ffff", state: "busy" } } })],
+    ["peer state unknown", statusPayload({ server: { ...(statusPayload().server as object), peers: [{ name: "x", fingerprint: "ffff", state: "busy" }] } })],
+    ["peers not a list", statusPayload({ server: { ...(statusPayload().server as object), peers: { name: "x" } } })],
+    [
+      "more computers than any limit",
+      statusPayload({
+        server: {
+          ...(statusPayload().server as object),
+          peers: new Array(9).fill({ name: "x", fingerprint: "ffff", state: "connected" }),
+        },
+      }),
+    ],
     ["address not an IP", statusPayload({ addresses: ["192.168.1.2", "evil host"] })],
     ["spki not hex", statusPayload({ servers: [{ spki: "zz", name: "B", fingerprint: "ffff", paired_at: "x" }] })],
     ["fingerprint with markup", statusPayload({ identity: { fingerprint: "<b>05aa</b>" } })],
@@ -371,30 +407,26 @@ describe("engine://remote events", () => {
   });
 
   it("parses server changes and applies them to the last status", () => {
-    const ev = parseRemoteEvent({
-      kind: "server",
-      listening: true,
-      peer: { name: "A-PC", fingerprint: "aaaa bbbb", state: "waiting_resume" },
-      error: null,
-    });
-    expect(ev).toEqual({
-      kind: "server",
-      listening: true,
-      peer: { name: "A-PC", fingerprint: "aaaa bbbb", state: "waiting_resume" },
-      error: null,
-    });
+    const peers = [
+      { name: "A-PC", fingerprint: "aaaa bbbb", state: "waiting_resume" },
+      { name: "C-PC", fingerprint: "cccc dddd", state: "connected" },
+    ];
+    const ev = parseRemoteEvent({ kind: "server", listening: true, peers, error: null });
+    expect(ev).toEqual({ kind: "server", listening: true, peers, error: null });
     if (ev.kind !== "server") throw new Error("expected a server event");
     const before = parseRemoteStatus(statusPayload());
     const after = withServerEvent(before, ev);
     expect(after.server.listening).toBe(true);
-    expect(after.server.peer?.state).toBe("waiting_resume");
+    expect(after.server.peers.map((p) => p.state)).toEqual(["waiting_resume", "connected"]);
     expect(after.server.listen_host).toBe(before.server.listen_host);
     expect(after.peers).toBe(before.peers);
   });
 
   it("rejects unknown kinds and malformed bodies", () => {
     expect(() => parseRemoteEvent({ kind: "other" })).toThrow(ValidationError);
-    expect(() => parseRemoteEvent({ kind: "server", listening: "yes", peer: null })).toThrow(ValidationError);
+    expect(() => parseRemoteEvent({ kind: "server", listening: "yes", peers: [] })).toThrow(ValidationError);
+    // A server event without `peers` (none connected) is an empty list, as Rust's `serde(default)`.
+    expect(parseRemoteEvent({ kind: "server", listening: true, error: null })).toMatchObject({ peers: [] });
     expect(() => parseRemoteEvent({ kind: "pairing", role: "both", state: "waiting" })).toThrow(ValidationError);
     expect(() => parsePairingState({ role: "server", state: "waiting", peer_name: 7 })).toThrow(ValidationError);
   });
@@ -686,7 +718,7 @@ describe("rail and compute host section", () => {
     const serving = remote({ server_enabled: true, listen_host: "192.168.8.236" });
     const base = statusPayload().server as Record<string, unknown>;
     const at = (server: Record<string, unknown>) => parseRemoteStatus(statusPayload({ server: { ...base, ...server } }));
-    expect(computeRailView(serving, null, at({ enabled: true, listening: true, peer: null }))).toEqual({
+    expect(computeRailView(serving, null, at({ enabled: true, listening: true, peers: [] }))).toEqual({
       hint: t("compute.hintServeWaiting"),
       error: false,
       rtt: null,
@@ -695,9 +727,17 @@ describe("rail and compute host section", () => {
     expect(computeRailView(serving, 5, at({ enabled: true, listening: true })).hint).toBe(
       t("compute.hintServeBusy", { name: "DESKTOP-1" }),
     );
-    const waiting = at({ listening: true, peer: { name: "A-PC", fingerprint: "ffff", state: "waiting_resume" } });
+    const waiting = at({ listening: true, peers: [{ name: "A-PC", fingerprint: "ffff", state: "waiting_resume" }] });
     expect(computeRailView(serving, null, waiting).hint).toBe(t("compute.hintServeReconnect", { name: "A-PC" }));
-    expect(computeRailView(serving, null, at({ error: "port in use", peer: null }))).toEqual({
+    const two = at({
+      listening: true,
+      peers: [
+        { name: "A-PC", fingerprint: "aaaa", state: "connected" },
+        { name: "C-PC", fingerprint: "cccc", state: "waiting_resume" },
+      ],
+    });
+    expect(computeRailView(serving, null, two).hint).toBe("正在替 2 台電腦處理");
+    expect(computeRailView(serving, null, at({ error: "port in use", peers: [] }))).toEqual({
       hint: t("compute.hintServeError", { error: t("serve.errorOther") }),
       error: true,
       rtt: null,
@@ -807,6 +847,46 @@ describe("compute host capacity", () => {
     expect(parseHostInfoResult(null)).toBeNull();
   });
 
+  it("reads how many computers use the compute host from remote.host_info, null when absent or malformed", () => {
+    expect(parseHostProbeResult({ host: null, serving: { computers: 3, others: 2, max: 4 } })).toEqual({
+      host: null,
+      serving: { computers: 3, others: 2, max: 4 },
+    });
+    // A v0.5 compute host sends no counts.
+    expect(parseHostProbeResult({ host: null })).toEqual({ host: null, serving: null });
+    expect(parseHostProbeResult(null)).toEqual({ host: null, serving: null });
+    // Lowering the limit disconnects nobody: more computers than the limit is still true.
+    expect(parseServingCounts({ computers: 4, others: 3, max: 2 })).toEqual({ computers: 4, others: 3, max: 2 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const bad of [
+      { computers: 1, others: 2, max: 4 },
+      { computers: 9, others: 0, max: 8 },
+      { computers: 1, others: 0, max: 0 },
+      { computers: 1, others: -1, max: 4 },
+      { computers: 1.5, others: 0, max: 4 },
+      { computers: "1", others: 0, max: 4 },
+      { computers: 1, others: 0 },
+      [1, 0, 4],
+      "3",
+    ]) {
+      expect(parseServingCounts(bad), JSON.stringify(bad)).toBeNull();
+    }
+    expect(warn).toHaveBeenCalledTimes(9);
+    // A newer compute host may say more: the known counts are kept, nothing else.
+    expect(parseServingCounts({ computers: 1, others: 0, max: 4, names: ["x"] })).toEqual({ computers: 1, others: 0, max: 4 });
+    warn.mockRestore();
+  });
+
+  it("tells this computer how many others use the compute host, and locks changing its models then", () => {
+    expect(othersUsingText(null)).toBeNull();
+    expect(othersUsingText({ computers: 1, others: 0, max: 4 })).toBeNull();
+    expect(othersUsingText({ computers: 3, others: 2, max: 4 })).toBe("這台運算主機目前還有 2 台電腦在用");
+    expect([hostModelsShared(null), hostModelsShared({ computers: 1, others: 0, max: 4 })]).toEqual([false, false]);
+    expect(hostModelsShared({ computers: 2, others: 1, max: 4 })).toBe(true);
+    setLocale("en");
+    expect(othersUsingText({ computers: 2, others: 1, max: 4 })).toBe("1 other computer is using this compute host right now");
+  });
+
   it("names the graphics card briefly", () => {
     expect(shortGpuName("NVIDIA GeForce GTX 1080 Ti")).toBe("GTX 1080 Ti");
     expect(shortGpuName("NVIDIA RTX A6000")).toBe("RTX A6000");
@@ -907,34 +987,50 @@ describe("engine://remote events of compute-capacity.md 七、八", () => {
     }
   });
 
-  it("parses serving, with nothing but the kind when nobody is connected", () => {
+  it("parses serving: every computer with its session, the limit and the whole host's load", () => {
     const ev = {
       kind: "serving",
-      peer: { name: "A-PC", fingerprint: "aaaa bbbb", state: "connected" },
-      session: { started_at_ms: 1_795_000_000_000, sentences: 3, mode: "media" },
+      peers: [
+        {
+          name: "A-PC",
+          fingerprint: "aaaa bbbb",
+          state: "connected",
+          session: { started_at_ms: 1_795_000_000_000, sentences: 3, mode: "media" },
+        },
+        { name: "C-PC", fingerprint: "cccc dddd", state: "waiting_resume", session: null },
+      ],
+      max_clients: 4,
       metrics: { final_busy: 0.5, rtf: 0.3, backlog: 0, gpu: { name: "GTX", vram_used_mb: 6000, vram_total_mb: 11264, util_pct: null } },
     };
     expect(parseRemoteEvent(ev)).toEqual(ev);
-    expect(parseRemoteEvent({ kind: "serving", peer: null, session: null, metrics: null })).toEqual({
+    expect(parseRemoteEvent({ kind: "serving", peers: [], max_clients: 1, metrics: null })).toEqual({
       kind: "serving",
-      peer: null,
-      session: null,
+      peers: [],
+      max_clients: 1,
       metrics: null,
     });
     // Unknown load fields are null.
     expect(parseRemoteEvent({ ...ev, metrics: { backlog: 1 } })).toMatchObject({
       metrics: { final_busy: null, rtf: null, backlog: 1, gpu: null },
     });
+    const first = ev.peers[0]!;
+    const withSession = (session: Record<string, unknown>) => ({ peers: [{ ...first, session: { ...first.session, ...session } }] });
     const bad: Record<string, unknown>[] = [
-      { session: { ...ev.session, sentences: -1 } },
-      { session: { ...ev.session, started_at_ms: 1e16 } },
-      { session: { ...ev.session, mode: "Media" } },
+      withSession({ sentences: -1 }),
+      withSession({ started_at_ms: 1e16 }),
+      withSession({ mode: "Media" }),
       { metrics: { ...ev.metrics, final_busy: 1.5 } },
       { metrics: { ...ev.metrics, rtf: 5000 } },
       { metrics: { ...ev.metrics, backlog: 2.5 } },
       { metrics: { ...ev.metrics, gpu: { name: "GTX", vram_used_mb: -1, vram_total_mb: 1, util_pct: 1 } } },
       { metrics: { ...ev.metrics, gpu: { name: "GTX", vram_used_mb: 1, vram_total_mb: 1, util_pct: 120 } } },
-      { peer: { name: "A", fingerprint: "<img>", state: "connected" } },
+      { peers: [{ ...first, fingerprint: "<img>" }] },
+      { peers: new Array(9).fill(first) },
+      { peers: first },
+      { max_clients: 0 },
+      { max_clients: 9 },
+      { max_clients: 2.5 },
+      { max_clients: undefined },
     ];
     for (const over of bad) expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
   });

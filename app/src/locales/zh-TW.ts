@@ -770,6 +770,9 @@ export const zhTW = {
   "compute.serve": "讓別台電腦用這台處理",
   "compute.hintServeWaiting": "等別台電腦連進來",
   "compute.hintServeBusy": "正在替 {name} 處理",
+  "compute.hintServeMany": {
+    other: "正在替 {count} 台電腦處理",
+  } satisfies PluralMessage,
   "compute.hintServeReconnect": "{name} 的連線中斷，等它重新連上",
   "compute.hintServeError": "沒辦法讓別台電腦連進來：{error}",
   "compute.hintServeOff": "正在準備讓別台電腦連進來",
@@ -785,7 +788,7 @@ export const zhTW = {
   "status.code.remote_not_configured": "還沒設定運算主機（幫忙辨識的那台電腦）。請到設定頁「這台交給別台處理」填寫位址並配對。",
   "status.code.remote_unreachable": "連不上運算主機。請確認位址與埠，以及運算主機已打開「接受其他電腦連線」。",
   "status.code.remote_not_paired": "這台電腦還沒和運算主機配對，或運算主機已移除這台電腦。請重新配對。",
-  "status.code.remote_busy": "運算主機正在替其他電腦運算或自己在使用，請稍後再試。",
+  "status.code.remote_busy": "運算主機自己正在跑字幕，或同時連線的電腦已達上限，請稍後再試。",
   "status.code.remote_incompatible": "運算主機的 kikitori 版本與這台不相容。請把兩台更新到同一版。",
   "status.code.remote_lost": "與運算主機的連線中斷超過 30 秒，字幕已停止。",
   "status.code.remote_model_not_downloaded": "運算主機上還沒有需要的模型。請在運算主機上下載後再開始。",
@@ -837,6 +840,11 @@ export const zhTW = {
   "serve.peers": "已配對的電腦",
   "serve.peersEmpty": "還沒有配對過的電腦。",
   "serve.current": "目前連線中的電腦",
+  "serve.maxClients": "最多同時幾台電腦",
+  "serve.maxClientsHelp": "多台電腦共用這台的顯示卡，同時越多台，每台的字幕越慢。調低時已連上的電腦不會被中斷，只是不再接受新的。",
+  "serve.maxClientsOption": {
+    other: "{count} 台",
+  } satisfies PluralMessage,
   "serve.currentNone": "沒有電腦連線中。",
   "serve.peerConnected": "{name}：連線中",
   "serve.peerWaiting": "{name}：連線中斷，等待重新連線",
@@ -851,6 +859,7 @@ export const zhTW = {
   "error.serveSet": "無法切換「這台幫別台處理」",
   "error.identityReset": "無法重建這台電腦的身分",
   "error.disconnect": "無法中斷連線",
+  "error.saveMaxClients": "無法儲存最多同時幾台電腦",
   "pair.titleClient": "與運算主機配對",
   "pair.titleServer": "讓新的電腦配對",
   "pair.connecting": "正在連線到 {host}…",
@@ -901,6 +910,10 @@ export const zhTW = {
   "host.failed": "查不到運算主機的資訊：{reason}",
   "host.noInfo": "運算主機沒有回報它能做什麼（可能是較舊的版本）。",
   "host.notAsked": "還沒查看運算主機。",
+  "host.othersUsing": {
+    other: "這台運算主機目前還有 {count} 台電腦在用",
+  } satisfies PluralMessage,
+  "host.othersBlockChange": "其他電腦正在使用這台運算主機，現在不能換它的模型",
   "host.refresh": "重新整理",
   "host.model": "完整辨識模型",
   "host.optionMissing": "{model}（運算主機上沒有）",
@@ -954,6 +967,12 @@ export const zhTW = {
   "serve.headConnected": "{name} 已連上這台，還沒開始字幕",
   "serve.headBusy": {
     other: "正在替 {name} 處理・已處理 {count} 句",
+  } satisfies PluralMessage,
+  "serve.headMany": {
+    other: "正在替 {count} 台電腦處理（最多 {max} 台）",
+  } satisfies PluralMessage,
+  "serve.rowBusy": {
+    other: "{name}・{mode}・已處理 {count} 句・{time}",
   } satisfies PluralMessage,
   "serve.headReconnect": "{name} 的連線中斷，等它重新連上",
   "serve.headError": "沒辦法讓別台電腦連進來",

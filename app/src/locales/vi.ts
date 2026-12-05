@@ -819,6 +819,9 @@ export const vi: Messages = {
   "compute.serve": "Xử lý giúp máy khác",
   "compute.hintServeWaiting": "Đang chờ máy khác kết nối",
   "compute.hintServeBusy": "Đang xử lý cho {name}",
+  "compute.hintServeMany": {
+    other: "Đang xử lý cho {count} máy",
+  },
   "compute.hintServeReconnect": "Mất kết nối với {name}; đang chờ kết nối lại",
   "compute.hintServeError": "Máy khác không thể kết nối: {error}",
   "compute.hintServeOff": "Đang chuẩn bị để máy khác kết nối",
@@ -834,7 +837,7 @@ export const vi: Messages = {
   "status.code.remote_not_configured": "Chưa thiết lập máy xử lý (máy làm phần nhận dạng giúp bạn). Hãy nhập địa chỉ và ghép nối trong Cài đặt > Giao việc cho máy khác.",
   "status.code.remote_unreachable": "Không kết nối được máy xử lý. Hãy kiểm tra địa chỉ, cổng và xem máy đó đã bật \"Chấp nhận kết nối từ máy khác\" chưa.",
   "status.code.remote_not_paired": "Máy này chưa ghép nối với máy xử lý, hoặc máy xử lý đã gỡ máy này. Hãy ghép nối lại.",
-  "status.code.remote_busy": "Máy xử lý đang bận với máy khác hoặc phiên của chính nó. Hãy thử lại sau.",
+  "status.code.remote_busy": "Máy xử lý đang tự chạy phụ đề, hoặc đã phục vụ đủ số máy tối đa cho phép. Hãy thử lại sau.",
   "status.code.remote_incompatible": "Phiên bản kikitori trên máy xử lý không tương thích với máy này. Hãy cập nhật cả hai lên cùng phiên bản.",
   "status.code.remote_lost": "Mất kết nối với máy xử lý hơn 30 giây; phụ đề đã dừng.",
   "status.code.remote_model_not_downloaded": "Máy xử lý chưa có các mô hình cần thiết. Hãy tải chúng trên máy xử lý rồi bắt đầu lại.",
@@ -886,6 +889,11 @@ export const vi: Messages = {
   "serve.peers": "Máy đã ghép nối",
   "serve.peersEmpty": "Chưa ghép nối máy nào.",
   "serve.current": "Máy đang kết nối",
+  "serve.maxClients": "Số máy tối đa cùng lúc",
+  "serve.maxClientsHelp": "Các máy dùng chung card đồ họa của máy này: càng nhiều máy cùng lúc, phụ đề của mỗi máy càng chậm. Giảm số này không ngắt kết nối máy nào, chỉ không nhận máy mới.",
+  "serve.maxClientsOption": {
+    other: "{count} máy",
+  },
   "serve.currentNone": "Không có máy nào đang kết nối.",
   "serve.peerConnected": "{name}: đang kết nối",
   "serve.peerWaiting": "{name}: mất kết nối, đang chờ kết nối lại",
@@ -900,6 +908,7 @@ export const vi: Messages = {
   "error.serveSet": "Không thể bật/tắt \"Làm việc giúp máy khác\"",
   "error.identityReset": "Không thể tạo lại danh tính của máy này",
   "error.disconnect": "Không thể ngắt kết nối",
+  "error.saveMaxClients": "Không lưu được số máy tối đa cùng lúc",
   "pair.titleClient": "Ghép nối với máy xử lý",
   "pair.titleServer": "Ghép nối máy mới",
   "pair.connecting": "Đang kết nối tới {host}…",
@@ -950,6 +959,10 @@ export const vi: Messages = {
   "host.failed": "Không lấy được thông tin máy xử lý: {reason}",
   "host.noInfo": "Máy xử lý không cho biết khả năng của nó (có thể là phiên bản cũ).",
   "host.notAsked": "Chưa kiểm tra máy xử lý.",
+  "host.othersUsing": {
+    other: "Còn {count} máy khác đang dùng máy xử lý này",
+  },
+  "host.othersBlockChange": "Các máy khác đang dùng máy xử lý này nên chưa thể đổi mô hình của nó lúc này",
   "host.refresh": "Làm mới",
   "host.model": "Mô hình nhận dạng hoàn chỉnh",
   "host.optionMissing": "{model} (không có trên máy xử lý)",
@@ -1003,6 +1016,12 @@ export const vi: Messages = {
   "serve.headConnected": "{name} đã kết nối nhưng chưa bắt đầu phụ đề",
   "serve.headBusy": {
     other: "Đang xử lý cho {name} · đã xong {count} câu",
+  },
+  "serve.headMany": {
+    other: "Đang phục vụ {count} máy (tối đa {max} máy)",
+  },
+  "serve.rowBusy": {
+    other: "{name} · {mode} · đã xong {count} câu · {time}",
   },
   "serve.headReconnect": "{name} mất kết nối; đang chờ kết nối lại",
   "serve.headError": "Máy khác không thể kết nối",

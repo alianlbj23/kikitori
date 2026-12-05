@@ -153,6 +153,7 @@ import {
   startBlocked,
   type ServeModels,
   type ServePanelView,
+  type ServePeerRow,
   type ServingState,
 } from "../lib/serve";
 import { deleteBlockedText, deleteConfirmText, deleteOffer } from "../lib/model-delete";
@@ -179,12 +180,14 @@ import {
   isExpectedHostInfoFailure,
   trustedNames,
   hostInfoShortError,
+  hostModelsShared,
   hostSummary,
   isPairDialogFinished,
   listenHostOptions,
   needsLocalModels,
   normalizeDigits,
   openPairDialog,
+  othersUsingText,
   pairAnswering,
   pairCommandDone,
   pairCommandFailed,
@@ -200,6 +203,7 @@ import {
   remoteFormFromSettings,
   remoteFormPatch,
   roleChange,
+  MAX_CLIENTS_RANGE,
   serverPeerText,
   serverStateText,
   validateRemoteForm,
@@ -209,6 +213,7 @@ import {
   type HostChangedEvent,
   type HostDownloadProgress,
   type HostInfo,
+  type ServingCounts,
   type PairAction,
   type PairDialog,
   type PairDialogContext,
@@ -512,6 +517,8 @@ interface State {
   addressChoice: string[] | null;
   /** "提供運算給其他電腦" or 中斷連線 is being applied. */
   serveBusy: boolean;
+  /** `compute.max_clients` is being saved (its menu waits). */
+  maxClientsSaving: boolean;
   /** The pairing dialog (either role); null when closed. */
   pairDialog: PairDialog | null;
   /** The paired entry whose removal is being confirmed (`role:spki`). */
@@ -593,6 +600,8 @@ interface HostInfoState {
   error: string | null;
   /** `error`: the engine's code (`remote_not_paired` keeps 開始 waiting for pairing, lib/start-readiness.ts). */
   code: string | null;
+  /** How many computers use the compute host (`welcome.serving`, ADR 0008); null when not said. */
+  serving: ServingCounts | null;
 }
 
 /** One table row; `id` keeps the row's elements when others are added or removed. */
@@ -687,6 +696,7 @@ const state: State = {
   computeBusy: false,
   addressChoice: null,
   serveBusy: false,
+  maxClientsSaving: false,
   pairDialog: null,
   confirmUnpair: null,
   identityReset: "idle",
@@ -696,7 +706,7 @@ const state: State = {
   multiRole: null,
   rttMs: null,
   load: emptyLoad(),
-  hostInfo: { status: "idle", host: null, error: null, code: null },
+  hostInfo: { status: "idle", host: null, error: null, code: null, serving: null },
   interrupted: false,
   hostConfirm: null,
   hostModelSaving: false,
@@ -772,6 +782,7 @@ const el = {
   servePanel: byId("serve-panel"),
   serveTitle: byId("serve-title"),
   serveDetail: byId("serve-detail"),
+  servePeerList: byId("serve-peer-list"),
   serveLoad: byId("serve-load"),
   serveLoadBar: byId("serve-load-bar"),
   serveLoadFill: byId("serve-load-fill"),
@@ -998,6 +1009,7 @@ const el = {
   serveState: byId("serve-state"),
   servePairOpen: byId<HTMLButtonElement>("serve-pair-open"),
   serveCurrent: byId("serve-current"),
+  serveMaxClients: byId<HTMLSelectElement>("f-serve-max-clients"),
   servePeers: byId("serve-peers"),
   pairDialog: byId<HTMLDialogElement>("pair-dialog"),
   pairTitle: byId("pair-title"),
@@ -1523,7 +1535,7 @@ function reportStartError(e: unknown): void {
     notifyStatusError(code, null);
     return;
   }
-  if (code === "session_active" && state.remote?.server.peer) {
+  if (code === "session_active" && state.remote?.server.peers.length) {
     notices.add({
       kind: "error",
       text: msg("remote.busyServing"),
@@ -5710,7 +5722,7 @@ function renderComputeRail(): void {
   el.computePair.disabled = !engineReady();
   // R8: opening this computer to others may make the OS ask about its firewall; say what to answer.
   const firewall = PLATFORM === "linux" ? null : t(PLATFORM === "mac" ? "compute.firewallMac" : "compute.firewallWindows");
-  const opening = choosing || (role === "serve" && !state.remote?.server.peer);
+  const opening = choosing || (role === "serve" && !state.remote?.server.peers.length);
   el.computeFirewall.hidden = firewall === null || !opening;
   setIfChanged(el.computeFirewall, "textContent", firewall ?? "");
   renderAddressChoice(locked);
@@ -6111,7 +6123,7 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
     adoptSettings(settings, revision);
     // Another compute host: the report of the previous one says nothing about it.
     hostReads.invalidate();
-    state.hostInfo = { status: "idle", host: null, error: null, code: null };
+    state.hostInfo = { status: "idle", host: null, error: null, code: null, serving: null };
     state.hostConfirm = null;
     state.hostDownloads = new Map();
     void refreshHostInfo();
@@ -6210,7 +6222,8 @@ async function refreshHostInfo(): Promise<void> {
   let next: HostInfoState;
   const previous = state.hostInfo.host ?? state.lastHost;
   try {
-    next = { status: "ready", host: await api.remoteHostInfo(), error: null, code: null };
+    const probe = await api.remoteHostInfo();
+    next = { status: "ready", host: probe.host, error: null, code: null, serving: probe.serving };
   } catch (e) {
     const code = engineCode(e);
     // Not paired yet, the compute host off: the page says so in plain words; only faults are errors (N8).
@@ -6218,7 +6231,7 @@ async function refreshHostInfo(): Promise<void> {
     else console.error("remote_host_info failed:", describeError(e), e);
     // A report from before the failure may no longer be true (the compute host changed or went away):
     // it is kept only as 「上次的資訊」, locked (M12).
-    next = { status: "error", host: null, error: hostInfoErrorText(code, describeError(e)), code };
+    next = { status: "error", host: null, error: hostInfoErrorText(code, describeError(e)), code, serving: null };
   }
   if (!hostReads.isCurrent(token)) return;
   state.hostInfo = next;
@@ -6350,7 +6363,7 @@ function hostModelField(spec: ModelFieldSpec): HTMLElement {
   const pending = state.hostConfirm;
   const asking = pending?.kind === "set" && pending.model === spec.kind && pending.slot === spec.slot ? pending : null;
   select.value = asking?.id ?? spec.value;
-  select.disabled = spec.locked === true || hostLocked();
+  select.disabled = spec.locked === true || hostLocked() || hostModelsShared(state.hostInfo.serving);
   select.addEventListener("change", () => chooseHostModel(spec.kind, spec.slot, select.value, spec.container));
 
   let confirm: HTMLElement | null = null;
@@ -6382,6 +6395,17 @@ function hostModelField(spec: ModelFieldSpec): HTMLElement {
   );
 }
 
+/**
+ * "這台運算主機目前還有 N 台電腦在用" and, since that locks the model menus,
+ * why they cannot be changed now (remote-compute.md 一對多, 介面 A).
+ */
+function hostOthersLines(rail: boolean): HTMLElement[] {
+  const others = othersUsingText(state.hostInfo.serving);
+  if (others === null) return [];
+  const hint = rail ? "rail-hint" : "field-help";
+  return [h("p", { class: `${hint} host-others` }, others), h("p", { class: hint }, t("host.othersBlockChange"))];
+}
+
 function hostStatusLine(rail: boolean): HTMLElement | null {
   return state.hostModelStatus
     ? h("p", { class: rail ? "rail-hint" : "field-help", role: "status" }, state.hostModelStatus)
@@ -6399,6 +6423,7 @@ function drawHostInfo(container: HTMLElement, where: "rail" | "settings"): void 
   replace(
     container,
     hostSummaryLine(rail),
+    ...hostOthersLines(rail),
     ...hostFixButtons(rail),
     !rail && host?.translation_model ? h("p", { class: hint }, t("host.translation", { model: host.translation_model })) : null,
     host ? hostWarning(host) : null,
@@ -6494,6 +6519,7 @@ function drawHostModels(): void {
     toolbar,
     fixes,
     locked ? h("p", { class: "field-help host-last" }, t("hostModels.lastInfo")) : null,
+    ...(locked ? [] : hostOthersLines(false)),
     hostWarning(host),
     h("h3", { class: "host-subhead" }, t("hostModels.asrHeading")),
     field("asr", "fast", "hostModels.fast", "hostModels.fastHelp", hostSlotOptions(host, "fast")),
@@ -6620,13 +6646,16 @@ async function applyHostModel(kind: ModelKind, slot: ModelSlot, id: string): Pro
     const host = await api.remoteHostSetModels(setModelArgs(kind, slot, id));
     // Its answer is newer than any report still on the way.
     hostReads.invalidate();
-    if (host) state.hostInfo = { status: "ready", host, error: null, code: null };
+    if (host) state.hostInfo = { status: "ready", host, error: null, code: null, serving: state.hostInfo.serving };
     else reread = true;
     state.hostModelStatus = t("hostModels.applied");
   } catch (e) {
     console.error("remote_host_set_models failed:", describeError(e), e);
     notices.add(failureNotice("error.setHostModels", () => hostManageErrorText(engineCode(e), describeError(e))));
     state.hostModelStatus = null;
+    // Refused perhaps because other computers started using the compute host since the last probe:
+    // asking again updates 「還有 N 台電腦在用」 and locks the menus (remote-compute.md 一對多).
+    reread = true;
   } finally {
     state.hostModelSaving = false;
     renderHostInfo();
@@ -6701,6 +6730,7 @@ function servePanel(): ServePanelView {
     serving: state.serving,
     status: state.remote?.server ?? null,
     models: serveModels(),
+    maxClients: computeSettings().max_clients,
     nowMs: Date.now(),
   });
 }
@@ -6708,7 +6738,7 @@ function servePanel(): ServePanelView {
 /** The subtitle page's 運算主機 panel (serve role only), Start's state and the mode bar. */
 function renderServe(): void {
   const serving = computeRole(computeSettings()) === "serve";
-  // A later serving must not start from this one's last peer.
+  // A later serving must not start from this one's last computers.
   if (!serving && state.serving.received) state.serving = emptyServing();
   el.servePanel.hidden = !serving;
   // T10: the page is about this computer's work for others: its heading says 運算主機, the panel comes first
@@ -6726,6 +6756,7 @@ function renderServe(): void {
     setIfChanged(el.serveTitle, "textContent", view.title);
     el.serveDetail.hidden = view.detail === null;
     setIfChanged(el.serveDetail, "textContent", view.detail ?? "");
+    renderServePeerRows(view.peers);
     el.serveLoad.hidden = view.load === null;
     if (view.load) {
       drawLoadView(view.load, {
@@ -6744,8 +6775,40 @@ function renderServe(): void {
     el.serveStop.disabled = !engineReady() || !state.settings || sessionActive() || state.computeBusy || state.serveBusy;
   }
   renderStatus();
-  // The mode bar repeats the panel's headline (已處理 N 句), so every `serving` event must reach it too.
+  // The mode bar repeats the panel's headline (how many computers), so every `serving` event must reach it too.
   renderModeBar();
+}
+
+/**
+ * One row per computer using this one, each with its own 中斷連線. Rows are kept
+ * by fingerprint and only their text changes: the panel re-renders every second
+ * and a rebuilt button would lose the keyboard focus.
+ */
+function renderServePeerRows(rows: readonly ServePeerRow[]): void {
+  const list = el.servePeerList;
+  list.hidden = rows.length === 0;
+  const wanted = new Set(rows.map((r) => r.fingerprint));
+  for (const li of [...list.children] as HTMLElement[]) {
+    if (!wanted.has(li.dataset.fingerprint ?? "")) li.remove();
+  }
+  rows.forEach((row, index) => {
+    let li = list.querySelector<HTMLElement>(`li[data-fingerprint="${CSS.escape(row.fingerprint)}"]`);
+    if (!li) {
+      const button = h("button", { type: "button", class: "serve-button" }, t("serve.disconnect"));
+      button.addEventListener("click", () => void disconnectPeer(row.fingerprint));
+      li = h("li", { "data-fingerprint": row.fingerprint }, h("span", { class: "serve-peer-text" }), button);
+    }
+    if (list.children[index] !== li) list.insertBefore(li, list.children[index] ?? null);
+    li.toggleAttribute("data-waiting", row.waiting);
+    const text = li.querySelector<HTMLElement>(".serve-peer-text");
+    if (text) setIfChanged(text, "textContent", row.text);
+    const button = li.querySelector<HTMLButtonElement>("button");
+    if (button) {
+      setIfChanged(button, "textContent", t("serve.disconnect"));
+      setAttributeIfChanged(button, "aria-label", `${t("serve.disconnect")}: ${row.name}`);
+      button.disabled = !engineReady() || state.serveBusy;
+    }
+  });
 }
 
 /** The bar along the top: which role this computer is in (lib/mode-bar.ts). */
@@ -6866,15 +6929,24 @@ function renderServeSection(): void {
   setAttributeIfChanged(el.servePairOpen, "aria-disabled", String(!canPair));
   setIfChanged(el.servePairHelp, "textContent", t(canPair || !ready ? "serve.pairOpenHelp" : "serve.pairNeedsServing"));
 
-  const peer = r?.server.peer ?? null;
-  const current = h("p", { class: "field-help" }, serverPeerText(peer));
-  if (peer) {
-    const disconnect = h("button", { type: "button", class: "ghost" }, t("serve.disconnect"));
-    disconnect.disabled = !ready || state.serveBusy;
-    disconnect.addEventListener("click", () => void disconnectPeer());
-    replace(el.serveCurrent, h("div", { class: "remote-current" }, current, disconnect));
+  renderMaxClients(ready);
+  const peers = r?.server.peers ?? [];
+  if (peers.length === 0) {
+    replace(el.serveCurrent, h("p", { class: "field-help" }, serverPeerText(null)));
   } else {
-    replace(el.serveCurrent, current);
+    replace(
+      el.serveCurrent,
+      ...peers.map((peer) => {
+        const disconnect = h(
+          "button",
+          { type: "button", class: "ghost", "aria-label": `${t("serve.disconnect")}: ${peer.name}` },
+          t("serve.disconnect"),
+        );
+        disconnect.disabled = !ready || state.serveBusy;
+        disconnect.addEventListener("click", () => void disconnectPeer(peer.fingerprint));
+        return h("div", { class: "remote-current" }, h("p", { class: "field-help" }, serverPeerText(peer)), disconnect);
+      }),
+    );
   }
   renderTrustedList(el.servePeers, r?.peers ?? null, "peer", "serve.peersEmpty");
 }
@@ -6999,12 +7071,49 @@ async function resetIdentity(): Promise<void> {
   }
 }
 
-async function disconnectPeer(): Promise<void> {
+/**
+ * 最多同時幾台電腦 (1–8, `compute.max_clients`): saved on change (ADR 0006).
+ * Lowering it below the computers connected now only turns new ones away.
+ */
+function renderMaxClients(ready: boolean): void {
+  const select = el.serveMaxClients;
+  const [low, high] = MAX_CLIENTS_RANGE;
+  if (select.options.length !== high - low + 1 || select.dataset.locale !== getLocale()) {
+    replace(
+      select,
+      ...Array.from({ length: high - low + 1 }, (_, i) =>
+        h("option", { value: String(low + i) }, tp("serve.maxClientsOption", low + i)),
+      ),
+    );
+    select.dataset.locale = getLocale();
+  }
+  if (!state.maxClientsSaving) select.value = String(computeSettings().max_clients);
+  select.disabled = !ready || state.maxClientsSaving;
+}
+
+async function saveMaxClients(value: number): Promise<void> {
+  if (state.maxClientsSaving || !Number.isInteger(value)) return;
+  state.maxClientsSaving = true;
+  renderServeSection();
+  try {
+    const { settings, revision } = await api.settingsSet({ compute: { max_clients: value } });
+    adoptSettings(settings, revision);
+  } catch (e) {
+    reportError("error.saveMaxClients", e);
+  } finally {
+    state.maxClientsSaving = false;
+    renderServeSection();
+    renderServe();
+  }
+}
+
+/** 中斷連線 of one computer (its fingerprint) using this compute host. */
+async function disconnectPeer(fingerprint: string): Promise<void> {
   if (state.serveBusy) return;
   state.serveBusy = true;
   renderServeSection();
   try {
-    await api.remoteDisconnect();
+    await api.remoteDisconnect(fingerprint);
   } catch (e) {
     reportError("error.disconnect", e);
   } finally {
@@ -7292,6 +7401,7 @@ function wireRemote(): void {
     if (isAriaDisabled(el.serveEnabled)) e.preventDefault();
   });
   el.serveEnabled.addEventListener("change", () => void applyServe(el.serveEnabled.checked));
+  el.serveMaxClients.addEventListener("change", () => void saveMaxClients(Number(el.serveMaxClients.value)));
   el.serveHost.addEventListener("change", () => {
     el.serveHost.dataset.touched = "1";
     showServeHostError("");

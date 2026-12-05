@@ -49,9 +49,11 @@ import type {
 import { parseLanguageList, parseLanguagePreview } from "./languages";
 import {
   parseHostInfoResult,
+  parseHostProbeResult,
   parseRemoteEvent,
   parseRemoteStatus,
   type HostInfo,
+  type HostProbe,
   type RemoteEvent,
   type RemoteStatus,
   type UnpairRole,
@@ -363,8 +365,12 @@ export const api = {
   async remoteIdentityReset(): Promise<RemoteStatus> {
     return parseRemoteStatus(await invoke("remote_identity_reset"));
   },
-  async remoteDisconnect(): Promise<boolean> {
-    const result = (await invoke("remote_disconnect")) as Record<string, unknown> | null;
+  /** Disconnects the computer with this fingerprint from this compute host, or every one without it. */
+  async remoteDisconnect(fingerprint?: string): Promise<boolean> {
+    const result = (await invoke("remote_disconnect", fingerprint === undefined ? {} : { fingerprint })) as Record<
+      string,
+      unknown
+    > | null;
     return result?.disconnected === true;
   },
   /** Opens this compute host's pairing window (5 minutes, one computer); steps arrive as `remote` events. */
@@ -389,11 +395,12 @@ export const api = {
   /**
    * What the configured compute host can run (docs/specs/compute-capacity.md):
    * one probe connection that does not take its GPU, so it also answers while
-   * the compute host is busy. null when the compute host sent no usable report
-   * (an older version, or a malformed one).
+   * the compute host is busy. `host` is null when the compute host sent no
+   * usable report (an older version, or a malformed one); `serving` (how many
+   * computers use it, ADR 0008) is null from a v0.5 compute host or when malformed.
    */
-  async remoteHostInfo(): Promise<HostInfo | null> {
-    return parseHostInfoResult(await invoke("remote_host_info"));
+  async remoteHostInfo(): Promise<HostProbe> {
+    return parseHostProbeResult(await invoke("remote_host_info"));
   },
   /**
    * Changes the compute host's own models (compute-capacity.md 七): saved on

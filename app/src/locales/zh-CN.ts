@@ -752,6 +752,9 @@ export const zhCN: Messages = {
   "compute.serve": "让别的电脑用这台处理",
   "compute.hintServeWaiting": "等待别的电脑连进来",
   "compute.hintServeBusy": "正在为 {name} 处理",
+  "compute.hintServeMany": {
+    other: "正在为 {count} 台电脑处理",
+  },
   "compute.hintServeReconnect": "{name} 的连接中断，等待它重新连上",
   "compute.hintServeError": "无法让别的电脑连进来：{error}",
   "compute.hintServeOff": "正在准备让别的电脑连进来",
@@ -767,7 +770,7 @@ export const zhCN: Messages = {
   "status.code.remote_not_configured": "还没设置运算主机（帮忙识别的那台电脑）。请到设置页“这台交给别台处理”填写地址并配对。",
   "status.code.remote_unreachable": "连不上运算主机。请确认地址与端口，以及运算主机已打开“接受其他电脑连接”。",
   "status.code.remote_not_paired": "这台电脑还没和运算主机配对，或运算主机已移除这台电脑。请重新配对。",
-  "status.code.remote_busy": "运算主机正在为其他电脑运算或自己在使用，请稍后再试。",
+  "status.code.remote_busy": "运算主机自己正在运行字幕，或同时连接的电脑已达上限，请稍后再试。",
   "status.code.remote_incompatible": "运算主机的 kikitori 版本与这台不兼容。请把两台更新到同一版本。",
   "status.code.remote_lost": "与运算主机的连接中断超过 30 秒，字幕已停止。",
   "status.code.remote_model_not_downloaded": "运算主机上还没有需要的模型。请在运算主机上下载后再开始。",
@@ -819,6 +822,11 @@ export const zhCN: Messages = {
   "serve.peers": "已配对的电脑",
   "serve.peersEmpty": "还没有配对过的电脑。",
   "serve.current": "当前连接的电脑",
+  "serve.maxClients": "最多同时几台电脑",
+  "serve.maxClientsHelp": "多台电脑共用这台的显卡，同时越多台，每台的字幕越慢。调低时已连接的电脑不会被中断，只是不再接受新的。",
+  "serve.maxClientsOption": {
+    other: "{count} 台",
+  },
   "serve.currentNone": "没有电脑连接。",
   "serve.peerConnected": "{name}：已连接",
   "serve.peerWaiting": "{name}：连接中断，等待重新连接",
@@ -833,6 +841,7 @@ export const zhCN: Messages = {
   "error.serveSet": "无法切换“这台帮别台处理”",
   "error.identityReset": "无法重建这台电脑的身份",
   "error.disconnect": "无法断开连接",
+  "error.saveMaxClients": "无法保存最多同时几台电脑",
   "pair.titleClient": "与运算主机配对",
   "pair.titleServer": "让新的电脑配对",
   "pair.connecting": "正在连接到 {host}…",
@@ -883,6 +892,10 @@ export const zhCN: Messages = {
   "host.failed": "查不到运算主机的信息：{reason}",
   "host.noInfo": "运算主机没有报告它能做什么（可能是较旧的版本）。",
   "host.notAsked": "还没查看运算主机。",
+  "host.othersUsing": {
+    other: "这台运算主机目前还有 {count} 台电脑在用",
+  },
+  "host.othersBlockChange": "其他电脑正在使用这台运算主机，现在不能换它的模型",
   "host.refresh": "刷新",
   "host.model": "完整字幕的识别模型",
   "host.optionMissing": "{model}（运算主机上没有）",
@@ -936,6 +949,12 @@ export const zhCN: Messages = {
   "serve.headConnected": "{name} 已连上这台，还没开始字幕",
   "serve.headBusy": {
     other: "正在为 {name} 处理・已处理 {count} 句",
+  },
+  "serve.headMany": {
+    other: "正在为 {count} 台电脑处理（最多 {max} 台）",
+  },
+  "serve.rowBusy": {
+    other: "{name}・{mode}・已处理 {count} 句・{time}",
   },
   "serve.headReconnect": "{name} 的连接中断，等它重新连上",
   "serve.headError": "无法让别的电脑连进来",
