@@ -25,7 +25,7 @@ Gemma 4 E4B 的權重檔是 6.6 GB（含音訊與視覺 encoder），純文字�
 
 1. **`gemma4:e4b-it-q4_K_M` 加入已知模型**（`translate/presets.py`）：提示詞格式與 Qwen 相同（generic），溫度 0、帶前文、`reasoning_effort="none"`、不送 `presence_penalty`，也就是評測的 `g4e-ctx` 設定。使用者在任何方向都可以自選。
 2. **推薦順序不變**：每個 VRAM 等級都只推薦 Qwen3.5，不看語言方向；Gemma 4 E4B 裝了也不會被推薦，也不提示它「更適合」。
-3. **Hy-MT3 不加入**：沒有贏過現行模型，1.8B 的 Ollama 自動範本還是壞的。
+3. **Hy-MT3 7B 也加入已知模型、同樣不列入推薦**（2026-12-06 稍晚加入；第一版寫的是「不加入」）：補算 XCOMET-XL、CometKiwi 並在 kikitori 自己的辨識輸出上重比之後，它和 `qwen3.5:9b` 同級（XCOMET、CometKiwi 略偏向它，MetricX 略偏向 Qwen，LLM 盲評打平），授權是 Apache-2.0，所以讓使用者可以自選。提示詞用新的 `hunyuan_mt3` 格式（帶前文時用官方的背景信息範本），就是評測的 `hy3-7-bg`。**1.8B 不加入**：Ollama 自動產生的範本是壞的，品質也顯著低於 `qwen3.5:4b`。
 
 ## 修訂（2026-12-06）：撤回「只翻日 → 英時推薦 Gemma」
 

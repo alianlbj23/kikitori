@@ -191,6 +191,40 @@ def _gemma4_e4b() -> ModelPreset:
     )
 
 
+HY_MT3_7B = "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M"
+"""實測過的量化（Tencent 官方 GGUF，digest `262ac792aeb5`）。"""
+
+
+def _hy_mt3_7b() -> ModelPreset:
+    # experiments/translate_eval「2026-12-06」的 hy3-7-bg：溫度 0、帶前文（官方背景信息
+    # 範本，`hunyuan_mt3`）。五種自動指標與 LLM 盲評都顯示它和 qwen3.5:9b 同級但沒有
+    # 一致地較好，所以只給使用者自選、不列入推薦（docs/adr/0009）。
+    # model card 建議 temperature 0.7、top_p 0.6、top_k 20、repetition_penalty 1.05；
+    # 溫度用 0 的理由同 HY-MT1.5（同一句永遠得到同一個譯文，字幕不因重翻而跳動），
+    # top_k／repetition_penalty 由 Ollama 模型檔負責。1.8B 沒有加：Ollama 從 hf.co 自動
+    # 產生的範本是壞的（模型收不到輸入），而且品質顯著低於 qwen3.5:4b。
+    # 授權是 Apache-2.0，沒有 HY-MT1.5 的地區限制。權重檔 5.15 GB，載入後實測佔 5.6 GB
+    # VRAM（RTX 5070、num_ctx 4096，載入前後 nvidia-smi 的差）。
+    return ModelPreset(
+        model=HY_MT3_7B,
+        label="Hy-MT3 7B",
+        prompt_style="hunyuan_mt3",
+        temperature=0.0,
+        top_p=0.6,
+        presence_penalty=None,
+        reasoning_effort=None,
+        # model card 的語言表涵蓋清單的 20 種；本專案只量過 ja→zh-TW 與 ja→en。
+        languages=_HY_LANGUAGES,
+        outputs_simplified=False,
+        supports_context=True,
+        approx_vram_gb=5.15,
+        license="Apache-2.0",
+        license_url="https://www.apache.org/licenses/LICENSE-2.0",
+        commercial_use=True,
+        vram_gb=5.6,
+    )
+
+
 PRESETS: dict[str, ModelPreset] = {
     p.model: p
     for p in [
@@ -201,6 +235,7 @@ PRESETS: dict[str, ModelPreset] = {
         _qwen("qwen3.5:4b", "Qwen3.5 4B", 3.3, "Qwen3.5-4B"),
         _qwen("qwen3.5:9b", "Qwen3.5 9B", 6.6, "Qwen3.5-9B"),
         _gemma4_e4b(),
+        _hy_mt3_7b(),
         ModelPreset(
             model="hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS",
             # 非商用標示由 UI 依 commercial_use 以介面語系顯示，名稱不帶任何語言的說明。
