@@ -22,7 +22,6 @@ from kikitori.translate.postprocess import (
 )
 from kikitori.translate.presets import (
     PRESETS,
-    RECOMMENDATION_TIERS,
     NoSupportingModelError,
     TranslationModelChoice,
     preset_for_model,
@@ -873,56 +872,25 @@ class RecommendTest(unittest.TestCase):
             self.assertEqual(PRESETS[name].loaded_vram_gb, PRESETS[name].approx_vram_gb)
         self.assertEqual(preset_for_model("unknown:1b").loaded_vram_gb, 0.0)
 
-    def test_recommendation_tiers_are_hashable(self) -> None:
-        self.assertEqual(len({hash(t) for t in RECOMMENDATION_TIERS}), 3)
-
-    def test_japanese_to_english_prefers_gemma_when_it_fits(self) -> None:
-        # translate_eval：Gemma 4 E4B 在 ja→en 兩個資料集都第一（CoVoST chrF／COMET 顯著）。
-        gemma = TranslationModelChoice(GEMMA_MODEL, GEMMA_MODEL)
-        for vram in (7.5, 8.0, 24.0):
-            with self.subTest(vram=vram):
-                self.assertEqual(
-                    recommend_translation_models(vram, pairs=[("ja", "en")]), gemma
-                )
-
-    def test_gemma_is_only_recommended_for_japanese_to_english(self) -> None:
-        qwen9 = TranslationModelChoice("qwen3.5:9b", "qwen3.5:9b")
-        # ja→zh：ASR 片段的 COMET 顯著低於 Qwen3.5 9B；其他方向沒有量過。
-        # 口譯（兩個方向）只有一個方向有證據，也不換。
-        for pairs in (
-            None,
-            [("ja", "zh-TW")],
-            [("ja", "zh-CN")],
-            [("en", "ja")],
-            [("ko", "en")],
-            [("ja", "en"), ("en", "ja")],
-            [("ja", "en"), ("ja", "zh-TW")],
-        ):
-            with self.subTest(pairs=pairs):
-                self.assertEqual(recommend_translation_models(8.0, pairs=pairs), qwen9)
-
-    def test_gemma_is_not_recommended_below_its_tier(self) -> None:
-        for vram in (None, 0.0, 4.0, 7.4):
-            with self.subTest(vram=vram):
-                self.assertEqual(
-                    recommend_translation_models(vram, pairs=[("ja", "en")]),
-                    TranslationModelChoice("qwen3.5:4b", "qwen3.5:4b"),
-                )
-
-    def test_japanese_to_english_keeps_an_installed_qwen(self) -> None:
-        # 已經裝了 Qwen 的人不必為了英文再下載 6.6 GB；兩個都裝了才用 Gemma。
-        self.assertEqual(
-            recommend_translation_models(
-                8.0, installed=["qwen3.5:9b"], pairs=[("ja", "en")]
-            ),
-            TranslationModelChoice("qwen3.5:9b", "qwen3.5:9b"),
-        )
-        self.assertEqual(
-            recommend_translation_models(
-                8.0, installed=["qwen3.5:9b", GEMMA_MODEL], pairs=[("ja", "en")]
-            ),
-            TranslationModelChoice(GEMMA_MODEL, GEMMA_MODEL),
-        )
+    def test_gemma_is_never_recommended_automatically(self) -> None:
+        # translate_eval（2026-12-06）：chrF／BLEU／COMET-22 在 ja→en 偏向 Gemma 4 E4B，但
+        # MetricX-24 在 CoVoST 2 與 BSD 都看不出它和 Qwen3.5 9B 的差別；ja→zh 三種指標都
+        # 是 Qwen 較好。證據不一致，所以只給使用者自選（ADR-0009）。裝了也不推薦。
+        for vram in (None, 0.0, 4.0, 7.5, 8.0, 24.0):
+            for pairs in (
+                None,
+                [("ja", "en")],
+                [("ja", "zh-TW")],
+                [("en", "ja")],
+                [("ja", "en"), ("en", "ja")],
+            ):
+                for installed in (None, [GEMMA_MODEL], [GEMMA_MODEL, "qwen3.5:9b"]):
+                    with self.subTest(vram=vram, pairs=pairs, installed=installed):
+                        choice = recommend_translation_models(
+                            vram, installed=installed, pairs=pairs
+                        )
+                        self.assertTrue(choice.fast.startswith("qwen3.5:"), choice)
+                        self.assertTrue(choice.final.startswith("qwen3.5:"), choice)
 
     def test_rejects_negative_or_non_finite_budget(self) -> None:
         for bad in [-1.0, float("nan"), float("inf")]:

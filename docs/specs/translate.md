@@ -326,7 +326,7 @@ COMET 也顯著提高（9B +0.0094、4B +0.0117），ja→en 沒有變差；HY-M
 
 授權限制（UI 選模型時要顯示）：
 
-- **Apache-2.0（Gemma 4）**：Gemma 4 起改用 Apache-2.0，無地區或商用限制；只在「只翻日 → 英、預算 ≥ 7.5 GB」時列入推薦（ADR-0009）。
+- **Apache-2.0（Gemma 4）**：Gemma 4 起改用 Apache-2.0，無地區或商用限制；只給使用者自選，不列入推薦（ADR-0009）。
 - **Apache-2.0（Qwen3.5）**：無地區或商用限制。來源：`huggingface.co/Qwen/Qwen3.5-9B`（model card 標示 apache-2.0）、Ollama `/api/show` 的 license 欄位。
 - **Tencent HY Community License（HY-MT1.5，1.8B 與 7B 相同）**：授權**不適用於歐盟、英國、南韓**（"Territory" 排除這三地，並禁止在 Territory 以外使用模型「或其輸出」）；授權版本發布當時月活躍用戶超過 1 億須另向騰訊申請；須遵守附件的 Acceptable Use Policy；鼓勵（非強制）標示 "Powered by Tencent HY"。來源：`huggingface.co/tencent/HY-MT1.5-7B` 的 `License.txt`。
 - **CC BY-NC-SA 4.0（Sakura-GalTransl）**：**禁止商業用途**（model card：禁止付費翻譯介面、付費補丁、商用翻譯等）。不列入任何硬體等級的推薦，只在使用者自行選擇時使用。

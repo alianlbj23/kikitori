@@ -180,8 +180,7 @@ class TranslationSettings:
     Attributes:
         allow_restricted: 使用者是否確認自己不在翻譯模型授權排除的地區（例如 HY-MT 的授權
             不適用於歐盟、英國、南韓）。預設 False：引擎不知道使用者身在何處，用語系猜地區
-            並不可靠。推薦組合目前只用沒有地區限制的模型（Qwen3.5，只翻日 → 英時另有 Gemma 4 E4B；
-            `RECOMMENDATION_TIERS`），
+            並不可靠。推薦組合目前只用沒有地區限制的模型（Qwen3.5；`RECOMMENDATION_TIERS`），
             所以實際只影響手動選用這些模型時的驗證警告，不阻止使用者手動選用。
         keep_warm_secs: session 執行中翻譯請求停了這麼多秒，就對本機翻譯伺服器送一次
             預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載；新版 Ollama 已由請求帶的

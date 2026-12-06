@@ -22,7 +22,7 @@ kikitori 的主要情境是看日語 VTuber 直播（雜談、遊戲、連動，
 | 即時辨識在 turbo 為 C 級的語言（th、ar、hi） | 即時也用 `large-v3` | 語言品質表；turbo 官方公告承認 Thai 退化 |
 | 翻譯溫度 | Qwen3.5、HY-MT 一律 0 | WMT25 ja→zh chrF 全部顯著提升、social COMET 顯著提升，其他資料集無退步 |
 | 前文 | 維持前兩句原文；輸出長度異常（> 3 倍原文且 > 40 字）時改不帶前文重翻一次 | 前文讓 speech COMET +.015（9B）／+.032（4B）；4B 偶爾把前文一起翻出 |
-| 翻譯模型 | 依 VRAM：qwen3.5:9b（≥ 7.5 GB 可給翻譯）→ qwen3.5:4b；HY-MT 只作自選。2026-12-06 起只翻日 → 英且 ≥ 7.5 GB 時優先 Gemma 4 E4B（ADR-0009） | Qwen 9B 與 HY-MT 7B COMET 同級，但直播用語 Qwen 明顯較好；HY-MT 1.8B 顯著較差且有幻覺 |
+| 翻譯模型 | 依 VRAM：qwen3.5:9b（≥ 7.5 GB 可給翻譯）→ qwen3.5:4b；HY-MT 與 Gemma 4 E4B 只作自選（ADR-0009） | Qwen 9B 與 HY-MT 7B COMET 同級，但直播用語 Qwen 明顯較好；HY-MT 1.8B 顯著較差且有幻覺 |
 | 直播用語 | 內建術語表：原文出現該詞時，把「詞 → 譯法」放進提示詞 | 9B 仍誤譯 赤スパ、推し 等；WMT 術語任務與 HY-MT 官方術語範本 |
 | 後處理 | 清除不完整的特殊 token 碎片（`<|...`）；繁簡轉換只轉含簡體專用字的片段，避免「臺／傢夥／好喫」 | translate_eval 錯誤計數 |
 | 幻覺片語 | ja hard 加「次の動画でお会いしましょう。」 | vtuber_eval 非語音輸出 |

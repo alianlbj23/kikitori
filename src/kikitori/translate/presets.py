@@ -7,9 +7,8 @@ UI 用 `ModelPreset` 的授權欄位顯示限制。本專案只以名稱引用�
 """
 
 import math
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from collections.abc import Collection
+from dataclasses import dataclass
 
 from kikitori.translate.errors import InvalidRequestError
 from kikitori.translate.languages import (
@@ -283,37 +282,30 @@ class RecommendationTier:
         min_vram_gb: 這個等級的 VRAM 門檻（GB）。
         fast: 即時路徑的推薦順序。
         final: 完整路徑的推薦順序。
-        pair_order: 只翻某一個方向時改用的順序，鍵是（原文, 譯文）清單語言碼；
-            即時與完整路徑共用。要翻的方向不只這一個時不適用。
     """
 
     min_vram_gb: float
     fast: tuple[str, ...]
     final: tuple[str, ...]
-    # MappingProxyType 不能雜湊；不排除的話 frozen dataclass 自動產生的 __hash__ 會丟例外。
-    pair_order: Mapping[tuple[str, str], tuple[str, ...]] = field(
-        default_factory=lambda: MappingProxyType({}), hash=False
-    )
 
 
 # 由高到低；第一個符合 min_vram_gb 的等級生效。0 GB 等級也涵蓋沒有 GPU 的情況。
 # 依 experiments/translate_benchmark（RTX 5070）：GPU 上每個模型的總延遲都在 0.3 秒內，
 # 所以即時與完整路徑用同一個模型，只載入一份、省 VRAM。門檻含 KV cache 的餘裕。
-# 預設每個等級都只推薦 Qwen3.5（不論 allow_restricted；唯一的例外見下一段）：experiments/translate_eval 中 Qwen 9B
+# 每個等級都只推薦 Qwen3.5（不論 allow_restricted）：experiments/translate_eval 中 Qwen 9B
 # 與 HY-MT 7B COMET 同級但直播用語明顯較好；HY-MT 1.8B 每個資料集都顯著較差且會幻覺，
 # 所以預算不到 4 GB（含 CPU）也推薦 4B——Ollama 放不下時部分層在 CPU，慢但譯文可用。
 # HY-MT 只給使用者在自訂組合自選（授權地區說明照舊）。docs/specs/vtuber-profile.md。
-# 例外是「只翻日 → 英」且預算 7.5 GB 以上：Gemma 4 E4B 在 translate_eval（2026-12-06）的
-# CoVoST 2 與 BSD 都排第一（對 Qwen3.5 9B：CoVoST chrF +1.89、COMET +0.0065，都顯著；BSD
-# chrF +2.90 顯著、COMET +0.0053 不顯著）。日 → 中的 ASR 片段它的 COMET 顯著較低，其他
-# 方向沒有量過，口譯只有一個方向有證據，所以都維持 Qwen。docs/adr/0009。
+# Gemma 4 E4B 也只給自選：translate_eval（2026-12-06）的日 → 英 chrF／BLEU／COMET-22 偏向
+# 它，但 MetricX-24 看不出它和 Qwen3.5 9B 的差別（CoVoST 2 Δ−0.062，p=0.195；BSD Δ+0.022，
+# p=0.721），日 → 中三種指標都是 Qwen 較好。指標互相不一致、還沒有人評，不足以改推薦。
+# docs/adr/0009。
 _QWEN_BY_QUALITY = ("qwen3.5:9b", "qwen3.5:4b")
 RECOMMENDATION_TIERS: tuple[RecommendationTier, ...] = (
     RecommendationTier(
         min_vram_gb=7.5,
         fast=_QWEN_BY_QUALITY,
         final=_QWEN_BY_QUALITY,
-        pair_order=MappingProxyType({("ja", "en"): (GEMMA4_E4B, *_QWEN_BY_QUALITY)}),
     ),
     RecommendationTier(min_vram_gb=4.0, fast=("qwen3.5:4b",), final=("qwen3.5:4b",)),
     RecommendationTier(min_vram_gb=0.0, fast=("qwen3.5:4b",), final=("qwen3.5:4b",)),
@@ -350,8 +342,6 @@ def recommend_translation_models(
         pairs: 必須全部支援的（原文, 譯文）組合（見 `supports()`；原文可為 Whisper 或
             清單語言碼）；None 表示不看語言。口譯時兩個方向都要列入。不支援的模型直接
             略過，順序仍依 VRAM 等級（不跨等級找：更大的模型放不下，更小的品質較差）。
-            只有一個方向、且該等級對這個方向另有順序（`RecommendationTier.pair_order`）
-            時用那個順序。
 
     Raises:
         ValueError: VRAM 為負數或不是有限數。
@@ -388,11 +378,4 @@ def recommend_translation_models(
                     return model
         return allowed[0]
 
-    # 只翻一個方向、而且這個方向有實測較好的模型時，改用那個順序。
-    directions = set(required) if required else set()
-    if len(directions) == 1:
-        preferred = tier.pair_order.get(next(iter(directions)))
-        if preferred is not None:
-            model = pick(preferred)
-            return TranslationModelChoice(fast=model, final=model)
     return TranslationModelChoice(fast=pick(tier.fast), final=pick(tier.final))

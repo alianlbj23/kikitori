@@ -659,51 +659,17 @@ class RecommendLanguageTest(unittest.TestCase):
         self.assertEqual(rec.translation_status, "recommended")
         self.assertEqual(rec.translation_final, "qwen3.5:9b")
 
-    def test_japanese_to_english_recommends_gemma_on_a_12gb_card(self) -> None:
-        # translate_eval（2026-12-06）：Gemma 4 E4B 在 ja→en 兩個資料集都第一。
+    def test_japanese_to_english_still_recommends_qwen(self) -> None:
+        # Gemma 4 E4B 只給使用者自選（ADR-0009）：裝了也不改變推薦，也不提示它「更適合」。
         gemma = "gemma4:e4b-it-q4_K_M"
         rec = recommend(
             make_info(gpus=(gpu(),), models=(gemma, "qwen3.5:9b")),
             languages=langs(target="en"),
         )
-        self.assertEqual((rec.translation_fast, rec.translation_final), (gemma, gemma))
-        self.assertNotIn("translation_model_exceeds_budget", codes(rec.warnings))
-        # 只裝了 Qwen：沿用它，並說明有更適合的模型（不當成缺模型）
-        rec = recommend(
-            make_info(gpus=(gpu(),), models=("qwen3.5:9b",)),
-            languages=langs(target="en"),
+        self.assertEqual(
+            (rec.translation_fast, rec.translation_final), ("qwen3.5:9b", "qwen3.5:9b")
         )
-        self.assertEqual(rec.translation_final, "qwen3.5:9b")
-        self.assertIn(
-            (
-                "translation_better_model_available",
-                {"model": "qwen3.5:9b", "better_model": gemma},
-            ),
-            pairs(rec.reasons),
-        )
-        self.assertNotIn("translation_model_not_installed", codes(rec.warnings))
-        # 日 → 中、口譯、8 GB 卡都不受影響
-        for info, selection, expected in (
-            (
-                make_info(gpus=(gpu(),), models=(gemma, "qwen3.5:9b")),
-                langs(),
-                "qwen3.5:9b",
-            ),
-            (
-                make_info(gpus=(gpu(),), models=(gemma, "qwen3.5:9b")),
-                langs("interpret", target="en", partner="ja"),
-                "qwen3.5:9b",
-            ),
-            (
-                make_info(gpus=(gpu(8188, "8.9", name="RTX 4060"),), models=(gemma,)),
-                langs(target="en"),
-                "qwen3.5:4b",
-            ),
-        ):
-            with self.subTest(selection=selection):
-                self.assertEqual(
-                    recommend(info, languages=selection).translation_final, expected
-                )
+        self.assertNotIn("translation_better_model_available", codes(rec.reasons))
 
     def test_same_whisper_language_needs_no_translation_model(self) -> None:
         rec = recommend(
