@@ -710,7 +710,7 @@ export const es: Messages = {
   "error.resetOverlay": "No se pudo restablecer la posición de la ventana de subtítulos",
   "error.sayAgain": "No se pudo mostrar «repítalo, por favor»",
   "settings.paceByLength": "Mostrar más tiempo las líneas largas",
-  "settings.paceByLengthHelp": "Cada línea se muestra al menos «caracteres ÷ velocidad de lectura» (4 por segundo en chino, japonés y coreano; 15 en otros idiomas), sin que los subtítulos se retrasen.",
+  "settings.paceByLengthHelp": "Cada línea se muestra al menos «caracteres ÷ velocidad de lectura» (por segundo: japonés 4, chino 9, coreano 12, inglés 20, otros idiomas 15), sin que los subtítulos se retrasen.",
   "settings.maxLineEm": "Ancho máximo de línea (caracteres)",
   "settings.maxLineEmHelp": "0 = sin límite. Con 10–60 una frase larga se parte en dos líneas cortas y no hay que recorrer toda la pantalla.",
   "settings.originalScale": "Tamaño del original",

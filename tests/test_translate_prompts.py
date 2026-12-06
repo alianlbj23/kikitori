@@ -265,6 +265,56 @@ class BuildMessagesTest(unittest.TestCase):
             "注意不需要翻译上文，也不要额外解释：\n行こう",
         )
 
+    def test_hunyuan_mt3_with_context_uses_the_background_template(self) -> None:
+        # Hy-MT3 model card 的「Structured Data 2」範本；translate_eval 的 hy3-7-bg 用的就是它。
+        for target, name in (("zh-TW", "繁体中文"), ("en", "英语")):
+            with self.subTest(target=target):
+                msgs = build_messages(
+                    "hunyuan_mt3",
+                    TranslationRequest("行こう", "ja", target, ("先輩", "早く")),
+                )
+                self.assertEqual(
+                    msgs,
+                    [
+                        {
+                            "role": "user",
+                            "content": "【背景信息】\n先輩\n早く\n\n"
+                            f"请结合背景信息将以下文本翻译为{name}。\n\n"
+                            "【待翻译文本】\n行こう",
+                        }
+                    ],
+                )
+
+    def test_hunyuan_mt3_without_context_matches_hunyuan_mt(self) -> None:
+        for request in (
+            TranslationRequest("おはよう", "ja"),
+            TranslationRequest("おはよう", "ja", "en"),
+            TranslationRequest("你好", "zh", "ja"),
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(
+                    build_messages("hunyuan_mt3", request),
+                    build_messages("hunyuan_mt", request),
+                )
+
+    def test_hunyuan_mt3_terms_take_priority_over_context(self) -> None:
+        # 官方沒有同時帶術語與背景的範本；術語直接決定譯名，所以有術語時不帶前文。
+        request = TranslationRequest("スパチャありがとう", "ja", context=("前の文",))
+        terms = [Term("スパチャ", "超級留言")]
+        content = build_messages("hunyuan_mt3", request, terms)[0]["content"]
+        self.assertEqual(
+            content,
+            build_messages(
+                "hunyuan_mt", dataclasses.replace(request, context=()), terms
+            )[0]["content"],
+        )
+        self.assertIn("スパチャ 翻译成 超級留言", content)
+        self.assertNotIn("前の文", content)
+
+    def test_hunyuan_mt3_rejects_unsupported_target(self) -> None:
+        with self.assertRaises(InvalidRequestError):
+            build_messages("hunyuan_mt3", TranslationRequest("a", "ja", "xx", ("b",)))
+
     def test_hunyuan_english_target_name(self) -> None:
         msgs = build_messages("hunyuan_mt", TranslationRequest("你好", "zh", "en"))
         self.assertIn("翻译为英语", msgs[0]["content"])
@@ -767,6 +817,10 @@ class SupportsTest(unittest.TestCase):
                 self.assertFalse(supports(preset, source, target))  # type: ignore[arg-type]
 
 
+GEMMA_MODEL = "gemma4:e4b-it-q4_K_M"
+HY_MT3_MODEL = "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M"
+
+
 class RecommendTest(unittest.TestCase):
     def test_every_tier_returns_known_models(self) -> None:
         for vram in [None, 0.0, 2.0, 4.0, 8.0, 24.0]:
@@ -842,6 +896,81 @@ class RecommendTest(unittest.TestCase):
             recommend_translation_models(None, allow_restricted=False),
             TranslationModelChoice("qwen3.5:4b", "qwen3.5:4b"),
         )
+
+    def test_gemma_preset_matches_the_evaluated_settings(self) -> None:
+        # experiments/translate_eval（2026-12-06）的 g4e-ctx：溫度 0、不送 presence_penalty、
+        # reasoning_effort="none" 關掉預設開啟的 thinking、帶前文。
+        gemma = PRESETS[GEMMA_MODEL]
+        self.assertEqual(gemma.prompt_style, "generic")
+        self.assertEqual(gemma.temperature, 0.0)
+        self.assertIsNone(gemma.presence_penalty)
+        self.assertEqual(gemma.reasoning_effort, "none")
+        self.assertTrue(gemma.supports_context)
+        self.assertFalse(gemma.outputs_simplified)
+        self.assertEqual(gemma.license, "Apache-2.0")
+        self.assertTrue(gemma.commercial_use)
+        self.assertEqual(gemma.excluded_regions, ())
+        self.assertTrue(supports(gemma, "ja", "en"))
+        self.assertTrue(supports(gemma, "ja", "zh-TW"))
+
+    def test_gemma_vram_estimate_is_the_measured_one_not_the_file_size(self) -> None:
+        # 權重檔 6.6 GB 含音訊與視覺 encoder；純文字載入實測約 4.6 GB。下載大小仍是檔案大小。
+        gemma = PRESETS[GEMMA_MODEL]
+        self.assertEqual(gemma.approx_vram_gb, 6.6)
+        self.assertEqual(gemma.loaded_vram_gb, 4.6)
+        # 沒有另外量過的模型沿用權重檔大小
+        for name in ("qwen3.5:9b", "qwen3.5:4b", "hy-mt1.5-7b:latest"):
+            self.assertEqual(PRESETS[name].loaded_vram_gb, PRESETS[name].approx_vram_gb)
+        self.assertEqual(preset_for_model("unknown:1b").loaded_vram_gb, 0.0)
+
+    def test_hy_mt3_preset_matches_the_evaluated_settings(self) -> None:
+        # experiments/translate_eval（2026-12-06）的 hy3-7-bg：溫度 0、帶前文（官方背景信息
+        # 範本）。Apache-2.0，沒有 HY-MT1.5 的地區限制。
+        preset = PRESETS[HY_MT3_MODEL]
+        self.assertEqual(preset.prompt_style, "hunyuan_mt3")
+        self.assertEqual(preset.temperature, 0.0)
+        self.assertIsNone(preset.reasoning_effort)
+        self.assertTrue(preset.supports_context)
+        self.assertEqual(preset.license, "Apache-2.0")
+        self.assertTrue(preset.commercial_use)
+        self.assertEqual(preset.excluded_regions, ())
+        self.assertEqual(preset.languages, PRESETS["hy-mt1.5-7b:latest"].languages)
+        self.assertTrue(supports(preset, "ja", "zh-TW"))
+        self.assertTrue(supports(preset, "ja", "en"))
+        # 下載大小是權重檔；VRAM 用實測值（RTX 5070、num_ctx 4096）
+        self.assertEqual(preset.approx_vram_gb, 5.15)
+        self.assertEqual(preset.loaded_vram_gb, 5.6)
+
+    def test_hy_mt3_is_never_recommended_automatically(self) -> None:
+        # 和 qwen3.5:9b 同級但沒有比較好（ADR-0009），所以只給自選；裝了也不推薦。
+        for vram in (None, 4.0, 7.5, 24.0):
+            for installed in ([HY_MT3_MODEL], [HY_MT3_MODEL, "qwen3.5:9b"]):
+                with self.subTest(vram=vram, installed=installed):
+                    choice = recommend_translation_models(
+                        vram, installed=installed, pairs=[("ja", "zh-TW")]
+                    )
+                    self.assertTrue(choice.fast.startswith("qwen3.5:"), choice)
+                    self.assertTrue(choice.final.startswith("qwen3.5:"), choice)
+
+    def test_gemma_is_never_recommended_automatically(self) -> None:
+        # translate_eval（2026-12-06）：chrF／BLEU／COMET-22 在 ja→en 偏向 Gemma 4 E4B，但
+        # MetricX-24 在 CoVoST 2 與 BSD 都看不出它和 Qwen3.5 9B 的差別；ja→zh 三種指標都
+        # 是 Qwen 較好。證據不一致，所以只給使用者自選（ADR-0009）。裝了也不推薦。
+        for vram in (None, 0.0, 4.0, 7.5, 8.0, 24.0):
+            for pairs in (
+                None,
+                [("ja", "en")],
+                [("ja", "zh-TW")],
+                [("en", "ja")],
+                [("ja", "en"), ("en", "ja")],
+            ):
+                for installed in (None, [GEMMA_MODEL], [GEMMA_MODEL, "qwen3.5:9b"]):
+                    with self.subTest(vram=vram, pairs=pairs, installed=installed):
+                        choice = recommend_translation_models(
+                            vram, installed=installed, pairs=pairs
+                        )
+                        self.assertTrue(choice.fast.startswith("qwen3.5:"), choice)
+                        self.assertTrue(choice.final.startswith("qwen3.5:"), choice)
 
     def test_rejects_negative_or_non_finite_budget(self) -> None:
         for bad in [-1.0, float("nan"), float("inf")]:

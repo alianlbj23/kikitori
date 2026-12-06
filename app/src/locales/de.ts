@@ -715,7 +715,7 @@ export const de: Messages = {
   "error.resetOverlay": "Die Position des Untertitelfensters konnte nicht zurückgesetzt werden",
   "error.sayAgain": "„Bitte wiederholen“ konnte nicht angezeigt werden",
   "settings.paceByLength": "Lange Zeilen länger anzeigen",
-  "settings.paceByLengthHelp": "Jede Zeile bleibt mindestens „Zeichen ÷ Lesetempo“ stehen (4 pro Sekunde für Chinesisch, Japanisch und Koreanisch, 15 für andere Sprachen), ohne dass die Untertitel zurückfallen.",
+  "settings.paceByLengthHelp": "Jede Zeile bleibt mindestens „Zeichen ÷ Lesetempo“ stehen (pro Sekunde: Japanisch 4, Chinesisch 9, Koreanisch 12, Englisch 20, andere Sprachen 15), ohne dass die Untertitel zurückfallen.",
   "settings.maxLineEm": "Maximale Zeilenbreite (Zeichen)",
   "settings.maxLineEmHelp": "0 = keine Grenze. Mit 10–60 wird ein langer Satz auf zwei kurze Zeilen umbrochen, sodass Sie nicht über den ganzen Bildschirm lesen müssen.",
   "settings.originalScale": "Größe des Originals",

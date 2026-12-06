@@ -160,26 +160,47 @@ describe("skipping", () => {
 
 describe("pace by length (G7)", () => {
   it("measures the text people read at the speed of its script", () => {
-    // 8 CJK characters at 4 a second
-    expect(readingTimeMs(line(1, "こんにちは", "今天天氣很好呢"), true)).toBe(1750);
+    // 7 Chinese characters at 9 a second (Netflix Traditional Chinese guide)
+    expect(readingTimeMs(line(1, "こんにちは", "今天天氣很好呢"), true)).toBe(778);
     // translations hidden: the original (5 kana) is what is read
     expect(readingTimeMs(line(1, "こんにちは", "今天天氣很好呢"), false)).toBe(1250);
     // a missing translation falls back to the original
     expect(readingTimeMs(line(1, "こんにちは", ""), true)).toBe(1250);
-    // Latin script at 15 a second, spaces not counted
+    // English at 20 a second, spaces not counted
     const en = { ...line(1, "x", "Thank you for coming"), targetLanguage: "en" };
-    expect(readingTimeMs(en, true)).toBe(Math.round((17 / 15) * 1000));
+    expect(readingTimeMs(en, true)).toBe(850);
+  });
+
+  it("uses each subtitle language's own reading speed", () => {
+    const tenChars = (targetLanguage: string, sourceLanguage = "ja") => ({
+      ...line(1, "あいうえおかきくけこ", "一二三四五六七八九十"),
+      targetLanguage,
+      sourceLanguage,
+    });
+    // Netflix timed text style guides: Chinese 9, Korean 12, Japanese 4, English 20
+    expect(readingTimeMs(tenChars("zh-TW"), true)).toBe(1111);
+    expect(readingTimeMs(tenChars("zh-CN"), true)).toBe(1111);
+    expect(readingTimeMs(tenChars("ko"), true)).toBe(833);
+    expect(readingTimeMs(tenChars("ja"), true)).toBe(2500);
+    expect(readingTimeMs(tenChars("en"), true)).toBe(500);
+    // languages without a guide of their own keep the general ceiling of 15
+    expect(readingTimeMs(tenChars("fr"), true)).toBe(667);
+    expect(readingTimeMs(tenChars("th"), true)).toBe(667);
+    // the original is read: its Whisper code decides (zh covers both Chinese scripts)
+    expect(readingTimeMs(tenChars("en", "zh"), false)).toBe(1111);
+    expect(readingTimeMs(tenChars("en", "ko"), false)).toBe(833);
+    expect(readingTimeMs(tenChars("zh-TW", "en"), false)).toBe(500);
   });
 
   it("keeps a long line up longer, but never builds a backlog", () => {
-    const long = line(1, "長い", "這是一句非常非常長的字幕需要多一點時間才能讀完"); // 23 chars → 5750 ms
+    const long = line(1, "長い", "這是一句非常非常長的字幕需要多一點時間才能讀完"); // 23 chars at 9 a second → 2556 ms
     const opts = { ...OPTS, maxLines: 1, minDisplayFor: (l: SubtitleLine) => readingTimeMs(l, true) };
     let state = emptyRhythm();
     state = stepRhythm(state, [long], 0, opts).state;
     const waiting = stepRhythm(state, [long, line(2, "次")], 2000, opts);
     expect(waiting.lines.map((l) => l.utteranceId)).toEqual([1]);
-    expect(waiting.wakeAt).toBe(5750);
-    expect(stepRhythm(waiting.state, [long, line(2, "次")], 5750, opts).lines.map((l) => l.utteranceId)).toEqual([2]);
+    expect(waiting.wakeAt).toBe(2556);
+    expect(stepRhythm(waiting.state, [long, line(2, "次")], 2556, opts).lines.map((l) => l.utteranceId)).toEqual([2]);
     // More waiting than fits: shown at once, as before.
     const burst = stepRhythm(state, [long, line(2, "a"), line(3, "b")], 1000, opts);
     expect(burst.lines.map((l) => l.utteranceId)).toEqual([3]);

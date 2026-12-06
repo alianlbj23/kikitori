@@ -139,6 +139,22 @@ intervention」，2026-11-06 查閱）。官方範本一次一條、只有中文
 
 官方另有 contextual 範本（`{context}\n参考上面的信息，把下面的文本翻译成{target_language}，注意不需要翻译上文，也不要额外解释：\n{source_text}`），`prompts.py` 有實作（官方只有這個中文版，任何組合帶前文時都用它），但兩個 HY-MT 預設組都**關閉前文**（`supports_context=False`）：實測 1.8B 有 11/12 次把前文或指令一起輸出，7B 在實測句組中也會把前一句一起翻出來。
 
+### `hunyuan_mt3`（Tencent Hy-MT3）
+
+依官方 model card（[tencent/Hy-MT3-7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF)，2026-12-06 查閱）。預設範本與術語範本的中文版、語言表的中文名稱都和 HY-MT1.5 相同，所以**沒有前文時與 `hunyuan_mt` 完全相同**（同一個函式）。差別只在帶前文時：Hy-MT3 沒有列出 HY-MT1.5 的「参考上面的信息」範本，改用它的「Structured Data 2」範本，仍然只送一則 user 訊息：
+
+```text
+【背景信息】
+{前文，一行一句}
+
+请结合背景信息将以下文本翻译为{target_lang}。
+
+【待翻译文本】
+{source_text}
+```
+
+`{target_lang}` 一律用中文語言名（官方只在中文範本列了這個格式的用法，評測也是這樣量的）。官方沒有同時帶術語與背景的範本：這句原文命中術語時走術語範本、**不帶前文**（術語直接決定譯名）。本場資訊（`background`）與其他非 `generic` 格式一樣不帶。這個組合就是 translate_eval 的 `hy3-7-bg`；正式路徑對 `zh_asr` 前 25 句的輸出與評測紀錄逐字相同。
+
 ### `sakura`（SakuraLLM Sakura-GalTransl-7B-v3）
 
 依官方 model card 的 v3 範本（system prompt 原文照用，含「翻译成简体中文」）。只支援 `ja → zh-TW`、`ja → zh-CN`；模型輸出簡體，zh-TW 靠 OpenCC 轉成繁體。
@@ -313,6 +329,8 @@ en 與其他目標「Terminology (use these translations when the terms appear):
 |---|---|---|---|---|---|---|
 | `qwen3.5:9b`（Q4_K_M） | `generic`，`reasoning_effort: none` | 清單 20 種任意方向 | 是 | **temperature 0**（translate_eval）；top_p 0.8、presence_penalty 1.5（model card 非思考模式） | 6.6 GB | Apache-2.0 |
 | `qwen3.5:4b`（Q4_K_M） | 同上 | 清單 20 種任意方向 | 是 | 同上 | 3.3 GB | Apache-2.0 |
+| `gemma4:e4b-it-q4_K_M` | `generic`，`reasoning_effort: none`（thinking 預設開啟） | 清單 20 種任意方向；只量過 ja→zh-TW、ja→en | 是 | **temperature 0**、不送 presence_penalty（translate_eval 2026-12-06 的 `g4e-ctx`）；top_p 0.8 | 6.6 GB（純文字載入實測約 4.6 GB VRAM） | Apache-2.0 |
+| `hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M` | `hunyuan_mt3` | 清單 20 種任意方向；只量過 ja→zh-TW、ja→en | 是（背景信息範本） | **temperature 0**（translate_eval 2026-12-06 的 `hy3-7-bg`）；top_p 0.6（model card） | 5.15 GB（載入實測約 5.6 GB VRAM） | Apache-2.0 |
 | `hy-mt1.5-7b:latest`（Q4_K_M） | `hunyuan_mt` | 清單 20 種任意方向 | 否 | **temperature 0**（translate_eval）；top_p 0.6（model card） | 4.6 GB | Tencent HY Community License ⚠ |
 | `hy-mt1.5-1.8b:latest`（Q8_0） | `hunyuan_mt` | 清單 20 種任意方向 | 否 | 同上 | 1.9 GB | Tencent HY Community License ⚠ |
 | `hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS` | `sakura` | 只有 `ja → zh-TW`／`zh-CN` | 否 | temperature 0.3、top_p 0.8（model card） | 4.3 GB | CC BY-NC-SA 4.0 ⚠ |
@@ -325,11 +343,13 @@ COMET 也顯著提高（9B +0.0094、4B +0.0117），ja→en 沒有變差；HY-M
 
 授權限制（UI 選模型時要顯示）：
 
+- **Apache-2.0（Gemma 4）**：Gemma 4 起改用 Apache-2.0，無地區或商用限制；只給使用者自選，不列入推薦（ADR-0009）。
+- **Apache-2.0（Hy-MT3）**：Hugging Face 的 model card 標示 `apache-2.0`，沒有 HY-MT1.5 的地區限制。和 `qwen3.5:9b` 同級但沒有一致地較好，只給使用者自選，不列入推薦（ADR-0009）。只加 7B：1.8B 的 Ollama 自動範本是壞的，品質也顯著低於 `qwen3.5:4b`。
 - **Apache-2.0（Qwen3.5）**：無地區或商用限制。來源：`huggingface.co/Qwen/Qwen3.5-9B`（model card 標示 apache-2.0）、Ollama `/api/show` 的 license 欄位。
 - **Tencent HY Community License（HY-MT1.5，1.8B 與 7B 相同）**：授權**不適用於歐盟、英國、南韓**（"Territory" 排除這三地，並禁止在 Territory 以外使用模型「或其輸出」）；授權版本發布當時月活躍用戶超過 1 億須另向騰訊申請；須遵守附件的 Acceptable Use Policy；鼓勵（非強制）標示 "Powered by Tencent HY"。來源：`huggingface.co/tencent/HY-MT1.5-7B` 的 `License.txt`。
 - **CC BY-NC-SA 4.0（Sakura-GalTransl）**：**禁止商業用途**（model card：禁止付費翻譯介面、付費補丁、商用翻譯等）。不列入任何硬體等級的推薦，只在使用者自行選擇時使用。
 
-`ModelPreset` 帶有 `license`、`license_url`、`commercial_use`、`excluded_regions` 欄位，供 UI 顯示與 `recommend` 過濾。
+`ModelPreset` 帶有 `license`、`license_url`、`commercial_use`、`excluded_regions` 欄位，供 UI 顯示與 `recommend` 過濾。`approx_vram_gb` 是權重檔大小（下載大小用它）；推估 VRAM 一律用 `loaded_vram_gb`：有實測的 `vram_gb` 就用實測值（目前是 Gemma 4 E4B 的 4.6 GB 與 Hy-MT3 7B 的 5.6 GB），否則用權重檔大小。
 
 語言支援：`languages`（支援的清單語言碼）＋選用的 `pairs`（只支援特定方向時的（Whisper 原文, 清單譯文）組合，例如 Sakura；其方向清單 `SAKURA_PAIRS` 定義在 `translate/languages.py`，預設組與提示詞共用同一份）。`supports(preset, source, target)` 回傳能否翻譯；語言碼不合法或 Whisper 語言相同時回傳 False。Qwen3.5 的 model card 只寫「201 languages and dialects」而沒有列表，清單的 20 種主流語言視為全部支援；HY-MT 依 model card 語言表。
 
@@ -452,7 +472,7 @@ experiments/translate_benchmark/
 
 ## 已知限制
 
-- Sakura 與 HY-MT 不使用前文（格式不合或會把前文一起翻出來）。
+- Sakura 與 HY-MT1.5 不使用前文（格式不合或會把前文一起翻出來）；Hy-MT3 用前文，但命中術語的句子不帶。
 - 讀取逾時是「每次 socket 讀取」的上限，不是整個請求的總時間；總長度以 `max_tokens` 限制。
 - 串流在第一個片段之後中斷不會重試。
 - 簡體偵測以 Big5 判斷，`斗`、`范` 這類在 Big5 內且兩岸都用的字不會被當成簡體；只有大陸用語、但字是繁體的譯文（例如「視頻」）不會被轉換。

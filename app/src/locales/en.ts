@@ -666,7 +666,7 @@ export const en: Messages = {
   "error.resetOverlay": "Couldn't reset the subtitle window position",
   "error.sayAgain": "Couldn't show “say that again”",
   "settings.paceByLength": "Keep long lines up longer",
-  "settings.paceByLengthHelp": "Each line stays at least “characters ÷ reading speed” (4 a second for Chinese, Japanese and Korean, 15 for other languages), without letting subtitles fall behind.",
+  "settings.paceByLengthHelp": "Each line stays at least “characters ÷ reading speed” (a second: Japanese 4, Chinese 9, Korean 12, English 20, other languages 15), without letting subtitles fall behind.",
   "settings.maxLineEm": "Maximum line width (characters)",
   "settings.maxLineEmHelp": "0 = no limit; or 10–60. A long sentence then wraps into two short lines, so you don't have to scan across the whole screen.",
   "settings.originalScale": "Original size",

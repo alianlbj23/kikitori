@@ -20,7 +20,8 @@
         { "url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE" },
         { "url": "https://huggingface.co/tencent/HY-MT1.5-1.8B/blob/main/License.txt" },
         { "url": "https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt" },
-        { "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/" }
+        { "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/" },
+        { "url": "https://www.apache.org/licenses/LICENSE-2.0" }
       ]
     },
     "allow-engine-info",

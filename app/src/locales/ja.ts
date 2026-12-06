@@ -646,7 +646,7 @@ export const ja: Messages = {
   "error.resetOverlay": "字幕ウィンドウの位置をリセットできませんでした",
   "error.sayAgain": "「もう一度」を表示できませんでした",
   "settings.paceByLength": "長い行ほど長く表示する",
-  "settings.paceByLengthHelp": "各行を少なくとも「文字数 ÷ 1 秒あたりの文字数」秒表示します（中日韓は 4 文字、その他の言語は 15 文字）。字幕が遅れていくことはありません。",
+  "settings.paceByLengthHelp": "各行を少なくとも「文字数 ÷ 1 秒あたりの文字数」秒表示します（日本語 4 文字、中国語 9 文字、韓国語 12 文字、英語 20 文字、その他の言語 15 文字）。字幕が遅れていくことはありません。",
   "settings.maxLineEm": "1 行の最大幅（文字）",
   "settings.maxLineEmHelp": "0 = 制限なし。10～60 にすると長い文が短い 2 行に折り返され、画面の端から端まで目で追わずに済みます。",
   "settings.originalScale": "原文の大きさ",

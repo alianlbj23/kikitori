@@ -1,0 +1,9 @@
+# Hy-MT3 1.8B：Ollama 從 hf.co 自動轉出的範本是壞的（2026-12-06，Ollama 自動產生的
+# go template 裡沒有 {{ .Prompt }}，模型完全看不到輸入）。這裡照官方 chat_template.jinja
+# （https://huggingface.co/tencent/Hy-MT3-1.8B/blob/main/chat_template.jinja）重寫。
+# 建立：ollama create hy-mt3-1.8b:q4_K_M -f Modelfile.hy-mt3-1.8b
+FROM hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M
+TEMPLATE """<｜hy_begin▁of▁sentence｜>{{ if .System }}{{ .System }}<｜hy_place▁holder▁no▁3｜>{{ end }}{{ if .Prompt }}<｜hy_User｜>{{ .Prompt }}{{ end }}<｜hy_Assistant｜>{{ .Response }}<｜hy_place▁holder▁no▁2｜>"""
+PARAMETER stop "<｜hy_place▁holder▁no▁2｜>"
+PARAMETER stop "<｜hy_User｜>"
+PARAMETER stop "<｜hy_place▁holder▁no▁8｜>"

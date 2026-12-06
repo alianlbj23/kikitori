@@ -611,7 +611,7 @@ export const zhCN: Messages = {
   "error.resetOverlay": "无法重置字幕窗口位置",
   "error.sayAgain": "无法显示“请再说一遍”",
   "settings.paceByLength": "按字数延长每句的显示时间",
-  "settings.paceByLengthHelp": "长句多留一点时间：每句至少显示“字数 ÷ 每秒字数”（中日韩每秒 4 字、其他语言 15 字），但不会让字幕越积越慢。",
+  "settings.paceByLengthHelp": "长句多留一点时间：每句至少显示“字数 ÷ 每秒字数”（每秒：日文 4 字、中文 9 字、韩文 12 字、英文 20 字、其他语言 15 字），但不会让字幕越积越慢。",
   "settings.maxLineEm": "每行最大宽度（字）",
   "settings.maxLineEmHelp": "0 = 不限。设为 10–60 会让长句换成两行短行，不必左右扫过整个屏幕。",
   "settings.originalScale": "原文大小",

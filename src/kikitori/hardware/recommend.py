@@ -613,13 +613,13 @@ def _recommend_translation(
         if (
             budget_gb is not None
             and preset is not None
-            and preset.approx_vram_gb > budget_gb
+            and preset.loaded_vram_gb > budget_gb
         ):
             warnings.append(
                 message(
                     "translation_model_exceeds_budget",
                     model=model,
-                    model_gb=preset.approx_vram_gb,
+                    model_gb=preset.loaded_vram_gb,
                     budget_gb=budget_gb,
                 )
             )
@@ -1058,7 +1058,7 @@ def validate_combination(
         if server.is_local:
             llm = max(
                 (
-                    PRESETS[normalize_model_name(m)].approx_vram_gb
+                    PRESETS[normalize_model_name(m)].loaded_vram_gb
                     for m in (fast_t, final_t)
                     if m is not None and normalize_model_name(m) in PRESETS
                 ),

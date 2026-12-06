@@ -20,7 +20,7 @@
  *
  * With `minDisplayFor` (v0.3 G7 "pace by length") a long line may wait longer
  * than `minDisplayMs`: `readingTimeMs` gives characters ÷ a reading speed per
- * script (Netflix's Japanese timed-text guide: 4 characters a second). The
+ * language (`READING_CPS`, from Netflix's timed text style guides). The
  * no-backlog rule above still wins.
  */
 
@@ -175,11 +175,25 @@ export function stepRhythm(
   };
 }
 
-/** Characters a second people read in CJK subtitles (Netflix Japanese timed-text guide). */
-export const CJK_READING_CPS = 4;
-/** Characters a second for other scripts (a common subtitling ceiling). */
+/**
+ * Characters a second people read, by subtitle language: the adult-program
+ * limits of Netflix's timed text style guides (read 2026-12-06). Chinese is
+ * read more than twice as fast as Japanese, so one figure for all of CJK kept
+ * Chinese subtitles up more than twice as long as they need. Keys are list
+ * codes and Whisper codes (the original's language is a Whisper code: `zh`).
+ * Japanese stays at the guide's 4, though the IWSLT 2026 subtitling track
+ * found it stricter than human-made subtitles usually are.
+ */
+export const READING_CPS: Readonly<Record<string, number>> = {
+  ja: 4,
+  zh: 9,
+  "zh-TW": 9,
+  "zh-CN": 9,
+  ko: 12,
+  en: 20,
+};
+/** Characters a second for languages without a figure of their own (a common subtitling ceiling). */
 export const OTHER_READING_CPS = 15;
-const CJK_TARGETS = new Set(["ja", "zh-TW", "zh-CN", "ko"]);
 
 /**
  * How long reading `line` takes (G7): the text people read — the translation,
@@ -190,9 +204,10 @@ export function readingTimeMs(line: SubtitleLine, showTranslation: boolean): num
   const useTranslation = showTranslation && line.translation.trim() !== "";
   const text = useTranslation ? line.translation : line.original;
   const language = useTranslation ? line.targetLanguage : line.sourceLanguage;
-  const cjk = CJK_TARGETS.has(language) || ["zh", "ja", "ko"].includes(language);
+  // Own properties only: a language code is engine data, not a trusted key.
+  const cps = Object.hasOwn(READING_CPS, language) ? READING_CPS[language] : OTHER_READING_CPS;
   const chars = Array.from(text.replace(/\s+/gu, "")).length;
-  return Math.round((chars / (cjk ? CJK_READING_CPS : OTHER_READING_CPS)) * 1000);
+  return Math.round((chars / cps) * 1000);
 }
 
 /** Subtitle lines the overlay keeps beyond the visible ones (waiting or faded). */

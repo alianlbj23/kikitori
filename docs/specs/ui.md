@@ -318,7 +318,7 @@ v0.5 起分三類（ADR-0007，`lib/notices.ts`）：**錯誤**常駐到使用�
 
 | 欄位 | 預設 | 範圍 | 效果 |
 |---|---|---|---|
-| `pace_by_length` | 關 | — | 每句最短顯示改成 max(`min_display_ms`, `readingTimeMs`)：讀的文字（有譯文就是譯文，否則原文）字數 ÷ cps；cps 在中日韓為 4（Netflix 日文規範）、其他語言 15。「等待不得累積成延遲」照舊優先（`lib/rhythm.ts` 的 `minDisplayFor`） |
+| `pace_by_length` | 關 | — | 每句最短顯示改成 max(`min_display_ms`, `readingTimeMs`)：讀的文字（有譯文就是譯文，否則原文）字數 ÷ cps；cps 依讀的那種語言（`READING_CPS`，Netflix 各語言 timed text style guide 的成人節目上限，2026-12-06 查閱）：日文 4、中文（繁、簡）9、韓文 12、英文 20，其他語言 15。v0.6.0 以前中日韓一律 4，中文字幕因此停留超過所需的兩倍。日文維持規範的 4；IWSLT 2026 字幕賽道指出 4 比人工字幕實際的速度嚴（英翻日電視字幕只有 44.89% 符合），直播是否該放寬還沒有量。「等待不得累積成延遲」照舊優先（`lib/rhythm.ts` 的 `minDisplayFor`） |
 | `max_line_em` | 0（不限） | 0 或 10–60 | 字幕視窗的原文與譯文最寬 `min(100%, Nem)`，長句換成兩行短行（XAG 104 建議每行 ≤ 40 字元）；設定頁的說明寫的範圍與驗證相同（0 或 10–60） |
 | `original_scale_percent` | 新安裝 72；欄位不存在時 62 | 50–150 | 原文字級＝譯文字級 × 這個比例（CSS `--orig-scale`；設定頁預覽同步）。v0.5（X-18）：62% 對有振假名的日文偏小，新安裝的設定由引擎帶 72（`NEW_INSTALL_SUBTITLE`），「恢復預設外觀」也是 72；舊設定檔沒有這個欄位時照舊 62，已在用的人畫面不變 |
 | `original_position` | `above` | `above`／`below` | `below` 時原文在譯文下方（`flex-direction: column-reverse`），給日語學習者「原文為主」的版面（SSLA 2023：學習者大多讀母語那行） |
