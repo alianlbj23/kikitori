@@ -147,7 +147,7 @@ def local_translation_mb(settings: Settings) -> int:
         for m in (translation.fast_model, translation.final_model)
         if m.strip()
     }
-    return round(sum(preset_for_model(m).approx_vram_gb for m in models) * 1024)
+    return round(sum(preset_for_model(m).loaded_vram_gb for m in models) * 1024)
 
 
 def available_mb(

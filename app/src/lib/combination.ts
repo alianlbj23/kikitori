@@ -94,6 +94,7 @@ export const TRANSLATION_LICENSE_URLS: readonly string[] = [
   "https://huggingface.co/tencent/HY-MT1.5-1.8B/blob/main/License.txt",
   "https://huggingface.co/tencent/HY-MT1.5-7B/blob/main/License.txt",
   "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "https://www.apache.org/licenses/LICENSE-2.0",
 ];
 
 /** A translation model's license page can be opened (it is one the opener allows); otherwise its address is shown. */

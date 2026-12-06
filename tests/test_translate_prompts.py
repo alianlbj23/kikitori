@@ -22,6 +22,7 @@ from kikitori.translate.postprocess import (
 )
 from kikitori.translate.presets import (
     PRESETS,
+    RECOMMENDATION_TIERS,
     NoSupportingModelError,
     TranslationModelChoice,
     preset_for_model,
@@ -767,6 +768,9 @@ class SupportsTest(unittest.TestCase):
                 self.assertFalse(supports(preset, source, target))  # type: ignore[arg-type]
 
 
+GEMMA_MODEL = "gemma4:e4b-it-q4_K_M"
+
+
 class RecommendTest(unittest.TestCase):
     def test_every_tier_returns_known_models(self) -> None:
         for vram in [None, 0.0, 2.0, 4.0, 8.0, 24.0]:
@@ -841,6 +845,83 @@ class RecommendTest(unittest.TestCase):
         self.assertEqual(
             recommend_translation_models(None, allow_restricted=False),
             TranslationModelChoice("qwen3.5:4b", "qwen3.5:4b"),
+        )
+
+    def test_gemma_preset_matches_the_evaluated_settings(self) -> None:
+        # experiments/translate_eval（2026-12-06）的 g4e-ctx：溫度 0、不送 presence_penalty、
+        # reasoning_effort="none" 關掉預設開啟的 thinking、帶前文。
+        gemma = PRESETS[GEMMA_MODEL]
+        self.assertEqual(gemma.prompt_style, "generic")
+        self.assertEqual(gemma.temperature, 0.0)
+        self.assertIsNone(gemma.presence_penalty)
+        self.assertEqual(gemma.reasoning_effort, "none")
+        self.assertTrue(gemma.supports_context)
+        self.assertFalse(gemma.outputs_simplified)
+        self.assertEqual(gemma.license, "Apache-2.0")
+        self.assertTrue(gemma.commercial_use)
+        self.assertEqual(gemma.excluded_regions, ())
+        self.assertTrue(supports(gemma, "ja", "en"))
+        self.assertTrue(supports(gemma, "ja", "zh-TW"))
+
+    def test_gemma_vram_estimate_is_the_measured_one_not_the_file_size(self) -> None:
+        # 權重檔 6.6 GB 含音訊與視覺 encoder；純文字載入實測約 4.6 GB。下載大小仍是檔案大小。
+        gemma = PRESETS[GEMMA_MODEL]
+        self.assertEqual(gemma.approx_vram_gb, 6.6)
+        self.assertEqual(gemma.loaded_vram_gb, 4.6)
+        # 沒有另外量過的模型沿用權重檔大小
+        for name in ("qwen3.5:9b", "qwen3.5:4b", "hy-mt1.5-7b:latest"):
+            self.assertEqual(PRESETS[name].loaded_vram_gb, PRESETS[name].approx_vram_gb)
+        self.assertEqual(preset_for_model("unknown:1b").loaded_vram_gb, 0.0)
+
+    def test_recommendation_tiers_are_hashable(self) -> None:
+        self.assertEqual(len({hash(t) for t in RECOMMENDATION_TIERS}), 3)
+
+    def test_japanese_to_english_prefers_gemma_when_it_fits(self) -> None:
+        # translate_eval：Gemma 4 E4B 在 ja→en 兩個資料集都第一（CoVoST chrF／COMET 顯著）。
+        gemma = TranslationModelChoice(GEMMA_MODEL, GEMMA_MODEL)
+        for vram in (7.5, 8.0, 24.0):
+            with self.subTest(vram=vram):
+                self.assertEqual(
+                    recommend_translation_models(vram, pairs=[("ja", "en")]), gemma
+                )
+
+    def test_gemma_is_only_recommended_for_japanese_to_english(self) -> None:
+        qwen9 = TranslationModelChoice("qwen3.5:9b", "qwen3.5:9b")
+        # ja→zh：ASR 片段的 COMET 顯著低於 Qwen3.5 9B；其他方向沒有量過。
+        # 口譯（兩個方向）只有一個方向有證據，也不換。
+        for pairs in (
+            None,
+            [("ja", "zh-TW")],
+            [("ja", "zh-CN")],
+            [("en", "ja")],
+            [("ko", "en")],
+            [("ja", "en"), ("en", "ja")],
+            [("ja", "en"), ("ja", "zh-TW")],
+        ):
+            with self.subTest(pairs=pairs):
+                self.assertEqual(recommend_translation_models(8.0, pairs=pairs), qwen9)
+
+    def test_gemma_is_not_recommended_below_its_tier(self) -> None:
+        for vram in (None, 0.0, 4.0, 7.4):
+            with self.subTest(vram=vram):
+                self.assertEqual(
+                    recommend_translation_models(vram, pairs=[("ja", "en")]),
+                    TranslationModelChoice("qwen3.5:4b", "qwen3.5:4b"),
+                )
+
+    def test_japanese_to_english_keeps_an_installed_qwen(self) -> None:
+        # 已經裝了 Qwen 的人不必為了英文再下載 6.6 GB；兩個都裝了才用 Gemma。
+        self.assertEqual(
+            recommend_translation_models(
+                8.0, installed=["qwen3.5:9b"], pairs=[("ja", "en")]
+            ),
+            TranslationModelChoice("qwen3.5:9b", "qwen3.5:9b"),
+        )
+        self.assertEqual(
+            recommend_translation_models(
+                8.0, installed=["qwen3.5:9b", GEMMA_MODEL], pairs=[("ja", "en")]
+            ),
+            TranslationModelChoice(GEMMA_MODEL, GEMMA_MODEL),
         )
 
     def test_rejects_negative_or_non_finite_budget(self) -> None:

@@ -313,6 +313,7 @@ en 與其他目標「Terminology (use these translations when the terms appear):
 |---|---|---|---|---|---|---|
 | `qwen3.5:9b`（Q4_K_M） | `generic`，`reasoning_effort: none` | 清單 20 種任意方向 | 是 | **temperature 0**（translate_eval）；top_p 0.8、presence_penalty 1.5（model card 非思考模式） | 6.6 GB | Apache-2.0 |
 | `qwen3.5:4b`（Q4_K_M） | 同上 | 清單 20 種任意方向 | 是 | 同上 | 3.3 GB | Apache-2.0 |
+| `gemma4:e4b-it-q4_K_M` | `generic`，`reasoning_effort: none`（thinking 預設開啟） | 清單 20 種任意方向；只量過 ja→zh-TW、ja→en | 是 | **temperature 0**、不送 presence_penalty（translate_eval 2026-12-06 的 `g4e-ctx`）；top_p 0.8 | 6.6 GB（純文字載入實測約 4.6 GB VRAM） | Apache-2.0 |
 | `hy-mt1.5-7b:latest`（Q4_K_M） | `hunyuan_mt` | 清單 20 種任意方向 | 否 | **temperature 0**（translate_eval）；top_p 0.6（model card） | 4.6 GB | Tencent HY Community License ⚠ |
 | `hy-mt1.5-1.8b:latest`（Q8_0） | `hunyuan_mt` | 清單 20 種任意方向 | 否 | 同上 | 1.9 GB | Tencent HY Community License ⚠ |
 | `hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS` | `sakura` | 只有 `ja → zh-TW`／`zh-CN` | 否 | temperature 0.3、top_p 0.8（model card） | 4.3 GB | CC BY-NC-SA 4.0 ⚠ |
@@ -325,11 +326,12 @@ COMET 也顯著提高（9B +0.0094、4B +0.0117），ja→en 沒有變差；HY-M
 
 授權限制（UI 選模型時要顯示）：
 
+- **Apache-2.0（Gemma 4）**：Gemma 4 起改用 Apache-2.0，無地區或商用限制；只在「只翻日 → 英、預算 ≥ 7.5 GB」時列入推薦（ADR-0009）。
 - **Apache-2.0（Qwen3.5）**：無地區或商用限制。來源：`huggingface.co/Qwen/Qwen3.5-9B`（model card 標示 apache-2.0）、Ollama `/api/show` 的 license 欄位。
 - **Tencent HY Community License（HY-MT1.5，1.8B 與 7B 相同）**：授權**不適用於歐盟、英國、南韓**（"Territory" 排除這三地，並禁止在 Territory 以外使用模型「或其輸出」）；授權版本發布當時月活躍用戶超過 1 億須另向騰訊申請；須遵守附件的 Acceptable Use Policy；鼓勵（非強制）標示 "Powered by Tencent HY"。來源：`huggingface.co/tencent/HY-MT1.5-7B` 的 `License.txt`。
 - **CC BY-NC-SA 4.0（Sakura-GalTransl）**：**禁止商業用途**（model card：禁止付費翻譯介面、付費補丁、商用翻譯等）。不列入任何硬體等級的推薦，只在使用者自行選擇時使用。
 
-`ModelPreset` 帶有 `license`、`license_url`、`commercial_use`、`excluded_regions` 欄位，供 UI 顯示與 `recommend` 過濾。
+`ModelPreset` 帶有 `license`、`license_url`、`commercial_use`、`excluded_regions` 欄位，供 UI 顯示與 `recommend` 過濾。`approx_vram_gb` 是權重檔大小（下載大小用它）；推估 VRAM 一律用 `loaded_vram_gb`：有實測的 `vram_gb` 就用實測值（目前只有 Gemma 4 E4B 的 4.6 GB），否則用權重檔大小。
 
 語言支援：`languages`（支援的清單語言碼）＋選用的 `pairs`（只支援特定方向時的（Whisper 原文, 清單譯文）組合，例如 Sakura；其方向清單 `SAKURA_PAIRS` 定義在 `translate/languages.py`，預設組與提示詞共用同一份）。`supports(preset, source, target)` 回傳能否翻譯；語言碼不合法或 Whisper 語言相同時回傳 False。Qwen3.5 的 model card 只寫「201 languages and dialects」而沒有列表，清單的 20 種主流語言視為全部支援；HY-MT 依 model card 語言表。
 

@@ -167,7 +167,7 @@ BGM 10／5 dB 時 large-v3 比 turbo 好 4.1／5.3 點，乾淨語音打平；la
 - **翻譯不在這張卡上**（遠端伺服器，或收聽與字幕語言是同一個 Whisper 語言、不需要翻譯模型）：第一個放得下的（VRAM − 1024 ≥ ASR）。
   8 GB 等級一律是 turbo f16 ／ v3 f16。
 - **與本機翻譯 LLM 共用**：翻譯預算 = VRAM − 1024 − ASR（GB，取到小數 2 位），等級依 `RECOMMENDATION_TIERS`（≥ 7.5 GB 9B、
-  其他 4B；每個等級都只推薦 Qwen3.5，不論 `allow_restricted`，HY-MT 只給使用者自選）。依組的順序：組內放得下的候選中，「翻譯等級最高」的就是組內最省 VRAM 的那個能到的等級；
+  其他 4B；每個等級都只推薦 Qwen3.5，不論 `allow_restricted`，HY-MT 只給使用者自選；例外是只翻日 → 英且預算 ≥ 7.5 GB 時 Gemma 4 E4B 排在 9B 前面，ADR-0009）。依組的順序：組內放得下的候選中，「翻譯等級最高」的就是組內最省 VRAM 的那個能到的等級；
   若該等級 ≥ 4.0 GB，挑組內**第一個**達到該等級的（精度最高、延遲最低）。否則看下一組。都不到 4.0 GB 時用最省 VRAM 的候選。
   int8_float16 品質相同，所以「翻譯模型升一級」永遠優先於「ASR 用 float16」；但不會為了升級翻譯而把即時模型換成 small
   （第 2 組只在第 1 組連 4B 都放不下時才用）。
@@ -215,7 +215,7 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 - 翻譯伺服器不在本機 → `translation_fast/final = None`、`translation_status = "remote"`、原因 `translation_remote`（在設定頁選該服務的模型）。不檢查語言。
 - 可給翻譯的 VRAM：有 NVIDIA GPU 時 = 主 GPU VRAM − 1024 − ASR 在 GPU 上的用量（ASR 在 CPU 時 Ollama 仍可用整張卡，Ollama 自帶 CUDA runtime）；Apple Silicon 用上表公式；其他 → None（CPU）。
 - 翻譯方向為空（同一個 Whisper 語言）→ `translation_status = "not_needed"`、模型為 None、原因 `translation_not_needed`（不檢查安裝、不提示下載）。
-- 呼叫 `translate.recommend_translation_models(budget, installed, allow_restricted, pairs)`（非商用的 Sakura 一律不推薦；`allow_restricted=False` 排除 HY-MT）：在這個 VRAM 等級的推薦順序中，略過不支援全部方向的模型（`translate.supports()`），挑第一個。`installed` 為伺服器回報的模型（無法取得時 None）。等級內沒有任何模型支援 → `translation_status = "unsupported"`、模型為 None、警告 `translation_unsupported {source_language, target_language}`（第一個沒有任何可推薦模型支援的方向；`auto` 時 `source_language` 為 `"auto"`）。目前的預設組（Qwen3.5、HY-MT1.5）都支援 20 種語言，實際上只有之後加入特化模型時才會發生。
+- 呼叫 `translate.recommend_translation_models(budget, installed, allow_restricted, pairs)`（非商用的 Sakura 一律不推薦；`allow_restricted=False` 排除 HY-MT）：在這個 VRAM 等級的推薦順序中，略過不支援全部方向的模型（`translate.supports()`），挑第一個；要翻的方向只有一個、且該等級對這個方向另有順序（`RecommendationTier.pair_order`，目前只有日 → 英）時用那個順序。`installed` 為伺服器回報的模型（無法取得時 None）。等級內沒有任何模型支援 → `translation_status = "unsupported"`、模型為 None、警告 `translation_unsupported {source_language, target_language}`（第一個沒有任何可推薦模型支援的方向；`auto` 時 `source_language` 為 `"auto"`）。目前的預設組（Qwen3.5、HY-MT1.5）都支援 20 種語言，實際上只有之後加入特化模型時才會發生。
 - 收聽語言為 `auto` → 原因 `source_language_auto`（翻譯模型依「任何語言 → 字幕語言」挑選）。
 - 另以 `installed=None` 算出「理想」選擇：實際選擇不同時加原因 `translation_better_model_available`；選中的模型沒裝 → 警告 `translation_model_not_installed`（Ollama 時 UI 可用 `models.pull_translation` 下載）。伺服器連不上 → 警告 `translation_server_unreachable`。模型權重大於可用 VRAM → 警告 `translation_model_exceeds_budget`。CPU 推論且 RAM < 8 GiB → 警告 `low_ram_for_translation`。
 - `ModelCombination` 另有 `translation_status`（`recommended`／`remote`／`not_needed`／`unsupported`）與 `languages`（推薦依據的語言選擇，`to_dict()` 為物件或 null）。
