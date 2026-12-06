@@ -25,6 +25,7 @@ import report
 import run
 import vtuber
 from common import (
+    ASR_SET,
     DATA_DIR,
     EVAL_SETS,
     HERE,
@@ -90,6 +91,9 @@ METRICX_KEYS = [
     "hy7-t0",
     "sakura-preset",
 ]
+# 在 kikitori 自己的辨識輸出（zh_asr，沒有參考譯文）上比的設定：兩個現行預設與 MetricX／
+# COMET／LLM 評審意見分歧的三個候選。
+ASR_KEYS = ["q9-m16", "q4-t0-ctx", "g4e-ctx", "hy3-7-bg", "hy7-t0"]
 # 套件版本與 requirements-comet.txt 相同；只把 torch 換成同版本的 CUDA 版（PyPI 上的
 # Windows 版是 CPU 版）。mT5-XL 在 CPU 上要算好幾個小時。沒有 NVIDIA GPU 時腳本仍可在
 # CPU 上跑。
@@ -275,6 +279,8 @@ def main() -> None:
         "人工評分：抽樣、蓋掉設定名稱逐句打分（可續評）",
         "人工評分：顯示摘要",
         "計分：MetricX-24（有參考＋QE；隔離環境，有 NVIDIA GPU 就用 GPU）",
+        "計分：XCOMET-XL＋CometKiwi（要 Hugging Face 的 HF_TOKEN；隔離環境，GPU）",
+        "自己的辨識輸出：建立 zh_asr（vtuber_eval 的 large-v3 結果）並翻譯（之後用 MetricX／XCOMET 計分）",
     ]
     sets = list(EVAL_SETS)
     glossary = False
@@ -362,6 +368,26 @@ def main() -> None:
                     uv_args=TORCH_CUDA_ARGS,
                 )
                 print(report.render_metricx())
+            elif picked == 18 and require_data():
+                if not os.environ.get("HF_TOKEN"):
+                    print(
+                        "要先在 Hugging Face 同意 Unbabel/XCOMET-XL 與 "
+                        "Unbabel/wmt22-cometkiwi-da 的條款，並把 token 放在環境變數 HF_TOKEN。"
+                    )
+                    continue
+                for line in report.build_metricx_inputs(METRICX_KEYS):
+                    print(line)
+                isolated(
+                    "requirements-comet.txt",
+                    "score_gated.py",
+                    str(SCORING_DIR),
+                    timeout=COMET_TIMEOUT,
+                    uv_args=TORCH_CUDA_ARGS,
+                )
+                print(report.render_gated())
+            elif picked == 19:
+                print(datasets.prepare_asr_set())
+                run.run_quality_grouped(ASR_KEYS, [ASR_SET])
         except (urllib.error.URLError, TimeoutError, OSError, TranslationError) as exc:
             print(f"失敗：{type(exc).__name__}: {exc}")
 

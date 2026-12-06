@@ -287,7 +287,7 @@ WMT25 speech 上，整篇一次翻譯的官方系統 COMET：Gemini-2.5-Pro 0.82
 - zh_speech 只有 QE，沒有參考譯文可以對照；QE 模式本身與人評的吻合度比有參考的低。
 - **沒翻譯的輸出罰得很輕**：自測時把日文原文直接當譯文，只得到約 2.3 分（正確的譯文約 0.7，意思錯的 6–15）。漏翻要另外看「可疑輸出計數」。
 - 逐句計分，沒有把前文給評分模型；需要前文才能判斷的指代錯誤看不出來。
-- XCOMET-XL 與 CometKiwi（wmt22-cometkiwi-da）在 Hugging Face 上要登入並同意條款才能下載，這次沒有算。
+- XCOMET-XL 與 CometKiwi 之後補算了，見下面「XCOMET-XL、CometKiwi 與 kikitori 自己的辨識輸出」。
 
 ### LLM 評審（Claude 盲評，不是人評）
 
@@ -316,9 +316,46 @@ WMT25 speech 上，整篇一次翻譯的官方系統 COMET：Gemini-2.5-Pro 0.82
 
 限制：評審只有一個、每題只評一次，沒有量評審自己的一致性；評審和受測模型都是 LLM，可能偏好相似的文體；zh_speech 沒有參考譯文，原文有辨識錯誤時「正確」的標準是評審自己猜的。
 
+### XCOMET-XL、CometKiwi 與 kikitori 自己的辨識輸出（`zh_asr`）
+
+選單 19、20。XCOMET-XL（`Unbabel/XCOMET-XL`，有參考與 QE）與 CometKiwi-22（`Unbabel/wmt22-cometkiwi-da`，只有 QE）都是**越高越好**；兩個模型要在 Hugging Face 同意條款並設 `HF_TOKEN`（CC BY-NC-SA 4.0）。XCOMET-XL 全精度約 14 GB，在 12 GB 的 RTX 5070 上以半精度計分（尖峰約 8 GB，分數沒有出現 NaN）。
+
+`zh_asr` 是 `experiments/vtuber_eval` 裡 large-v3 完整路徑對 YODAS（YouTube 口語、乾淨條件）的辨識文字，只留通過 app 過濾的 485 句（71 支影片）——也就是 kikitori 實際會送去翻譯的字幕。沒有參考譯文，只能用 QE。片段是抽樣來的，同一支影片的前文不一定相鄰。
+
+**日 → 中，對 `q9-m16` 的差（括號內是 p；MetricX 負的較好，其他正的較好）：**
+
+| B | 資料集 | MetricX-24 QE | XCOMET-XL QE | CometKiwi-22 | LLM 評審（0–100） |
+|---|---|---|---|---|---|
+| `g4e-ctx` Gemma 4 E4B | zh_speech | +0.271（<0.001） | +0.0027（0.492） | −0.0074（0.084） | −0.8（0.796） |
+| | zh_asr | +0.372（0.001） | +0.0082（0.150） | −0.0136（0.002） | +1.9（0.516） |
+| `hy3-7-bg` Hy-MT3 7B | zh_speech | +0.203（<0.001） | +0.0072（0.054） | +0.0078（0.043） | +0.7（0.750） |
+| | zh_asr | +0.192（0.001） | +0.0114（0.006） | +0.0024（0.511） | +1.6（0.536） |
+
+**各設定在 `zh_asr` 的平均分：**
+
+| 設定 | MetricX-24 QE ↓ | XCOMET-XL QE ↑ | CometKiwi-22 ↑ | LLM 評審 ↑ |
+|---|---|---|---|---|
+| `q9-m16` Qwen3.5 9B | 2.649 | 0.8122 | 0.6596 | 72.8 |
+| `q4-t0-ctx` Qwen3.5 4B | 2.855 | 0.7928 | 0.6451 | 64.2 |
+| `g4e-ctx` Gemma 4 E4B | 3.021 | 0.8204 | 0.6460 | 74.8 |
+| `hy3-7-bg` Hy-MT3 7B | 2.840 | 0.8236 | 0.6619 | 74.4 |
+| `hy7-t0` HY-MT1.5 7B | **2.331** | **0.8313** | **0.6896** | 59.9 |
+
+`q4-t0-ctx` → `hy7-t0`：MetricX −0.524、XCOMET +0.0385、CometKiwi +0.0445（都 p = 0.001）；LLM 評審 −4.2（p = 0.234），對 `q9-m16` 則是 −12.9（p < 0.001）。
+
+**日 → 英，`q9-m16` → `g4e-ctx`：** XCOMET-XL 有參考 CoVoST +0.0013（0.528）、BSD +0.0021（0.424）；QE −0.0004（0.815）、−0.0015（0.526）；CometKiwi −0.0031（0.043）、−0.0027（0.234）。`q9-m16` → `hy3-7-bg`：XCOMET 有參考 CoVoST +0.0048（0.021）、BSD +0.0007（0.822）。完整表格在 `results/gated.md`（選單 19 產生）。
+
+怎麼讀：
+
+- **Gemma 4 E4B 沒有比 Qwen3.5 9B 好**：五種指標、兩個方向、五個資料集裡沒有任何一個顯示它顯著較好（只有 60 題的 LLM 評審在 BSD 上 +3.2，p = 0.048），MetricX 與 CometKiwi 在日 → 中還顯著較差。`zh_asr` 上它有 20 句譯文不到原文長度的四成、14 句留著假名（Qwen 9B 是 7 句與 2 句），傾向漏翻。撤回推薦的決定站得住。
+- **Qwen3.5 9B 比 4B 好**：四種評法方向一致（LLM 評審 −8.7，p = 0.004）。VRAM 夠就用 9B 的現行規則沒問題。
+- **Hy-MT3 7B 和 Qwen3.5 9B 同級**：XCOMET 與 CometKiwi 略偏向它、MetricX 略偏向 Qwen、LLM 評審打平。它是 Apache-2.0、5.1 GB，值得列為下一個「可自選」的候選，但沒有證據足以取代預設。
+- **HY-MT1.5 7B 是唯一真正沒有解決的分歧**：三個學習式指標在每個日 → 中資料集都把它排第一，LLM 評審兩次都把它排最後（−11.8、−12.9，p < 0.001）。它的譯文最長（譯文／原文字數比 0.97，其他 0.69–0.81）、幾乎不漏翻，但評審看到的是意思翻錯（「わかめご飯」→ 鰻魚飯、PayPay → 支付寶、整句照字面硬翻）。學習式指標對「通順但意思錯」的譯文罰得輕是已知的弱點，但 LLM 評審只有一個、也可能有自己的偏好。**這一點只有真人評分能定案**；在那之前維持現狀（HY-MT 只能自選）。
+- `zh_asr` 的結論和 WMT25 的 zh_speech 一致，表示用公開語料做的比較可以代表 kikitori 自己的辨識輸出。
+
 ### 沒有做的事
 
-- 沒有測 Qingqiu-MT-9B、`gemma4:12b-it-qat`、Q8 量化，也沒有用 kikitori 自己的 ASR 輸出當輸入。
+- 沒有測 Qingqiu-MT-9B、`gemma4:12b-it-qat`、Q8 量化。
 - 沒有人工評分（只有上面的 LLM 評審）；自動指標之間互相矛盾的問題沒有真正解決。
 
 ## 結果
@@ -663,6 +700,8 @@ uv run python -I -X utf8 experiments/translate_eval/menu.py
 | 16 人工評分 | 選一組比較（`menu.HUMAN_PRESETS`），固定種子抽 60 題，顯示前文、原文與各設定的譯文（順序打亂、只標 A／B／C，相同的譯文合併），逐句打 0–100 分；`s` 跳過、`q` 存檔離開，下次從沒評過的題目繼續。紀錄在 `results/human/<比較名稱>.jsonl`。不翻譯、不連網 |
 | 17 人工評分摘要 | 各設定的平均分、對基準的平均差與 95% 信賴區間（以題為單位的 paired bootstrap）、勝／平／負；不到 20 題不做檢定 |
 | 18 計分：MetricX-24 | 只算 `menu.METRICX_KEYS` 的設定。逐片段計分：有逐句參考譯文的資料集算「有參考」與「QE（不看參考）」兩種，zh_speech 只有 QE（重抽單位仍是文件）。隔離環境的套件與 COMET 相同（`requirements-comet.txt`），只把 torch 換成同版本的 CUDA 版；模型 `google/metricx-24-hybrid-xl-v2p6-bfloat16`（Apache-2.0，約 7.5 GB，固定 revision）下載到 `data/hf_cache/`。結果寫 `results/scoring/metricx.json` 與 `results/metricx.md`。分數 0–25，**越低越好** |
+| 19 計分：XCOMET-XL＋CometKiwi | 用和 MetricX 相同的逐片段輸入。要先在 Hugging Face 同意兩個模型的條款，並把 token 放在環境變數 `HF_TOKEN`（腳本不經手 token）。XCOMET-XL 約 14 GB、CometKiwi 約 2.3 GB，下載到 `data/hf_cache/`；XCOMET-XL 在 GPU 上用半精度。結果寫 `results/scoring/gated.json` 與 `results/gated.md`。分數**越高越好** |
+| 20 自己的辨識輸出 | 從 `experiments/vtuber_eval/results/` 的 large-v3 完整路徑結果建立 `data/zh_asr.json`（YODAS 乾淨條件、通過過濾的片段），再用 `menu.ASR_KEYS` 的五組設定翻譯。沒有參考譯文，之後用選單 18、19 的 QE 計分 |
 
 隔離環境的實際指令（menu 用 `subprocess` 執行，不經過 shell）：
 
@@ -687,6 +726,7 @@ uv run --isolated --no-project --python 3.12 --with-requirements experiments/tra
 | `score.py` | 隔離環境：sacrebleu chrF／BLEU＋paired bootstrap |
 | `score_comet.py` | 隔離環境：COMET＋paired bootstrap |
 | `score_metricx.py` | 隔離環境：MetricX-24（有參考與 QE）＋paired bootstrap；用 transformers 內建的 mT5 類別照官方 `predict.py`／`models.py` 的做法計分 |
+| `score_gated.py` | 隔離環境：XCOMET-XL（有參考與 QE）與 CometKiwi-22（QE）＋paired bootstrap；兩個模型都要 Hugging Face 登入 |
 | `vtuber.py`、`vtuber_extra.json` | VTuber 句並排；`vtuber_extra.json` 是自寫的 8 句補充用語（てぇてぇ、初見、同接、切り抜き等） |
 | `human.py`、`test_human.py` | 人工評分（抽樣、盲評、摘要）與它的單元測試；測試用 `uv run python -m unittest discover -s experiments/translate_eval -p "test_*.py"` 執行，不在專案的測試集合裡 |
 | `Modelfile.hy-mt3-1.8b` | 重建 Hy-MT3 1.8B 的 Ollama 模型：自動產生的範本沒有 `{{ .Prompt }}` |

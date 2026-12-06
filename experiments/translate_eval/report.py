@@ -12,6 +12,7 @@ from typing import Any
 
 import opencc
 from common import (
+    ALL_SETS,
     BASELINE_KEY,
     CONTRASTS,
     EVAL_SETS,
@@ -127,7 +128,7 @@ def build_metricx_inputs(keys: list[str]) -> list[str]:
     """
     jobs: list[dict[str, Any]] = []
     lines = []
-    for name, eval_set in EVAL_SETS.items():
+    for name, eval_set in ALL_SETS.items():
         if not set_path(name).exists():
             continue
         data = read_json(set_path(name))
@@ -187,7 +188,7 @@ def render_metricx() -> str:
         for mode, result in modes.items():
             title = "有參考譯文" if mode == "ref" else "QE（無參考）"
             parts.append(
-                f"\n### {EVAL_SETS[name].label}｜{title}（{result['units']} 個重抽單位）\n"
+                f"\n### {ALL_SETS[name].label}｜{title}（{result['units']} 個重抽單位）\n"
             )
             parts.append("| 設定 | MetricX-24 |")
             parts.append("|---|---|")
@@ -203,6 +204,50 @@ def render_metricx() -> str:
                     )
     text = "\n".join(parts) + "\n"
     (SCORING_DIR.parent / "metricx.md").write_text(text, encoding="utf-8")
+    return text
+
+
+GATED_LABELS = {"xcomet": "XCOMET-XL", "cometkiwi": "CometKiwi-22"}
+
+
+def render_gated() -> str:
+    """把 XCOMET-XL 與 CometKiwi 的結果整理成 Markdown，寫入 results/gated.md。"""
+    path = SCORING_DIR / "gated.json"
+    if not path.exists():
+        return "還沒有 XCOMET／CometKiwi 的結果。"
+    data = read_json(path)
+    parts = [
+        (
+            "XCOMET-XL 與 CometKiwi-22：分數**越高越好**。「QE」不看參考譯文。"
+            "Δ 是 B − A，正的表示 B 較好。"
+        )
+    ]
+    for key, metric in data["metrics"].items():
+        label = GATED_LABELS.get(key, key)
+        precision = "，半精度" if metric.get("half_precision") else ""
+        parts.append(f"\n## {label}（`{metric['model']}`{precision}）")
+        for name, modes in metric["sets"].items():
+            for mode, result in modes.items():
+                title = "有參考譯文" if mode == "ref" else "QE（無參考）"
+                parts.append(
+                    f"\n### {ALL_SETS[name].label}｜{title}（{result['units']} 個重抽單位）\n"
+                )
+                parts.append(f"| 設定 | {label} |")
+                parts.append("|---|---|")
+                for system, mean in sorted(
+                    result["scores"].items(), key=lambda kv: -kv[1]
+                ):
+                    parts.append(f"| {_label(system)} | {mean:.4f} |")
+                if result["contrasts"]:
+                    parts.append(f"\n| A | B | Δ {label} [95% CI] (p) |")
+                    parts.append("|---|---|---|")
+                    for x in result["contrasts"]:
+                        parts.append(
+                            f"| `{x['a']}` | `{x['b']}` | {x['delta']:+.4f} "
+                            f"[{x['ci_low']:+.4f}, {x['ci_high']:+.4f}] ({_fmt_p(x['p_value'])}) |"
+                        )
+    text = "\n".join(parts) + "\n"
+    (SCORING_DIR.parent / "gated.md").write_text(text, encoding="utf-8")
     return text
 
 

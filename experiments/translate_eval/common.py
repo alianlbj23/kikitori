@@ -58,6 +58,21 @@ EVAL_SETS: dict[str, EvalSet] = {
 }
 
 
+# 沒有參考譯文、只能用無參考（QE）指標比較的資料集。不放進 EVAL_SETS：chrF／BLEU／COMET
+# 的計分與報表都假設有參考譯文。
+ASR_SET = "zh_asr"
+QE_SETS: dict[str, EvalSet] = {
+    ASR_SET: EvalSet(
+        ASR_SET,
+        "kikitori 辨識輸出 ja→zh（YODAS YouTube，large-v3 完整路徑）",
+        "zh-TW",
+        True,
+        "",
+    )
+}
+ALL_SETS: dict[str, EvalSet] = {**EVAL_SETS, **QE_SETS}
+
+
 @dataclass(frozen=True)
 class SystemConfig:
     """一組受測設定：模型＋溫度＋是否帶前文。

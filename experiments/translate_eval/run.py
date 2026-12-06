@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from common import (
+    ALL_SETS,
     CONTEXT_LINES,
-    EVAL_SETS,
     GEMMA4_E4B,
     HY_MT3_7B,
     HY_MT3_18B,
@@ -215,7 +215,7 @@ def run_quality(system: SystemConfig, set_names: list[str]) -> None:
     translator = make_translator(system)
     loaded = False
     for name in set_names:
-        eval_set = EVAL_SETS[name]
+        eval_set = ALL_SETS[name]
         if not system_applies(system, eval_set):
             continue
         data = read_json(set_path(name))
@@ -316,14 +316,12 @@ def _json_line(row: dict[str, Any]) -> str:
 def run_latency(system: SystemConfig, set_names: list[str]) -> dict[str, Any]:
     """只量延遲：每個資料集取前 LATENCY_PER_SET 句，結果另存，不動品質輸出。"""
     translator = make_translator(system)
-    first = next(
-        EVAL_SETS[n] for n in set_names if system_applies(system, EVAL_SETS[n])
-    )
+    first = next(ALL_SETS[n] for n in set_names if system_applies(system, ALL_SETS[n]))
     gpu_before = gpu_snapshot()
     load_s = warmup(translator, first.target)
     rows: list[dict[str, Any]] = []
     for name in set_names:
-        eval_set = EVAL_SETS[name]
+        eval_set = ALL_SETS[name]
         if not system_applies(system, eval_set):
             continue
         history: dict[str, list[str]] = {}
