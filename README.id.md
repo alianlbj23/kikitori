@@ -12,7 +12,7 @@ kombinasi lain di antara 20 bahasa juga bisa digunakan.
 
 - Platform: Windows 10/11 x64 (platform verifikasi utama), Linux x64, macOS 14 ke atas di Apple Silicon (Preview: belum diverifikasi di Mac sungguhan; Mac Intel tidak didukung)
 - Lisensi: MIT (setiap model memiliki lisensinya sendiri, lihat "Lisensi")
-- Versi saat ini: 0.6.0 ([catatan pembaruan](docs/release-notes/v0.6.0.md))
+- Versi saat ini: 0.7.0 ([catatan pembaruan](docs/release-notes/v0.7.0.md))
 
 ## Fitur
 
