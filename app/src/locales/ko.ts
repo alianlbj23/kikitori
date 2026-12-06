@@ -649,7 +649,7 @@ export const ko: Messages = {
   "error.resetOverlay": "자막 창 위치를 초기화할 수 없습니다",
   "error.sayAgain": "‘다시 말해 주세요’를 표시할 수 없습니다",
   "settings.paceByLength": "긴 줄일수록 오래 표시",
-  "settings.paceByLengthHelp": "각 줄을 최소 ‘글자 수 ÷ 초당 글자 수’만큼 표시합니다(한중일 초당 4자, 그 밖의 언어 15자). 자막이 점점 밀리지는 않습니다.",
+  "settings.paceByLengthHelp": "각 줄을 최소 ‘글자 수 ÷ 초당 글자 수’만큼 표시합니다(초당 일본어 4자, 중국어 9자, 한국어 12자, 영어 20자, 그 밖의 언어 15자). 자막이 점점 밀리지는 않습니다.",
   "settings.maxLineEm": "한 줄 최대 너비(글자)",
   "settings.maxLineEmHelp": "0 = 제한 없음. 10–60으로 하면 긴 문장이 짧은 두 줄로 나뉘어 화면 끝에서 끝까지 훑지 않아도 됩니다.",
   "settings.originalScale": "원문 크기",

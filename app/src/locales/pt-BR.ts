@@ -711,7 +711,7 @@ export const ptBR: Messages = {
   "error.resetOverlay": "Não foi possível redefinir a posição da janela de legendas",
   "error.sayAgain": "Não foi possível mostrar “pode repetir?”",
   "settings.paceByLength": "Mostrar por mais tempo as linhas longas",
-  "settings.paceByLengthHelp": "Cada linha fica pelo menos “caracteres ÷ velocidade de leitura” (4 por segundo em chinês, japonês e coreano; 15 em outros idiomas), sem deixar as legendas atrasarem.",
+  "settings.paceByLengthHelp": "Cada linha fica pelo menos “caracteres ÷ velocidade de leitura” (por segundo: japonês 4, chinês 9, coreano 12, inglês 20, outros idiomas 15), sem deixar as legendas atrasarem.",
   "settings.maxLineEm": "Largura máxima da linha (caracteres)",
   "settings.maxLineEmHelp": "0 = sem limite. Com 10–60 uma frase longa quebra em duas linhas curtas e não é preciso varrer a tela inteira.",
   "settings.originalScale": "Tamanho do original",

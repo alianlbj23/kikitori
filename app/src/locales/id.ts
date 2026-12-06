@@ -690,7 +690,7 @@ export const id: Messages = {
   "error.resetOverlay": "Gagal mengatur ulang posisi jendela subtitle",
   "error.sayAgain": "Gagal menampilkan “minta diulang”",
   "settings.paceByLength": "Tampilkan baris panjang lebih lama",
-  "settings.paceByLengthHelp": "Tiap baris tampil setidaknya “jumlah karakter ÷ kecepatan baca” (4 per detik untuk Tionghoa, Jepang, dan Korea; 15 untuk bahasa lain), tanpa membuat subtitle makin tertinggal.",
+  "settings.paceByLengthHelp": "Tiap baris tampil setidaknya “jumlah karakter ÷ kecepatan baca” (per detik: Jepang 4, Tionghoa 9, Korea 12, Inggris 20, bahasa lain 15), tanpa membuat subtitle makin tertinggal.",
   "settings.maxLineEm": "Lebar maksimum baris (karakter)",
   "settings.maxLineEmHelp": "0 = tanpa batas. Dengan 10–60 kalimat panjang dipecah menjadi dua baris pendek, jadi tidak perlu menyapu seluruh layar.",
   "settings.originalScale": "Ukuran teks asli",

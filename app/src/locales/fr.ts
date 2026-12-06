@@ -719,7 +719,7 @@ export const fr: Messages = {
   "error.resetOverlay": "Impossible de réinitialiser la position de la fenêtre des sous-titres",
   "error.sayAgain": "Impossible d'afficher « pouvez-vous répéter »",
   "settings.paceByLength": "Afficher plus longtemps les longues lignes",
-  "settings.paceByLengthHelp": "Chaque ligne reste au moins « caractères ÷ vitesse de lecture » (4 par seconde pour le chinois, le japonais et le coréen, 15 pour les autres langues), sans que les sous-titres prennent du retard.",
+  "settings.paceByLengthHelp": "Chaque ligne reste au moins « caractères ÷ vitesse de lecture » (par seconde : japonais 4, chinois 9, coréen 12, anglais 20, autres langues 15), sans que les sous-titres prennent du retard.",
   "settings.maxLineEm": "Largeur maximale de ligne (caractères)",
   "settings.maxLineEmHelp": "0 = sans limite. Entre 10 et 60, une longue phrase passe sur deux lignes courtes : plus besoin de balayer tout l'écran.",
   "settings.originalScale": "Taille de l'original",

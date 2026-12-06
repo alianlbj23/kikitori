@@ -629,7 +629,7 @@ export const zhTW = {
   "error.resetOverlay": "無法重設字幕視窗位置",
   "error.sayAgain": "無法顯示「請再說一次」",
   "settings.paceByLength": "依字數延長每句的顯示時間",
-  "settings.paceByLengthHelp": "長句多留一點時間：每句至少顯示「字數 ÷ 每秒字數」（中日韓每秒 4 字、其他語言 15 字），但不會讓字幕越積越慢。",
+  "settings.paceByLengthHelp": "長句多留一點時間：每句至少顯示「字數 ÷ 每秒字數」（每秒：日文 4 字、中文 9 字、韓文 12 字、英文 20 字、其他語言 15 字），但不會讓字幕越積越慢。",
   "settings.maxLineEm": "每行最多寬度（字）",
   "settings.maxLineEmHelp": "0 = 不限；可填 10–60。長句會換成兩行短行，不必左右掃過整個畫面。",
   "settings.originalScale": "原文大小",

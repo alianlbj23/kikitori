@@ -678,7 +678,7 @@ export const vi: Messages = {
   "error.resetOverlay": "Không thể đặt lại vị trí cửa sổ phụ đề",
   "error.sayAgain": "Không thể hiện “xin nói lại”",
   "settings.paceByLength": "Hiện lâu hơn với dòng dài",
-  "settings.paceByLengthHelp": "Mỗi dòng hiện ít nhất “số ký tự ÷ tốc độ đọc” (Trung, Nhật, Hàn 4 ký tự mỗi giây; các ngôn ngữ khác 15), nhưng phụ đề không bị chậm dần.",
+  "settings.paceByLengthHelp": "Mỗi dòng hiện ít nhất “số ký tự ÷ tốc độ đọc” (mỗi giây: Nhật 4 ký tự, Trung 9, Hàn 12, Anh 20, các ngôn ngữ khác 15), nhưng phụ đề không bị chậm dần.",
   "settings.maxLineEm": "Độ rộng tối đa mỗi dòng (ký tự)",
   "settings.maxLineEmHelp": "0 = không giới hạn. Đặt 10–60 để câu dài xuống thành hai dòng ngắn, không phải nhìn từ đầu đến cuối màn hình.",
   "settings.originalScale": "Cỡ nguyên văn",
