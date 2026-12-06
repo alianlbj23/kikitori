@@ -60,6 +60,20 @@ RUN_ORDER = [
 ]
 # 2026-12：T3 多輪對話（品質評測）與 T4 即時路徑 prefill（模擬）的 A/B
 T3_KEYS = ["q4-m16", "q4-t3", "q9-m16", "q9-t3"]
+# 2026-12-06 的新候選（報告「日文翻譯最佳模型組合」）；對照組 q9-m16、q4-t0-ctx、
+# sakura-preset、hy7-t0 沿用既有輸出，缺的話一併補跑。
+CANDIDATE_KEYS = [
+    "q9-m16",
+    "q4-t0-ctx",
+    "sakura-preset",
+    "hy7-t0",
+    "g4e-ctx",
+    "g4e-noctx",
+    "hy3-7-t0",
+    "hy3-7-bg",
+    "hy3-18-t0",
+    "hy3-18-bg",
+]
 T4_KEYS = ["q4-t4-off", "q4-t4-on"]
 SCORE_TIMEOUT = 30 * 60  # 秒；sacrebleu 計分加 bootstrap
 COMET_TIMEOUT = 6 * 60 * 60  # 秒；CPU 上跑 COMET 很慢，第一次還要下載模型
@@ -180,6 +194,7 @@ def main() -> None:
         "切換術語表（影響「選一組設定」與「VTuber 句」）",
         "T3 多輪對話 A/B：q4-m16／q4-t3／q9-m16／q9-t3（依序，一次一個請求）",
         "T4 即時路徑 prefill 模擬：q4-t4-off／q4-t4-on（zh_speech、en_bsd）＋摘要",
+        "新候選：Gemma 4 E4B／Hy-MT3 7B／Hy-MT3 1.8B 對現行設定（同模型的設定平行跑）",
     ]
     sets = list(EVAL_SETS)
     glossary = False
@@ -252,6 +267,8 @@ def main() -> None:
                     prefill.run_prefill(SYSTEMS_BY_KEY[key], sets)
                 for name, row in prefill.summarize(T4_KEYS).items():
                     print(name, row)
+            elif picked == 14 and require_data():
+                run.run_quality_grouped(CANDIDATE_KEYS, sets)
         except (urllib.error.URLError, TimeoutError, OSError, TranslationError) as exc:
             print(f"失敗：{type(exc).__name__}: {exc}")
 
