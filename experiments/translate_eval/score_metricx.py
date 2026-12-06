@@ -35,7 +35,7 @@ import torch
 from transformers import (
     AutoTokenizer,
     MT5ForConditionalGeneration,
-)  # gitleaks:allow（類別名稱，不是金鑰）
+)
 
 MODEL = "google/metricx-24-hybrid-xl-v2p6-bfloat16"
 # 固定 revision：權重是 pickle 格式的 .bin，不讓之後的上傳改變實際載入的內容。
