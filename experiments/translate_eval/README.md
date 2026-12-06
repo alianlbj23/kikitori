@@ -133,7 +133,7 @@ WMT25 speech 上，整篇一次翻譯的官方系統 COMET：Gemini-2.5-Pro 0.82
 環境：RTX 5070、Ollama 0.40.19，選單 15；同一個模型的設定同時送請求，所以延遲只供參考。全部設定翻譯錯誤 0、空輸出 0。
 對照組是現行正式設定：`q9-m16`（Qwen3.5 9B，12 GB 以上的預設）與 `q4-t0-ctx`（Qwen3.5 4B，8 GB 的預設），兩者都沿用 11 月的輸出，沒有重跑。
 
-**結論：** 日→中沒有任何候選全面贏過 Qwen3.5，預設不換；日→英 Gemma 4 E4B 在兩個資料集都排第一。本專案是學術用途，授權不列入取捨（Sakura 也一起比）。
+**結論：** 日→中沒有任何候選全面贏過 Qwen3.5，預設不換；日→英 Gemma 4 E4B 在兩個資料集的 chrF／BLEU／COMET 都排第一，但之後補算的 MetricX-24 不支持這個優勢（見「MetricX-24 重新計分」），所以也不換。本專案是學術用途，授權不列入取捨（Sakura 也一起比）。
 
 | 設定 | 模型（Ollama tag、digest 前 12 碼） | 前文 |
 |---|---|---|
@@ -245,13 +245,54 @@ WMT25 speech 上，整篇一次翻譯的官方系統 COMET：Gemini-2.5-Pro 0.82
 
 ### 之後的處理
 
-- **Gemma 4 E4B 已加入正式程式**：只翻日 → 英、翻譯預算 7.5 GB 以上時優先推薦，其他方向維持 Qwen3.5（`docs/adr/0009-gemma4-e4b-for-japanese-to-english.md`）。載入後實測佔約 4.6 GB VRAM（同條件 `qwen3.5:9b` 6.2 GB；載入前後 `nvidia-smi` 的差，`num_ctx` 4096）。
+- **Gemma 4 E4B 已加入正式程式的已知模型，但不列入推薦**：原本「只翻日 → 英、翻譯預算 7.5 GB 以上時優先推薦」的決定，在 MetricX-24 的結果出來後撤回，每個方向都維持推薦 Qwen3.5（`docs/adr/0009-gemma4-e4b-for-japanese-to-english.md`）。載入後實測佔約 4.6 GB VRAM（同條件 `qwen3.5:9b` 6.2 GB；載入前後 `nvidia-smi` 的差，`num_ctx` 4096）。
 - **人工評分工具已加入**（選單 16／17），用來解決下面「chrF 與 COMET 方向相反」的問題。預設四組比較：`q9-m16` 對 `g4e-ctx` 對 `sakura-preset`、`q9-m16` 對 `hy3-7-bg`、`q4-t0-ctx` 對 `hy3-18-bg`（都是 zh_speech），以及 en_bsd 的 `q9-m16` 對 `g4e-ctx`。zh_speech 沒有逐句參考譯文，評分者要看得懂日文；en_bsd 可以選擇顯示參考譯文。**還沒有人評過，沒有結果。**
+
+### MetricX-24 重新計分
+
+為什麼補這個指標：`reports/主流研究可用技術調查 2026-12.md`（E1）引用 WMT24 Metrics 的 ja→zh 專業人評，chrF 與人評的吻合度偏低，COMET-22 的系統級差距約要 0.021 才有 80% 把握人評也判成顯著（上面日 → 英的 +0.0065、+0.0053 都不到），MetricX-24 在與人評最吻合的一群。選單 18，模型 `google/metricx-24-hybrid-xl-v2p6-bfloat16`，RTX 5070 上尖峰約 7.2 GB VRAM；翻譯輸出沿用上面的，沒有重跑。分數是預測的錯誤量，0–25，**越低越好**；Δ 是 B − A，負的表示 B 較好。「QE」不看參考譯文，所以 zh_speech 可以逐片段評（重抽單位仍是 59 篇文件）。
+
+各設定的平均分：
+
+| 設定 | zh_speech QE | zh_social 有參考／QE | en_covost 有參考／QE | en_bsd 有參考／QE |
+|---|---|---|---|---|
+| `q9-m16` Qwen3.5 9B | 2.480 | 3.113／2.926 | 1.817／1.541 | 2.060／1.618 |
+| `q4-t0-ctx` Qwen3.5 4B | 2.606 | 3.486／3.204 | 1.920／1.615 | 2.267／1.709 |
+| `g4e-ctx` Gemma 4 E4B | 2.751 | 3.352／3.224 | 1.755／1.563 | 2.083／1.718 |
+| `hy3-7-bg` Hy-MT3 7B | 2.683 | 3.277／3.116 | **1.659**／1.468 | **1.917**／1.567 |
+| `hy3-18-bg` Hy-MT3 1.8B | 2.861 | 3.807／3.421 | 1.829／1.513 | 2.438／1.807 |
+| `hy7-t0` HY-MT1.5 7B | **2.164** | **2.801**／**2.609** | 1.695／1.479 | 2.055／1.501 |
+| `sakura-preset` Sakura 7B | 2.615 | 3.371／3.179 | — | — |
+
+成對比較（Δ MetricX，括號內是 p 值）：
+
+| A → B | zh_speech QE | zh_social 有參考 | zh_social QE | en_covost 有參考 | en_covost QE | en_bsd 有參考 | en_bsd QE |
+|---|---|---|---|---|---|---|---|
+| `q9-m16` → `g4e-ctx` | +0.271（<0.001） | +0.239（0.005） | +0.297（<0.001） | −0.062（0.195） | +0.022（0.469） | +0.022（0.721） | +0.100（0.029） |
+| `q9-m16` → `hy3-7-bg` | +0.203（<0.001） | +0.164（0.056） | +0.189（0.008） | −0.158（0.002） | −0.073（0.018） | −0.143（0.013） | −0.051（0.241） |
+| `q9-m16` → `sakura-preset` | +0.134（0.008） | +0.258（0.003） | +0.252（0.002） | — | — | — | — |
+| `q4-t0-ctx` → `hy3-18-bg` | +0.255（<0.001） | +0.320（0.005） | +0.217（0.055） | −0.091（0.102） | −0.102（0.012） | +0.171（0.096） | +0.098（0.236） |
+| `q4-t0-ctx` → `hy7-t0` | −0.442（<0.001） | −0.685（<0.001） | −0.595（<0.001） | −0.225（0.003） | −0.136（0.002） | −0.212（0.007） | −0.208（<0.001） |
+| `g4e-noctx` → `g4e-ctx` | +0.040（0.377） | −0.123（0.037） | −0.003（0.957） | — | — | −0.018（0.694） | +0.036（0.357） |
+
+怎麼讀：
+
+- **日 → 中：Qwen3.5 9B 比 Gemma 4 E4B、Hy-MT3 7B、Sakura 都好**，兩個資料集、有參考與 QE 方向一致，也和 COMET-22 一致。chrF／BLEU 偏向 Gemma 的結果沒有得到支持。
+- **日 → 英：Gemma 4 E4B 和 Qwen3.5 9B 分不出高下**（有參考的兩個都不顯著，BSD 的 QE 還略差）。上面 chrF／BLEU／COMET-22 的優勢沒有重現，所以正式程式不再依這個方向推薦 Gemma。
+- **混元系列在 MetricX-24 下最好**：HY-MT1.5 7B 在日 → 中兩個資料集都排第一，Hy-MT3 7B 在日 → 英有參考的兩個資料集都排第一。這和 COMET-22（Hy-MT3 7B 在 zh_speech 顯著較低）及人工檢查（直播用語照字面翻）相反，目前不據此換模型：它的前身 Hunyuan-MT 7B 在 WMT25 的自動排名幾乎每個語向都第一，人評卻明顯低於最前面的系統（`reports/效能與翻譯改進調查 2026-12.md`），自動指標可能高估這個系列；要靠人工評分分辨。
+- **前文**：在 MetricX-24 下幾乎都不顯著，只有 zh_social 有參考略好（−0.123，p = 0.037）。
+
+這個指標的限制：
+
+- zh_speech 只有 QE，沒有參考譯文可以對照；QE 模式本身與人評的吻合度比有參考的低。
+- **沒翻譯的輸出罰得很輕**：自測時把日文原文直接當譯文，只得到約 2.3 分（正確的譯文約 0.7，意思錯的 6–15）。漏翻要另外看「可疑輸出計數」。
+- 逐句計分，沒有把前文給評分模型；需要前文才能判斷的指代錯誤看不出來。
+- XCOMET-XL 與 CometKiwi（wmt22-cometkiwi-da）在 Hugging Face 上要登入並同意條款才能下載，這次沒有算。
 
 ### 沒有做的事
 
 - 沒有測 Qingqiu-MT-9B、`gemma4:12b-it-qat`、Q8 量化，也沒有用 kikitori 自己的 ASR 輸出當輸入。
-- 沒有人工評分；chrF 與 COMET 在 ASR 片段上方向相反的問題沒有解決。
+- 沒有人工評分；chrF 與 COMET 在 ASR 片段上方向相反、MetricX-24 與 COMET 對混元系列看法相反的問題都沒有解決。
 
 ## 結果
 
@@ -594,6 +635,7 @@ uv run python -I -X utf8 experiments/translate_eval/menu.py
 | 15 新候選 | 依序跑 `CANDIDATE_KEYS`（`g4e-*`、`hy3-7-*`、`hy3-18-*`），同一個模型的設定同時跑；要先 `ollama pull` 模型，Hy-MT3 1.8B 另要用 `Modelfile.hy-mt3-1.8b` 重建（見「2026-12-06」一節） |
 | 16 人工評分 | 選一組比較（`menu.HUMAN_PRESETS`），固定種子抽 60 題，顯示前文、原文與各設定的譯文（順序打亂、只標 A／B／C，相同的譯文合併），逐句打 0–100 分；`s` 跳過、`q` 存檔離開，下次從沒評過的題目繼續。紀錄在 `results/human/<比較名稱>.jsonl`。不翻譯、不連網 |
 | 17 人工評分摘要 | 各設定的平均分、對基準的平均差與 95% 信賴區間（以題為單位的 paired bootstrap）、勝／平／負；不到 20 題不做檢定 |
+| 18 計分：MetricX-24 | 只算 `menu.METRICX_KEYS` 的設定。逐片段計分：有逐句參考譯文的資料集算「有參考」與「QE（不看參考）」兩種，zh_speech 只有 QE（重抽單位仍是文件）。隔離環境的套件與 COMET 相同（`requirements-comet.txt`），只把 torch 換成同版本的 CUDA 版；模型 `google/metricx-24-hybrid-xl-v2p6-bfloat16`（Apache-2.0，約 7.5 GB，固定 revision）下載到 `data/hf_cache/`。結果寫 `results/scoring/metricx.json` 與 `results/metricx.md`。分數 0–25，**越低越好** |
 
 隔離環境的實際指令（menu 用 `subprocess` 執行，不經過 shell）：
 
@@ -617,6 +659,7 @@ uv run --isolated --no-project --python 3.12 --with-requirements experiments/tra
 | `report.py` | 計分輸入（OpenCC t2s）、可疑輸出計數、Markdown 報表 |
 | `score.py` | 隔離環境：sacrebleu chrF／BLEU＋paired bootstrap |
 | `score_comet.py` | 隔離環境：COMET＋paired bootstrap |
+| `score_metricx.py` | 隔離環境：MetricX-24（有參考與 QE）＋paired bootstrap；用 transformers 內建的 mT5 類別照官方 `predict.py`／`models.py` 的做法計分 |
 | `vtuber.py`、`vtuber_extra.json` | VTuber 句並排；`vtuber_extra.json` 是自寫的 8 句補充用語（てぇてぇ、初見、同接、切り抜き等） |
 | `human.py`、`test_human.py` | 人工評分（抽樣、盲評、摘要）與它的單元測試；測試用 `uv run python -m unittest discover -s experiments/translate_eval -p "test_*.py"` 執行，不在專案的測試集合裡 |
 | `Modelfile.hy-mt3-1.8b` | 重建 Hy-MT3 1.8B 的 Ollama 模型：自動產生的範本沒有 `{{ .Prompt }}` |

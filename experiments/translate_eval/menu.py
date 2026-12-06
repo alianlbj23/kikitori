@@ -76,6 +76,29 @@ CANDIDATE_KEYS = [
     "hy3-18-bg",
 ]
 T4_KEYS = ["q4-t4-off", "q4-t4-on"]
+# MetricX-24 只算和模型選擇有關的設定（每多一組約多 2,800 題）。
+METRICX_KEYS = [
+    "q9-m16",
+    "q9-t0-noctx",
+    "q4-t0-ctx",
+    "g4e-ctx",
+    "g4e-noctx",
+    "hy3-7-t0",
+    "hy3-7-bg",
+    "hy3-18-t0",
+    "hy3-18-bg",
+    "hy7-t0",
+    "sakura-preset",
+]
+# 套件版本與 requirements-comet.txt 相同；只把 torch 換成同版本的 CUDA 版（PyPI 上的
+# Windows 版是 CPU 版）。mT5-XL 在 CPU 上要算好幾個小時。沒有 NVIDIA GPU 時腳本仍可在
+# CPU 上跑。
+TORCH_CUDA_ARGS = (
+    "--index",
+    "https://download.pytorch.org/whl/cu132",
+    "--index-strategy",
+    "unsafe-best-match",
+)
 SCORE_TIMEOUT = 30 * 60  # 秒；sacrebleu 計分加 bootstrap
 COMET_TIMEOUT = 6 * 60 * 60  # 秒；CPU 上跑 COMET 很慢，第一次還要下載模型
 
@@ -123,8 +146,17 @@ def require_data() -> bool:
     return True
 
 
-def isolated(requirements: str, script: str, *args: str, timeout: float) -> None:
-    """在暫時的隔離環境執行計分腳本（依賴由 requirements 檔固定版本）。"""
+def isolated(
+    requirements: str,
+    script: str,
+    *args: str,
+    timeout: float,
+    uv_args: tuple[str, ...] = (),
+) -> None:
+    """在暫時的隔離環境執行計分腳本（依賴由 requirements 檔固定版本）。
+
+    `uv_args` 是額外給 `uv run` 的參數（例如換成 CUDA 版 torch 的套件索引）。
+    """
     uv = shutil.which("uv")
     if uv is None:
         print("找不到 uv。")
@@ -138,6 +170,7 @@ def isolated(requirements: str, script: str, *args: str, timeout: float) -> None
         "3.12",
         "--with-requirements",
         str(HERE / requirements),
+        *uv_args,
         "python",
         "-I",
         "-X",
@@ -241,6 +274,7 @@ def main() -> None:
         "新候選：Gemma 4 E4B／Hy-MT3 7B／Hy-MT3 1.8B 對現行設定（同模型的設定平行跑）",
         "人工評分：抽樣、蓋掉設定名稱逐句打分（可續評）",
         "人工評分：顯示摘要",
+        "計分：MetricX-24（有參考＋QE；隔離環境，有 NVIDIA GPU 就用 GPU）",
     ]
     sets = list(EVAL_SETS)
     glossary = False
@@ -317,6 +351,17 @@ def main() -> None:
                 run.run_quality_grouped(CANDIDATE_KEYS, sets)
             elif picked in (15, 16) and require_data():
                 human_evaluation(rate=picked == 15)
+            elif picked == 17 and require_data():
+                for line in report.build_metricx_inputs(METRICX_KEYS):
+                    print(line)
+                isolated(
+                    "requirements-comet.txt",
+                    "score_metricx.py",
+                    str(SCORING_DIR),
+                    timeout=COMET_TIMEOUT,
+                    uv_args=TORCH_CUDA_ARGS,
+                )
+                print(report.render_metricx())
         except (urllib.error.URLError, TimeoutError, OSError, TranslationError) as exc:
             print(f"失敗：{type(exc).__name__}: {exc}")
 

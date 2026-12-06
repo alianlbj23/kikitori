@@ -114,6 +114,98 @@ def build_scoring_inputs() -> list[str]:
     return lines
 
 
+def build_metricx_inputs(keys: list[str]) -> list[str]:
+    """產生 MetricX-24 的計分輸入（`results/scoring/metricx_input.json`）。
+
+    逐片段計分：MetricX 的輸入上限是 1536 token，zh_speech 的整篇文件放不下，而且它
+    沒有逐片段的參考譯文，所以只做無參考（QE）模式，重抽單位仍是文件。其他資料集有逐句
+    參考，兩種模式都算——同一批句子上 QE 與有參考的結論一致，才能相信 QE 在 zh_speech
+    上的結論。中文譯文與參考譯文都轉成簡體（與其他指標相同）。
+
+    Args:
+        keys: 要計分的設定；某個資料集還沒翻完的設定會略過該資料集。
+    """
+    jobs: list[dict[str, Any]] = []
+    lines = []
+    for name, eval_set in EVAL_SETS.items():
+        if not set_path(name).exists():
+            continue
+        data = read_json(set_path(name))
+        is_zh = eval_set.target.startswith("zh")
+        # zh_speech 的片段沒有 ref；其他資料集的計分單位就是片段。
+        has_refs = all(s.get("ref") for s in data["segments"])
+        included = []
+        for key in keys:
+            system = SYSTEMS_BY_KEY[key]
+            if not system_applies(system, eval_set):
+                continue
+            rows = _complete_outputs(key, name)
+            if rows is None:
+                continue
+            items = []
+            for seg in data["segments"]:
+                hyp = rows[seg["id"]]["output"]
+                ref = seg.get("ref") or ""
+                items.append(
+                    {
+                        "id": seg["id"],
+                        # 重抽單位與其他指標相同：speech 是文件，其他是句子／行。
+                        "group": seg["id"] if has_refs else seg["doc"],
+                        "src": seg["src"],
+                        "hyp": _T2S.convert(hyp) if is_zh else hyp,
+                        "ref": _T2S.convert(ref) if is_zh else ref,
+                    }
+                )
+            for mode in ("ref", "qe") if has_refs else ("qe",):
+                jobs.append({"set": name, "system": key, "mode": mode, "items": items})
+            included.append(key)
+        modes = "有參考＋QE" if has_refs else "只有 QE"
+        lines.append(f"{name}（{modes}）：{', '.join(included) or '沒有翻完的設定'}")
+    write_json(
+        SCORING_DIR / "metricx_input.json",
+        {
+            "jobs": jobs,
+            "contrasts": [[a, b] for a, b in CONTRASTS if a in keys and b in keys],
+        },
+    )
+    return lines
+
+
+def render_metricx() -> str:
+    """把 MetricX-24 的結果整理成 Markdown，寫入 results/metricx.md。"""
+    path = SCORING_DIR / "metricx.json"
+    if not path.exists():
+        return "還沒有 MetricX 的結果。"
+    data = read_json(path)
+    parts = [
+        (
+            f"MetricX-24（`{data['model']}`）：預測的錯誤量，0–25，**越低越好**。"
+            "「QE」不看參考譯文。Δ 是 B − A，負的表示 B 較好。"
+        ),
+    ]
+    for name, modes in data["sets"].items():
+        for mode, result in modes.items():
+            title = "有參考譯文" if mode == "ref" else "QE（無參考）"
+            parts.append(
+                f"\n### {EVAL_SETS[name].label}｜{title}（{result['units']} 個重抽單位）\n"
+            )
+            parts.append("| 設定 | MetricX-24 |")
+            parts.append("|---|---|")
+            for key, mean in sorted(result["scores"].items(), key=lambda kv: kv[1]):
+                parts.append(f"| {_label(key)} | {mean:.3f} |")
+            if result["contrasts"]:
+                parts.append("\n| A | B | Δ MetricX [95% CI] (p) |")
+                parts.append("|---|---|---|")
+                for x in result["contrasts"]:
+                    parts.append(
+                        f"| `{x['a']}` | `{x['b']}` | {x['delta']:+.3f} "
+                        f"[{x['ci_low']:+.3f}, {x['ci_high']:+.3f}] ({_fmt_p(x['p_value'])}) |"
+                    )
+    text = "\n".join(parts) + "\n"
+    (SCORING_DIR.parent / "metricx.md").write_text(text, encoding="utf-8")
+    return text
+
+
 def classify(src: str, row: dict[str, Any], target: str) -> dict[str, bool]:
     """判斷一句輸出的問題類型（啟發式，README 有定義）。"""
     out = row["output"]
