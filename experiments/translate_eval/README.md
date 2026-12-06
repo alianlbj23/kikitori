@@ -243,9 +243,13 @@ WMT25 speech 上，整篇一次翻譯的官方系統 COMET：Gemini-2.5-Pro 0.82
 - **Hy-MT3 1.8B 的 Ollama 範本是壞的**：`ollama pull hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M` 自動產生的範本沒有 `{{ .Prompt }}`，模型收不到輸入，輸出與原文無關的英文。`Modelfile.hy-mt3-1.8b` 依官方 `chat_template.jinja` 重寫範本，用 `ollama create hy-mt3-1.8b:q4_K_M -f Modelfile.hy-mt3-1.8b` 重建。7B 的自動範本和官方一致，不需要處理。
 - **Gemma 4 E4B 的 thinking 預設開啟**，`reasoning_effort: "none"` 可以關掉，輸出沒有空的 thought block。
 
+### 之後的處理
+
+- **Gemma 4 E4B 已加入正式程式**：只翻日 → 英、翻譯預算 7.5 GB 以上時優先推薦，其他方向維持 Qwen3.5（`docs/adr/0009-gemma4-e4b-for-japanese-to-english.md`）。載入後實測佔約 4.6 GB VRAM（同條件 `qwen3.5:9b` 6.2 GB；載入前後 `nvidia-smi` 的差，`num_ctx` 4096）。
+- **人工評分工具已加入**（選單 16／17），用來解決下面「chrF 與 COMET 方向相反」的問題。預設四組比較：`q9-m16` 對 `g4e-ctx` 對 `sakura-preset`、`q9-m16` 對 `hy3-7-bg`、`q4-t0-ctx` 對 `hy3-18-bg`（都是 zh_speech），以及 en_bsd 的 `q9-m16` 對 `g4e-ctx`。zh_speech 沒有逐句參考譯文，評分者要看得懂日文；en_bsd 可以選擇顯示參考譯文。**還沒有人評過，沒有結果。**
+
 ### 沒有做的事
 
-- 沒有動正式程式與預設模型；Gemma 4 E4B 是否加成日→英的選項還沒決定。
 - 沒有測 Qingqiu-MT-9B、`gemma4:12b-it-qat`、Q8 量化，也沒有用 kikitori 自己的 ASR 輸出當輸入。
 - 沒有人工評分；chrF 與 COMET 在 ASR 片段上方向相反的問題沒有解決。
 
@@ -588,6 +592,8 @@ uv run python -I -X utf8 experiments/translate_eval/menu.py
 | 13 T3 多輪對話 A/B | 依序跑 `q4-m16`、`q4-t3`、`q9-m16`、`q9-t3`（一次一個請求，延遲可比較）；多輪歷史是模型自己前兩句的譯文，依文件順序翻 |
 | 14 T4 prefill 模擬 | `prefill.py`：每句原文切成 40／60／80／100% 依序當即時結果，`q4-t4-off`／`q4-t4-on` 各跑 zh_speech、en_bsd，寫 `results/prefill/` 與摘要；原文完整時的譯文另寫成品質輸出，可用 6／7 計分 |
 | 15 新候選 | 依序跑 `CANDIDATE_KEYS`（`g4e-*`、`hy3-7-*`、`hy3-18-*`），同一個模型的設定同時跑；要先 `ollama pull` 模型，Hy-MT3 1.8B 另要用 `Modelfile.hy-mt3-1.8b` 重建（見「2026-12-06」一節） |
+| 16 人工評分 | 選一組比較（`menu.HUMAN_PRESETS`），固定種子抽 60 題，顯示前文、原文與各設定的譯文（順序打亂、只標 A／B／C，相同的譯文合併），逐句打 0–100 分；`s` 跳過、`q` 存檔離開，下次從沒評過的題目繼續。紀錄在 `results/human/<比較名稱>.jsonl`。不翻譯、不連網 |
+| 17 人工評分摘要 | 各設定的平均分、對基準的平均差與 95% 信賴區間（以題為單位的 paired bootstrap）、勝／平／負；不到 20 題不做檢定 |
 
 隔離環境的實際指令（menu 用 `subprocess` 執行，不經過 shell）：
 
@@ -612,6 +618,7 @@ uv run --isolated --no-project --python 3.12 --with-requirements experiments/tra
 | `score.py` | 隔離環境：sacrebleu chrF／BLEU＋paired bootstrap |
 | `score_comet.py` | 隔離環境：COMET＋paired bootstrap |
 | `vtuber.py`、`vtuber_extra.json` | VTuber 句並排；`vtuber_extra.json` 是自寫的 8 句補充用語（てぇてぇ、初見、同接、切り抜き等） |
+| `human.py`、`test_human.py` | 人工評分（抽樣、盲評、摘要）與它的單元測試；測試用 `uv run python -m unittest discover -s experiments/translate_eval -p "test_*.py"` 執行，不在專案的測試集合裡 |
 | `Modelfile.hy-mt3-1.8b` | 重建 Hy-MT3 1.8B 的 Ollama 模型：自動產生的範本沒有 `{{ .Prompt }}` |
 
 ## 環境

@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import datasets
+import human
 import prefill
 import report
 import run
@@ -178,6 +179,49 @@ def show_progress() -> None:
         print(f"| {system.key} | " + " | ".join(cells) + " |")
 
 
+HUMAN_PRESETS: dict[str, tuple[str, list[str]]] = {
+    # 評分名稱 → (資料集, 要比的設定；第一個是基準)。名稱也是紀錄檔的檔名。
+    "zh_speech_q9_g4e_sakura": ("zh_speech", ["q9-m16", "g4e-ctx", "sakura-preset"]),
+    "zh_speech_q9_hy3": ("zh_speech", ["q9-m16", "hy3-7-bg"]),
+    "zh_speech_q4_hy3_18": ("zh_speech", ["q4-t0-ctx", "hy3-18-bg"]),
+    "en_bsd_q9_g4e": ("en_bsd", ["q9-m16", "g4e-ctx"]),
+}
+HUMAN_COUNT = 60
+"""每組抽幾題：約 20–30 分鐘評得完；差 10 分左右的差距在這個題數下看得出來。"""
+
+
+def human_evaluation(rate: bool) -> None:
+    """人工評分：選一組比較，評分或顯示摘要。設定名稱在評分時不顯示。"""
+    names = list(HUMAN_PRESETS)
+    index = choose(
+        "比較：",
+        [
+            f"{n}　{HUMAN_PRESETS[n][0]}：{' 對 '.join(HUMAN_PRESETS[n][1])}"
+            for n in names
+        ],
+    )
+    if index is None:
+        return
+    name = names[index]
+    set_name, systems = HUMAN_PRESETS[name]
+    path = human.session_path(name)
+    if rate:
+        sample = human.load_sample(set_name, systems, HUMAN_COUNT)
+        print(
+            f"可評的句子 {sample.eligible}（另有 {sample.identical} 句各設定譯文相同、"
+            f"{sample.incomplete} 句缺譯文，不列入），抽 {len(sample.items)} 題。"
+        )
+        if not sample.items:
+            print("沒有可評的句子；先跑品質評測。")
+            return
+        # 有逐句參考譯文的資料集才問；不懂原文的評分者可以對照參考譯文
+        has_reference = any(item.ref for item in sample.items)
+        show_reference = has_reference and choose("顯示參考譯文？", ["顯示"]) == 0
+        rated = human.rate(sample, path, show_reference)
+        print(f"這次評了 {rated} 題，紀錄在 {path}")
+    print(human.summary_markdown(human.read_scores(path, systems), systems, systems[0]))
+
+
 def main() -> None:
     actions = [
         "準備資料（下載 WMT25／CoVoST 2／BSD 到 data/）",
@@ -195,6 +239,8 @@ def main() -> None:
         "T3 多輪對話 A/B：q4-m16／q4-t3／q9-m16／q9-t3（依序，一次一個請求）",
         "T4 即時路徑 prefill 模擬：q4-t4-off／q4-t4-on（zh_speech、en_bsd）＋摘要",
         "新候選：Gemma 4 E4B／Hy-MT3 7B／Hy-MT3 1.8B 對現行設定（同模型的設定平行跑）",
+        "人工評分：抽樣、蓋掉設定名稱逐句打分（可續評）",
+        "人工評分：顯示摘要",
     ]
     sets = list(EVAL_SETS)
     glossary = False
@@ -269,6 +315,8 @@ def main() -> None:
                     print(name, row)
             elif picked == 14 and require_data():
                 run.run_quality_grouped(CANDIDATE_KEYS, sets)
+            elif picked in (15, 16) and require_data():
+                human_evaluation(rate=picked == 15)
         except (urllib.error.URLError, TimeoutError, OSError, TranslationError) as exc:
             print(f"失敗：{type(exc).__name__}: {exc}")
 
