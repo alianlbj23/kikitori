@@ -42,5 +42,6 @@ Gemma 4 E4B 的權重檔是 6.6 GB（含音訊與視覺 encoder），純文字�
 - 字幕語言在英文與中文之間切換的人，兩個模型都裝了的話會換模型（Ollama 換模型實測 1.5–18 秒），只發生在重新開始字幕時。
 - 模型頁多一個已知模型；授權條款連結用 Apache-2.0 全文網址，UI 的可開啟網址白名單同步增加（`capabilities/main.json`、`combination.ts`）。
 - 依據只有自動指標（每句一份參考譯文），BSD 的 COMET 不顯著；之後的人工評分若不支持，要回頭改這份決策。
+- **「日 → 中較差」只是指標上的結論。** `reports/主流研究可用技術調查 2026-12.md`（E1）引用 WMT24 Metrics 的 ja→zh 專業人評：COMET-22 的系統級差距約要 0.021，才有 80% 把握人評也判成顯著。Gemma 4 E4B 在語音轉寫的 −0.0163 沒有到這條線（門檻是在 WMT24 的系統數與文件數下估的，只能當量級參考）。所以日 → 中維持 Qwen3.5 的理由是「沒有證據顯示 Gemma 較好」，不是「Gemma 確定較差」；`translate_eval` 選單 16 的人工評分有結果後再回頭看。日 → 英 CoVoST 的 +0.0065 同樣低於這個量級，推薦它靠的是 chrF、BLEU、COMET 三個指標在兩個資料集方向一致。
 - VRAM 的估計（組合檢查的 `vram_overflow`、超過預算警告、運算主機的容量）用實測的 4.6 GB（`ModelPreset.vram_gb`），不是權重檔的 6.6 GB；下載大小仍顯示 6.6 GB。其他模型沒有另外量，沿用權重檔大小。
 - 只認 `gemma4:e4b-it-q4_K_M` 這個 tag。Ollama 的 `gemma4:e4b`、`gemma4:latest` 是同一份權重（2026-12-06 查 registry，model blob 相同），但名稱不同，不會被認成已安裝；這時下載推薦的 tag 不會重新傳檔。`e4b-it-qat` 是另一份量化，沒有量過。
