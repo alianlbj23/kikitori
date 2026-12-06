@@ -12,7 +12,7 @@ Any other combination of the 20 supported languages works too.
 
 - Platforms: Windows 10/11 x64 (main tested platform), Linux x64, macOS 14+ on Apple Silicon (Preview: not yet verified on a real Mac; Intel Macs are not supported)
 - License: MIT (models have their own licenses, see "License")
-- Current version: 0.6.0 ([release notes](docs/release-notes/v0.6.0.md))
+- Current version: 0.7.0 ([release notes](docs/release-notes/v0.7.0.md))
 
 ## Features
 
