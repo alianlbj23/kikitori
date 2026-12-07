@@ -194,6 +194,7 @@ uv sync                                       安装 Python 依赖
 uv run python -m unittest discover -s tests   Python 测试
 uv run ruff check                             Lint
 uv run kikitori                               交互菜单（启动引擎、列出音频设备…）
+./server.sh                                   在只有文字界面的 Linux 服务器上打开运算主机菜单（SSH；可放进 tmux 持续运行）
 cd app && npm ci && npm run menu              桌面程序的开发菜单（需要 Node 与 Rust）
 cd app && npm test && npx tsc --noEmit        前端测试与类型检查
 ```

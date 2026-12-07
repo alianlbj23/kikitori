@@ -194,6 +194,7 @@ uv sync                                       ติดตั้ง dependency �
 uv run python -m unittest discover -s tests   ทดสอบ Python
 uv run ruff check                             Lint
 uv run kikitori                               เมนูแบบโต้ตอบ (เริ่มเอนจิน แสดงรายการอุปกรณ์เสียง…)
+./server.sh                                   เมนูเครื่องประมวลผลบนเซิร์ฟเวอร์ Linux ที่มีแต่หน้าจอข้อความ (SSH; ทำงานต่อใน tmux ได้)
 cd app && npm ci && npm run menu              เมนูสำหรับพัฒนาโปรแกรมเดสก์ท็อป (ต้องมี Node และ Rust)
 cd app && npm test && npx tsc --noEmit        ทดสอบฝั่ง frontend และตรวจสอบชนิดข้อมูล
 ```

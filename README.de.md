@@ -194,6 +194,7 @@ uv sync                                       Python-Abhängigkeiten installiere
 uv run python -m unittest discover -s tests   Python-Tests
 uv run ruff check                             Lint
 uv run kikitori                               Interaktives Menü (Engine starten, Audiogeräte auflisten …)
+./server.sh                                   Rechenhost-Menü auf einem Linux-Server ohne Oberfläche (SSH; läuft in tmux weiter)
 cd app && npm ci && npm run menu              Entwicklermenü der Desktop-App (benötigt Node und Rust)
 cd app && npm test && npx tsc --noEmit        Frontend-Tests und Typprüfung
 ```

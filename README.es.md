@@ -194,6 +194,7 @@ uv sync                                       Instalar las dependencias de Pytho
 uv run python -m unittest discover -s tests   Pruebas de Python
 uv run ruff check                             Lint
 uv run kikitori                               Menú interactivo (iniciar el motor, listar dispositivos de audio…)
+./server.sh                                   Menú del host de cómputo en un servidor Linux solo de texto (SSH; sigue en tmux)
 cd app && npm ci && npm run menu              Menú de desarrollo de la aplicación de escritorio (requiere Node y Rust)
 cd app && npm test && npx tsc --noEmit        Pruebas del frontend y comprobación de tipos
 ```

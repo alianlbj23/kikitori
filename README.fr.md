@@ -194,6 +194,7 @@ uv sync                                       Installer les dépendances Python
 uv run python -m unittest discover -s tests   Tests Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu interactif (démarrer le moteur, lister les périphériques audio…)
+./server.sh                                   Menu de l’hôte de calcul sur un serveur Linux en mode texte (SSH ; continue dans tmux)
 cd app && npm ci && npm run menu              Menu de développement de l’application de bureau (nécessite Node et Rust)
 cd app && npm test && npx tsc --noEmit        Tests du frontend et vérification des types
 ```

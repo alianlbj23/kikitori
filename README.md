@@ -194,6 +194,7 @@ uv sync                                       Install Python dependencies
 uv run python -m unittest discover -s tests   Python tests
 uv run ruff check                             Lint
 uv run kikitori                               Interactive menu (start the engine, list audio devices…)
+./server.sh                                   Compute host menu on a text-only Linux server (SSH; can keep running in tmux)
 cd app && npm ci && npm run menu              Desktop app development menu (requires Node and Rust)
 cd app && npm test && npx tsc --noEmit        Frontend tests and type checking
 ```

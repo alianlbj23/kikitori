@@ -283,6 +283,23 @@ sequenceDiagram
 
   與 GUI 共用同一個設定資料夾與 `compute/`。啟動時顯示本機 SPKI 指紋；**不預設 `0.0.0.0`**（威脅模型筆記 §190）：第一次啟動列出這台電腦的私有網段與 Tailscale 位址讓使用者選，存進 `compute.listen_host`。「準備模型」重用引擎既有的建議與下載邏輯，不另寫一份。不做 systemd（見「尚未決定」）。
 
+  **啟動器 `server.sh`**（2026-12-07）：給只有文字介面的主機，放在專案根目錄，`./server.sh` 開選單（bash `select`，沒有參數）：
+
+  1. 開啟運算主機選單（前景；等於 `uv run --locked --no-dev kikitori host`）
+  2. 在背景開啟運算主機選單（tmux 工作階段 `kikitori-server`；SSH 斷線後繼續執行）
+  3. 接回背景的運算主機
+  4. 停止背景的運算主機（先問；送兩次 Ctrl+C 讓它自己斷開連線、停止監聽，10 秒內沒結束才 `kill-session`）
+  5. 檢查環境（uv、顯示卡、Ollama、tmux）
+  6. 安裝或更新相依套件（`uv sync --locked --no-dev`）
+  7. 離開
+
+  - **為什麼是 tmux，不是 `nohup`／`&`**：提供運算是前景的互動程式（執行中按 `p` 配對、輸入 6 位數），輸入一結束（EOF）就停止，丟到背景會立刻結束。腳本因此在標準輸入／輸出不是終端機時直接拒絕執行並說明。
+  - **`kikitori host` 子指令**：直接進「運算主機」選單（不必先在主選單選 4），只給 `server.sh` 呼叫；本身仍是互動選單，不收其他參數。
+  - 背景已經有運算主機時，前景那一項拒絕執行（兩個會搶同一個埠）。
+  - 進 tmux 的指令用 `env` 帶 `PATH` 與 `PYTHONUTF8=1`：tmux 伺服器已經在執行時，新工作階段拿到的是伺服器啟動當時的環境。
+  - 開機自動啟動仍然不做（見「尚未決定」）：重開機後要再登入執行一次。
+  - `.gitattributes` 把 `*.sh` 固定為 LF（CRLF 的 shebang 在 Linux 上找不到直譯器）。測試：`tests/test_server_sh.py` 以虛擬終端機驅動選單，`uv`／`tmux` 換成假指令（Linux／macOS）；`tests/test_cli.py` 測 `host` 子指令。
+
 ### 引擎方法、Tauri 指令與事件（T13 契約，2026-11-20 定案）
 
 Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一起改。

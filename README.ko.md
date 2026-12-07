@@ -194,6 +194,7 @@ uv sync                                       Python 의존성 설치
 uv run python -m unittest discover -s tests   Python 테스트
 uv run ruff check                             Lint
 uv run kikitori                               대화형 메뉴(엔진 시작, 오디오 장치 목록…)
+./server.sh                                   텍스트 화면만 있는 Linux 서버에서 연산 호스트 메뉴 열기(SSH, tmux에서 계속 실행 가능)
 cd app && npm ci && npm run menu              데스크톱 앱 개발 메뉴(Node와 Rust 필요)
 cd app && npm test && npx tsc --noEmit        프런트엔드 테스트와 타입 검사
 ```

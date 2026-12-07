@@ -6,3 +6,6 @@
 
 # macOS Finder launches .command directly; its shebang must use Unix newlines.
 *.command text eol=lf
+
+# Shell scripts run on Linux and macOS: the kernel cannot find the interpreter of a CRLF shebang line.
+*.sh text eol=lf

@@ -1487,8 +1487,10 @@ class ThreadedTest(unittest.TestCase):
         h.final.error = RuntimeError("model crashed")
         source = StoppableSource()
         # 先讓一句完整結束，再接上永不結束的來源
-        h.pipeline.start(_Chain(ArraySource(ONE_UTTERANCE), source))
+        # 在 assertLogs 裡啟動：工作執行緒可能在進入 assertLogs 之前就失敗並記錄，在外面
+        # 啟動會偶爾漏掉那一則（macOS CI 出現過）
         with self.assertLogs("kikitori.pipeline.pipeline", "ERROR"):
+            h.pipeline.start(_Chain(ArraySource(ONE_UTTERANCE), source))
             self.assertTrue(h.pipeline.wait(WAIT))
         self.assertEqual(h.pipeline.state, "error")
         self.assertGreaterEqual(source.stop_calls, 1)

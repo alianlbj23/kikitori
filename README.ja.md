@@ -194,6 +194,7 @@ uv sync                                       Python の依存関係をインス
 uv run python -m unittest discover -s tests   Python のテスト
 uv run ruff check                             Lint
 uv run kikitori                               対話メニュー（エンジンの起動、オーディオデバイスの一覧…）
+./server.sh                                   文字画面だけの Linux サーバーで計算ホストのメニューを開く（SSH。tmux で動かし続けられる）
 cd app && npm ci && npm run menu              デスクトップアプリの開発メニュー（Node と Rust が必要）
 cd app && npm test && npx tsc --noEmit        フロントエンドのテストと型チェック
 ```
