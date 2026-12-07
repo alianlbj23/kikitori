@@ -184,6 +184,60 @@ Los modelos no se distribuyen con el instalador; al descargarlos se aplica la li
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Prohibido el uso comercial**; nunca se recomienda, solo se puede elegir manualmente |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | Hay que aceptarla antes de descargar |
 
+## Host de cómputo en un servidor sin escritorio
+
+Un equipo con una buena tarjeta gráfica puede encargarse del reconocimiento y la traducción de tus otros equipos (en la app: «Procesamiento» → «Que lo procese otro equipo»). Si ese equipo es un servidor Linux al que solo accedes por SSH, ejecuta kikitori allí desde el código fuente e inícialo con `./server.sh`. Los menús del servidor están en chino, así que los pasos siguientes indican el número de cada opción.
+
+**Qué necesita el servidor**
+
+- git y [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, para que siga funcionando después de desconectarte
+- el controlador de NVIDIA; sin él, el reconocimiento se ejecuta en la CPU y es mucho más lento
+- [Ollama](https://ollama.com/download), para traducir (no hace falta si solo quieres reconocimiento)
+
+**En Ubuntu o Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**La primera vez, en el menú de `server.sh`**
+
+1. `6` instala las dependencias. La primera vez descarga Python y los paquetes.
+2. `5` comprueba uv, la tarjeta gráfica, Ollama y tmux.
+3. `2` abre el menú del host de cómputo en segundo plano (dentro de tmux).
+
+**Después, en el menú del host de cómputo**
+
+1. `6` elige la dirección en la que escucha (tu red local o Tailscale).
+2. `4` prepara los modelos: descarga los modelos de reconocimiento recomendados para el hardware; los modelos de traducción se descargan con Ollama.
+3. `1` empieza a dar servicio. La pantalla muestra la dirección y el puerto (47100 de forma predeterminada).
+
+**Empareja tu equipo (una vez por equipo)**
+
+1. En el servidor, pulsa `p` mientras está dando servicio. Espera hasta cinco minutos a que llegue un equipo.
+2. En tu equipo, abre kikitori y elige «Que lo procese otro equipo» en «Procesamiento». En «Pasar el trabajo a otro equipo», en la página Configuración, escribe la dirección del servidor y pulsa «Emparejar». Aparecen seis dígitos.
+3. En el servidor, escribe los seis dígitos.
+
+Si el servidor tiene cortafuegos, abre los puertos 47100 y 47101 (el 47101 se usa para emparejar).
+
+**Dejarlo en marcha, volver y detenerlo**
+
+- Pulsa Ctrl+B, suelta y luego pulsa D para salir de la pantalla. El host de cómputo sigue en marcha y puedes cerrar SSH.
+- `./server.sh` y luego `3` recupera la pantalla.
+- `./server.sh` y luego `4` lo detiene. Pregunta antes; los equipos que lo estén usando se desconectan.
+- Mientras da servicio: `p` emparejar un equipo, `l` listar equipos, `d` desconectar uno, `s` carga actual, `q` dejar de dar servicio.
+
+**Conviene saber**
+
+- No se inicia al arrancar. Tras reiniciar, ejecuta de nuevo `./server.sh`, elige `2` y luego `1` en el menú del host de cómputo.
+- No lo inicies con `nohup` ni con `&`: el script se niega, porque el host de cómputo necesita un terminal para emparejar.
+- El terminal debe poder mostrar chino. Por SSH funciona; una consola de texto conectada directamente a un monitor puede mostrar cuadrados.
+
 ## Para desarrolladores
 
 - Arquitectura: [docs/architecture.md](docs/architecture.md); especificaciones de los módulos: [docs/specs/](docs/specs/); guía de aprendizaje: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Instalar las dependencias de Pytho
 uv run python -m unittest discover -s tests   Pruebas de Python
 uv run ruff check                             Lint
 uv run kikitori                               Menú interactivo (iniciar el motor, listar dispositivos de audio…)
-./server.sh                                   Menú del host de cómputo en un servidor Linux solo de texto (SSH; sigue en tmux)
+./server.sh                                   Menú del host de cómputo en un servidor Linux solo de texto (véase arriba)
 cd app && npm ci && npm run menu              Menú de desarrollo de la aplicación de escritorio (requiere Node y Rust)
 cd app && npm test && npx tsc --noEmit        Pruebas del frontend y comprobación de tipos
 ```

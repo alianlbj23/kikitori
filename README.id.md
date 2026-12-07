@@ -184,6 +184,60 @@ Model tidak didistribusikan bersama penginstal; saat Anda mengunduhnya, lisensi 
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Dilarang untuk penggunaan komersial**; tidak akan direkomendasikan, hanya bisa dipilih manual |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | Harus disetujui sebelum diunduh |
 
+## Host komputasi di server tanpa desktop
+
+Komputer dengan kartu grafis yang bagus dapat mengerjakan pengenalan dan penerjemahan untuk komputer Anda yang lain (di aplikasi: “Tempat pemrosesan” → “Diproses komputer lain”). Jika komputer itu adalah server Linux yang hanya bisa diakses lewat SSH, jalankan kikitori dari kode sumber di sana dan mulai dengan `./server.sh`. Menu di server berbahasa Mandarin, jadi langkah-langkah di bawah menyebut nomor butirnya.
+
+**Yang dibutuhkan server**
+
+- git dan [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, agar tetap berjalan setelah Anda memutus sambungan
+- driver NVIDIA; tanpa itu pengenalan berjalan di CPU dan jauh lebih lambat
+- [Ollama](https://ollama.com/download), untuk menerjemahkan (tidak perlu jika hanya pengenalan)
+
+**Di Ubuntu atau Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**Pertama kali, di menu `server.sh`**
+
+1. `6` memasang dependensi. Pertama kali, Python dan paket-paketnya diunduh.
+2. `5` memeriksa uv, kartu grafis, Ollama, dan tmux.
+3. `2` membuka menu host komputasi di latar belakang (di dalam tmux).
+
+**Lalu, di menu host komputasi**
+
+1. `6` memilih alamat yang didengarkan (jaringan lokal Anda, atau Tailscale).
+2. `4` menyiapkan model: mengunduh model pengenalan yang disarankan untuk perangkat kerasnya; model terjemahan diunduh dengan Ollama.
+3. `1` mulai melayani. Layar menampilkan alamat dan port (bawaan 47100).
+
+**Pasangkan komputer Anda (sekali untuk tiap komputer)**
+
+1. Di server, tekan `p` saat sedang melayani. Server menunggu komputer hingga lima menit.
+2. Di komputer Anda, buka kikitori dan pilih “Diproses komputer lain” pada “Tempat pemrosesan”. Di “Serahkan pekerjaan ke komputer lain” pada halaman Pengaturan, masukkan alamat server dan tekan “Pasangkan”. Enam digit akan muncul.
+3. Di server, ketik enam digit itu.
+
+Jika server memakai firewall, buka port 47100 dan 47101 (47101 dipakai untuk pemasangan).
+
+**Membiarkannya berjalan, kembali, dan menghentikan**
+
+- Tekan Ctrl+B, lepaskan, lalu tekan D untuk meninggalkan layar. Host komputasi tetap berjalan dan Anda boleh menutup SSH.
+- `./server.sh`, lalu `3`, menampilkan layarnya kembali.
+- `./server.sh`, lalu `4`, menghentikannya. Anda ditanya dulu; komputer yang sedang memakainya akan terputus.
+- Saat melayani: `p` memasangkan komputer, `l` daftar komputer, `d` memutus satu komputer, `s` beban saat ini, `q` berhenti melayani.
+
+**Perlu diketahui**
+
+- Tidak dimulai saat server dinyalakan. Setelah dinyalakan ulang, jalankan lagi `./server.sh`, pilih `2`, lalu `1` di menu host komputasi.
+- Jangan memulainya dengan `nohup` atau `&`: skrip akan menolak, karena host komputasi memerlukan terminal untuk pemasangan.
+- Terminal harus bisa menampilkan aksara Mandarin. Lewat SSH tidak masalah; konsol teks yang terhubung langsung ke monitor mungkin menampilkan kotak-kotak.
+
 ## Untuk pengembang
 
 - Arsitektur: [docs/architecture.md](docs/architecture.md); spesifikasi tiap modul: [docs/specs/](docs/specs/); panduan belajar: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Pasang dependensi Python
 uv run python -m unittest discover -s tests   Tes Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu interaktif (menjalankan engine, menampilkan perangkat audio…)
-./server.sh                                   Menu host komputasi di server Linux tanpa antarmuka grafis (SSH; tetap berjalan di tmux)
+./server.sh                                   Menu host komputasi di server Linux tanpa antarmuka grafis (lihat di atas)
 cd app && npm ci && npm run menu              Menu pengembangan aplikasi desktop (butuh Node dan Rust)
 cd app && npm test && npx tsc --noEmit        Tes frontend dan pemeriksaan tipe
 ```

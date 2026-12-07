@@ -184,6 +184,60 @@ Les modèles ne sont pas distribués avec l’installateur ; leur propre licence
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Usage commercial interdit** ; jamais recommandé, ne peut être choisi que manuellement |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | À accepter avant le téléchargement |
 
+## Hôte de calcul sur un serveur sans bureau
+
+Un ordinateur doté d’une bonne carte graphique peut se charger de la reconnaissance et de la traduction pour vos autres ordinateurs (dans l’application : « Traitement » → « Faire traiter par un autre ordinateur »). Si cet ordinateur est un serveur Linux accessible uniquement par SSH, exécutez-y kikitori depuis les sources et lancez-le avec `./server.sh`. Les menus du serveur sont en chinois ; les étapes ci-dessous indiquent donc le numéro de chaque entrée.
+
+**Ce qu’il faut sur le serveur**
+
+- git et [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, pour continuer à fonctionner après la déconnexion
+- le pilote NVIDIA ; sans lui, la reconnaissance s’exécute sur le processeur et est beaucoup plus lente
+- [Ollama](https://ollama.com/download), pour traduire (inutile pour la reconnaissance seule)
+
+**Sous Ubuntu ou Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**La première fois, dans le menu de `server.sh`**
+
+1. `6` installe les dépendances. La première fois, Python et les paquets sont téléchargés.
+2. `5` vérifie uv, la carte graphique, Ollama et tmux.
+3. `2` ouvre le menu de l’hôte de calcul en arrière-plan (dans tmux).
+
+**Ensuite, dans le menu de l’hôte de calcul**
+
+1. `6` choisit l’adresse d’écoute (votre réseau local ou Tailscale).
+2. `4` prépare les modèles : il télécharge les modèles de reconnaissance recommandés pour le matériel ; les modèles de traduction sont téléchargés avec Ollama.
+3. `1` démarre le service. L’écran affiche l’adresse et le port (47100 par défaut).
+
+**Associer votre ordinateur (une fois par ordinateur)**
+
+1. Sur le serveur, appuyez sur `p` pendant le service. Il attend un ordinateur pendant cinq minutes au plus.
+2. Sur votre ordinateur, ouvrez kikitori et choisissez « Faire traiter par un autre ordinateur » sous « Traitement ». Dans « Confier le travail à un autre ordinateur », sur la page Paramètres, saisissez l’adresse du serveur et appuyez sur « Associer ». Six chiffres s’affichent.
+3. Sur le serveur, saisissez les six chiffres.
+
+Si le serveur a un pare-feu, ouvrez les ports 47100 et 47101 (le 47101 sert à l’association).
+
+**Le laisser tourner, revenir, l’arrêter**
+
+- Appuyez sur Ctrl+B, relâchez, puis appuyez sur D pour quitter l’écran. L’hôte de calcul continue de fonctionner et vous pouvez fermer SSH.
+- `./server.sh`, puis `3`, ramène l’écran.
+- `./server.sh`, puis `4`, l’arrête. Une confirmation est demandée ; les ordinateurs qui l’utilisent sont déconnectés.
+- Pendant le service : `p` associer un ordinateur, `l` lister les ordinateurs, `d` en déconnecter un, `s` charge actuelle, `q` arrêter le service.
+
+**Bon à savoir**
+
+- Il ne démarre pas au démarrage du serveur. Après un redémarrage, relancez `./server.sh`, choisissez `2`, puis `1` dans le menu de l’hôte de calcul.
+- Ne le lancez pas avec `nohup` ou `&` : le script refuse, car l’hôte de calcul a besoin d’un terminal pour l’association.
+- Le terminal doit pouvoir afficher le chinois. Par SSH, cela fonctionne ; une console texte branchée directement sur un écran peut afficher des carrés.
+
 ## Pour les développeurs
 
 - Architecture : [docs/architecture.md](docs/architecture.md) ; spécifications des modules : [docs/specs/](docs/specs/) ; guide d’apprentissage : [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Installer les dépendances Python
 uv run python -m unittest discover -s tests   Tests Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu interactif (démarrer le moteur, lister les périphériques audio…)
-./server.sh                                   Menu de l’hôte de calcul sur un serveur Linux en mode texte (SSH ; continue dans tmux)
+./server.sh                                   Menu de l’hôte de calcul sur un serveur Linux en mode texte (voir plus haut)
 cd app && npm ci && npm run menu              Menu de développement de l’application de bureau (nécessite Node et Rust)
 cd app && npm test && npx tsc --noEmit        Tests du frontend et vérification des types
 ```

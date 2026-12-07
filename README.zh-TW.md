@@ -182,6 +182,60 @@ kikitori 本身以 MIT 授權發布（[LICENSE](LICENSE)）。第三方元件的
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **禁止商業用途**；不會被推薦，只能手動選 |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | 下載前需同意 |
 
+## 在沒有桌面的主機上當運算主機
+
+顯示卡比較好的電腦可以替其他電腦做辨識與翻譯（app 裡的「運算位置」→「用另一台電腦處理」）。如果那台是只能用 SSH 連進去的 Linux 主機，就在上面從原始碼執行 kikitori，用 `./server.sh` 啟動。以下步驟以選單的編號說明。
+
+**主機上要先有**
+
+- git 與 [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux：SSH 斷線後要繼續執行才需要
+- NVIDIA 驅動程式：沒有的話辨識會用 CPU，慢很多
+- [Ollama](https://ollama.com/download)：翻譯用（只做辨識不需要）
+
+**在 Ubuntu 或 Debian 上**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**第一次使用，在 `server.sh` 的選單**
+
+1. `6` 安裝相依套件。第一次會下載 Python 與套件。
+2. `5` 檢查 uv、顯示卡、Ollama 與 tmux。
+3. `2` 在背景（tmux 裡）開啟運算主機選單。
+
+**接著在運算主機選單**
+
+1. `6` 選擇監聽位址（區域網路，或 Tailscale）。
+2. `4` 準備模型：下載依硬體建議的辨識模型；翻譯模型用 Ollama 下載。
+3. `1` 開始提供運算。畫面會顯示位址與埠（預設 47100）。
+
+**與你的電腦配對（每台電腦一次）**
+
+1. 在主機上，提供運算中按 `p`。主機最多等 5 分鐘讓電腦來配對。
+2. 在你的電腦上開啟 kikitori，「運算位置」選「用另一台電腦處理」。到設定頁的「這台交給別台處理」填入主機位址，按「配對」，畫面會出現 6 位數字。
+3. 在主機上輸入那 6 位數字。
+
+主機有防火牆時，要開放 47100 與 47101 兩個埠（47101 是配對用）。
+
+**離開、回來與停止**
+
+- 按 Ctrl+B，放開後再按 D 可以離開畫面。運算主機會繼續執行，可以關掉 SSH。
+- `./server.sh` 選 `3` 回到畫面。
+- `./server.sh` 選 `4` 停止。會先詢問；正在使用的電腦會斷線。
+- 提供運算中：`p` 配對新電腦、`l` 列出電腦、`d` 斷開某一台、`s` 目前負荷、`q` 停止提供運算。
+
+**注意事項**
+
+- 開機不會自動啟動。重新開機後要再執行 `./server.sh` 選 `2`，然後在運算主機選單選 `1`。
+- 不要用 `nohup` 或 `&` 啟動：腳本會拒絕，因為運算主機需要終端機才能配對。
+- 終端機要能顯示中文。用 SSH 沒問題；直接接螢幕的純文字主控台可能顯示成方塊。
+
 ## 給開發者
 
 - 架構：[docs/architecture.md](docs/architecture.md)；各模組規格：[docs/specs/](docs/specs/)；學習指南：[docs/learning/](docs/learning/README.md)
@@ -192,7 +246,7 @@ uv sync                                       安裝 Python 依賴
 uv run python -m unittest discover -s tests   Python 測試
 uv run ruff check                             Lint
 uv run kikitori                               互動選單（啟動引擎、列出音訊裝置…）
-./server.sh                                   在只有文字介面的 Linux 主機上開啟運算主機選單（SSH；可放進 tmux 持續執行）
+./server.sh                                   在只有文字介面的 Linux 主機上開啟運算主機選單（見上文）
 cd app && npm ci && npm run menu              桌面程式的開發選單（需要 Node 與 Rust）
 cd app && npm test && npx tsc --noEmit        前端測試與型別檢查
 ```

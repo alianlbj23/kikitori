@@ -184,6 +184,60 @@ Các mô hình không được phân phối kèm bộ cài; khi bạn tải về
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Cấm sử dụng thương mại**; không được đề xuất, chỉ có thể chọn thủ công |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | Cần đồng ý trước khi tải |
 
+## Máy xử lý trên máy chủ không có màn hình nền
+
+Một máy tính có card đồ họa tốt có thể nhận dạng và dịch thay cho các máy tính khác của bạn (trong ứng dụng: “Nơi xử lý” → “Nhờ máy khác xử lý”). Nếu máy đó là máy chủ Linux mà bạn chỉ truy cập qua SSH, hãy chạy kikitori từ mã nguồn trên máy đó và khởi động bằng `./server.sh`. Các menu trên máy chủ bằng tiếng Trung, vì vậy các bước dưới đây ghi theo số của từng mục.
+
+**Máy chủ cần có**
+
+- git và [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, để tiếp tục chạy sau khi bạn ngắt kết nối
+- trình điều khiển NVIDIA; nếu không có, việc nhận dạng chạy trên CPU và chậm hơn nhiều
+- [Ollama](https://ollama.com/download), để dịch (không cần nếu chỉ nhận dạng)
+
+**Trên Ubuntu hoặc Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**Lần đầu, trong menu của `server.sh`**
+
+1. `6` cài đặt các gói phụ thuộc. Lần đầu sẽ tải Python và các gói.
+2. `5` kiểm tra uv, card đồ họa, Ollama và tmux.
+3. `2` mở menu máy xử lý ở chế độ nền (bên trong tmux).
+
+**Sau đó, trong menu máy xử lý**
+
+1. `6` chọn địa chỉ lắng nghe (mạng nội bộ của bạn, hoặc Tailscale).
+2. `4` chuẩn bị mô hình: tải các mô hình nhận dạng được đề xuất cho phần cứng; mô hình dịch được tải bằng Ollama.
+3. `1` bắt đầu phục vụ. Màn hình hiện địa chỉ và cổng (mặc định 47100).
+
+**Ghép nối máy tính của bạn (một lần cho mỗi máy)**
+
+1. Trên máy chủ, nhấn `p` khi đang phục vụ. Máy chủ chờ một máy tính trong tối đa năm phút.
+2. Trên máy tính của bạn, mở kikitori và chọn “Nhờ máy khác xử lý” ở “Nơi xử lý”. Trong “Giao việc cho máy khác” ở trang Cài đặt, nhập địa chỉ máy chủ rồi nhấn “Ghép nối”. Sáu chữ số sẽ hiện ra.
+3. Trên máy chủ, nhập sáu chữ số đó.
+
+Nếu máy chủ có tường lửa, hãy mở cổng 47100 và 47101 (47101 dùng để ghép nối).
+
+**Để chạy tiếp, quay lại và dừng**
+
+- Nhấn Ctrl+B, thả ra, rồi nhấn D để rời màn hình. Máy xử lý vẫn chạy và bạn có thể đóng SSH.
+- `./server.sh`, rồi `3`, để quay lại màn hình.
+- `./server.sh`, rồi `4`, để dừng. Script sẽ hỏi trước; các máy đang dùng sẽ bị ngắt kết nối.
+- Khi đang phục vụ: `p` ghép nối máy mới, `l` liệt kê các máy, `d` ngắt một máy, `s` mức tải hiện tại, `q` dừng phục vụ.
+
+**Nên biết**
+
+- Máy xử lý không tự khởi động cùng máy chủ. Sau khi khởi động lại, hãy chạy lại `./server.sh`, chọn `2`, rồi chọn `1` trong menu máy xử lý.
+- Đừng khởi động bằng `nohup` hay `&`: script sẽ từ chối, vì máy xử lý cần một terminal để ghép nối.
+- Terminal phải hiển thị được tiếng Trung. Qua SSH thì không sao; bảng điều khiển văn bản nối thẳng với màn hình có thể hiện ô vuông.
+
 ## Dành cho nhà phát triển
 
 - Kiến trúc: [docs/architecture.md](docs/architecture.md); đặc tả từng mô-đun: [docs/specs/](docs/specs/); hướng dẫn học: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Cài phụ thuộc Python
 uv run python -m unittest discover -s tests   Kiểm thử Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu tương tác (khởi động engine, liệt kê thiết bị âm thanh…)
-./server.sh                                   Menu máy chủ tính toán trên máy chủ Linux chỉ có giao diện văn bản (SSH; chạy tiếp trong tmux)
+./server.sh                                   Menu máy xử lý trên máy chủ Linux chỉ có giao diện văn bản (xem ở trên)
 cd app && npm ci && npm run menu              Menu phát triển của ứng dụng desktop (cần Node và Rust)
 cd app && npm test && npx tsc --noEmit        Kiểm thử frontend và kiểm tra kiểu
 ```
