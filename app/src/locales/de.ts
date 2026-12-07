@@ -40,6 +40,7 @@ export const de: Messages = {
   "device.hint.missing":
     "Das zuvor gewählte Gerät ist nicht verfügbar; stattdessen wird der Systemstandard verwendet.",
   "device.systemDefault": "Systemstandard",
+  "device.macSystemAudio": "Systemaudio",
   "device.handsFree.tag": "schaltet Bluetooth-Kopfhörer auf Telefonqualität",
   "device.handsFree.tagWithStereo": "schaltet Bluetooth-Kopfhörer auf Telefonqualität; wählen Sie „{stereoName}“",
   "device.handsFree.outputWindows": "Das Standard-Wiedergabegerät von Windows (oder die gewählte Quelle) ist der Telefon-Endpunkt des Bluetooth-Kopfhörers, deshalb klingt der Kopfhörer wie am Telefon. Stellen Sie unter „Einstellungen › System › Sound › Ausgabe“ auf „{stereoName}“ um und wählen Sie es dann hier aus.",
@@ -1411,6 +1412,7 @@ export const de: Messages = {
   "asr.deletedNow": "Gelöscht, {size} freigegeben.",
   "asr.failedNow": "Löschen fehlgeschlagen: {reason}",
   "download.error.network": "Die Netzwerkverbindung wurde unterbrochen, der Download ist nicht fertig. Prüfen Sie die Verbindung und drücken Sie „Erneut herunterladen“.",
+  "download.error.tls": "Es konnte keine sichere Verbindung zur Download-Website hergestellt werden. Prüfen Sie Datum und Uhrzeit Ihres Computers. Falls es weiterhin fehlschlägt, kopieren Sie den Inhalt von „Details“ und melden Sie das Problem.",
   "download.error.integrity": "Die heruntergeladene Datei war unvollständig (meist wegen eines instabilen Netzwerks) und wurde entfernt. Drücken Sie „Erneut herunterladen“.",
   "download.error.diskFull": "Nicht genug Speicherplatz. Schaffen Sie Platz und drücken Sie „Erneut herunterladen“.",
   "download.error.cancelled": "Der Download wurde abgebrochen.",

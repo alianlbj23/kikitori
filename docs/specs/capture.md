@@ -106,7 +106,7 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 - 權限：需要「螢幕與系統錄音」（Screen Recording）權限。第一次呼叫 `SCShareableContent` 時系統跳出詢問；拒絕時回傳 `SCStreamErrorUserDeclined`（-3801）→ `ScreenRecordingPermissionError`（`PermissionDeniedError` 的子類別；錯誤碼 `screen_recording_permission_denied`，見「權限被拒」），訊息提示到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」開啟並重新啟動程式。權限掛在「負責的行程」上：打包後是 kikitori.app；開發時是啟動它的終端機。
 - macOS 12 以下沒有 `capturesAudio` → 不列出系統聲音裝置；`open_source(None, "loopback")` 拋 `BackendUnavailableError`。
 - 替代方案：安裝 BlackHole（或 Loopback 等虛擬裝置），把系統輸出導到它，然後在 `media` 模式直接選它（它在清單中是 `microphone`）。
-- 麥克風：soundcard 的 CoreAudio 後端（`all_microphones()`，macOS 不支援 `include_loopback`），以 48 kHz 開啟（非原生取樣率時由 CoreAudio AudioConverter 轉換）。需要「麥克風」權限；權限由系統在第一次開啟時詢問，提示文字是 `NSMicrophoneUsageDescription`。被拒時 CoreAudio 多半只送出靜音、不報錯，無法可靠偵測——介面的「沒有聽到聲音」提示（主線 WP1）在 Mac 附上「打開系統設定」。soundcard 若真的回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`），對應到 `MicrophonePermissionError`。
+- 麥克風：soundcard 的 CoreAudio 後端（`all_microphones()`，macOS 不支援 `include_loopback`），以 48 kHz 開啟（非原生取樣率時由 CoreAudio AudioConverter 轉換），區塊 10 ms（`MACOS_BLOCK_SECONDS`）：soundcard 要求 blocksize 不超過 AudioUnit 的 MaximumFramesPerSlice（M1／macOS 27 實測 512 frames），原本共用的 20 ms（960 frames）讓麥克風一開就 `TypeError`，口譯模式在 Mac 上完全無法開始（2026-12-02 實機發現並修正）。需要「麥克風」權限（BlackHole 等所有輸入裝置都受它管制）；權限由系統在第一次開啟時詢問，提示文字是 `NSMicrophoneUsageDescription`。CoreAudio 不回報權限錯誤：被拒時只送出靜音，尚未詢問時開啟裝置會卡在 `AudioUnitSetProperty` 直到使用者回答（2026-12-02 M1／macOS 27 實測，原本 5 秒開啟逾時後只得到籠統的 `CaptureError`）。所以 `open_microphone()` 先以 `+[AVCaptureDevice authorizationStatusForMediaType:]` 查權限（`capture/_macos_permission.py`，pyobjc-core 動態載入 AVFoundation，不另加依賴）：被拒或受限制時直接拋 `MicrophonePermissionError`；尚未詢問時開啟逾時改為 120 秒（`PERMISSION_PROMPT_TIMEOUT`；`session.start` 在開裝置前已回應，介面不會逾時），開啟後再查一次，按了「不允許」或逾時都拋 `MicrophonePermissionError`；查不到狀態時照舊開啟。介面的「沒有聽到聲音」提示（主線 WP1）在 Mac 仍附上「打開系統設定」。soundcard 若真的回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`），也對應到 `MicrophonePermissionError`。
 - 未來選項：macOS 14.2+ 的 Core Audio process tap 不需要螢幕錄製權限，但 PyObjC 尚無方便的綁定，先不做。
 
 ## 藍牙耳機與免持端點
@@ -170,7 +170,7 @@ def open_source(device_id: str | None, kind: DeviceKind) -> AudioSource: ...
 | `DeviceNotFoundError` | 指定的 id 不存在、沒有預設裝置、沒有任何 loopback 裝置 |
 | `PermissionDeniedError` | 作業系統拒絕存取、分不出是哪一種權限（錯誤碼 `permission_denied`） |
 | `ScreenRecordingPermissionError`（`PermissionDeniedError` 的子類別） | macOS「螢幕與系統錄音」被拒（`SCStreamErrorUserDeclined` −3801，含開始時與執行中被撤銷）；錯誤碼 `screen_recording_permission_denied` |
-| `MicrophonePermissionError`（`PermissionDeniedError` 的子類別） | soundcard 回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`，Windows 麥克風隱私設定）；錯誤碼 `microphone_permission_denied`。WASAPI 後端（PortAudio）的 `Unanticipated host error` 分不出是權限，仍歸為 `CaptureError` 並附提示 |
+| `MicrophonePermissionError`（`PermissionDeniedError` 的子類別） | macOS 麥克風權限被拒、受限制、詢問被按「不允許」或逾時未回答；soundcard 回報 `PermissionError` 或 E_ACCESSDENIED（`0x80070005`，Windows 麥克風隱私設定）；錯誤碼 `microphone_permission_denied`。WASAPI 後端（PortAudio）的 `Unanticipated host error` 分不出是權限，仍歸為 `CaptureError` 並附提示 |
 | `DeviceLostError` | 擷取中裝置消失：WASAPI 串流讀取（`get_read_available`／`read`）拋 `OSError`、PulseAudio stream FAILED（伺服器結束）或裝置從清單消失（串流被搬走）、ScreenCaptureKit `didStopWithError` |
 | `CaptureError` | 其他擷取錯誤、使用狀態錯誤（未 start 就 read 等） |
 

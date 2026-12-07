@@ -2,16 +2,19 @@
 
 位於引擎層：各下載工作（ASR 模型、GPU 執行環境、Ollama 翻譯模型、振假名辭典、說話者模型）
 丟出的例外各不相同，介面卻只需要知道「下一步是什麼」——重試（網路）、重新下載（檔案不完整，
-已自動刪除）、清出空間（磁碟不足），或什麼都不用做（使用者取消）。這裡把例外對應到五個穩定的
-代碼（docs/specs/pipeline-engine.md「download_progress」）；原文仍放在 `error` 給診斷資訊。
+已自動刪除）、清出空間（磁碟不足）、檢查安全連線，或什麼都不用做（使用者取消）。這裡把例外
+對應到六個穩定的代碼（docs/specs/pipeline-engine.md「download_progress」）；原文仍放在
+`error` 給診斷資訊。
 
-只看例外的類別、errno／winerror 與例外鏈（`__cause__`／`__context__`），不解析英文訊息；唯一的
+只看例外的類別、errno／winerror 與例外鏈（含 `URLError.reason`），不解析英文訊息；唯一的
 例外是 Ollama 的磁碟不足，它只以伺服器回的文字出現（`PullError("Ollama: …")`）。
 """
 
 import errno
 import http.client
+import ssl
 import urllib.error
+from collections import deque
 from typing import Literal
 
 from kikitori.asr.download import (
@@ -26,12 +29,15 @@ from kikitori.hardware.ollama import (
     PullError,
 )
 
-DownloadErrorCode = Literal["network", "integrity", "disk_full", "cancelled", "other"]
+DownloadErrorCode = Literal[
+    "network", "integrity", "disk_full", "cancelled", "tls", "other"
+]
 DOWNLOAD_ERROR_CODES: tuple[DownloadErrorCode, ...] = (
     "network",
     "integrity",
     "disk_full",
     "cancelled",
+    "tls",
     "other",
 )
 
@@ -43,20 +49,28 @@ _DISK_FULL_WINERRORS = frozenset({39, 112})
 _OLLAMA_DISK_FULL = ("no space left on device", "not enough space on the disk")
 """Ollama 在 Linux／macOS 與 Windows 上回報寫入失敗的固定字樣（Go 的 syscall 錯誤文字）。"""
 _MAX_CHAIN = 16
-"""例外鏈最多看幾層（防止循環或過長的鏈）。"""
+"""例外最多檢查幾個（reason 與 cause 可能分岔，不能只限制深度）。"""
 
 
 def _chain(exc: BaseException) -> list[BaseException]:
     """`exc` 與它的成因，先近後遠；`__cause__` 優先於 `__context__`。"""
     seen: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and len(seen) < _MAX_CHAIN:
+    pending: deque[BaseException] = deque([exc])
+    while pending and len(seen) < _MAX_CHAIN:
+        current = pending.popleft()
         if any(current is s for s in seen):
-            break
+            continue
         seen.append(current)
         # `raise … from None` 刻意切斷的 context 不算成因
         context = None if current.__suppress_context__ else current.__context__
-        current = current.__cause__ or context
+        cause = current.__cause__ if current.__cause__ is not None else context
+        if cause is not None:
+            pending.append(cause)
+        # urllib 可只把握手錯誤放在 reason；不能靠英文訊息猜測憑證是否有問題。
+        if isinstance(current, urllib.error.URLError) and isinstance(
+            current.reason, BaseException
+        ):
+            pending.append(current.reason)
     return seen
 
 
@@ -98,7 +112,7 @@ def classify_download_error(
             `cancelled`，因為各下載對取消丟的例外不一（假服務丟 RuntimeError）。
 
     Returns:
-        `network`／`integrity`／`disk_full`／`cancelled`／`other`。
+        `network`／`integrity`／`disk_full`／`cancelled`／`tls`／`other`。
     """
     chain = _chain(exc)
     if cancelled or any(
@@ -111,6 +125,8 @@ def classify_download_error(
         return "disk_full"
     if any(isinstance(e, ModelIntegrityError) for e in chain):
         return "integrity"
+    if any(isinstance(e, ssl.SSLError) for e in chain):
+        return "tls"
     if any(_network(e) for e in chain):
         return "network"
     return "other"

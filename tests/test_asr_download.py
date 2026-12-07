@@ -3,12 +3,17 @@
 import dataclasses
 import hashlib
 import http.server
+import io
 import json
+import ssl
 import tempfile
 import threading
 import time
 import unittest
+import urllib.request
+import urllib.response
 from collections.abc import Mapping
+from email.message import Message
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
@@ -58,6 +63,83 @@ def make_spec(
         approx_gpu_vram_mb=1,
         approx_gpu_vram_int8_mb=1,
     )
+
+
+class HttpsFetcherTest(unittest.TestCase):
+    def response(self, url: str, status: int = 200) -> urllib.response.addinfourl:
+        headers = Message()
+        if status == 302:
+            headers["Location"] = "https://models.example/file"
+        response = urllib.response.addinfourl(
+            io.BytesIO(b"model"), headers, url, status
+        )
+        response.msg = "OK"
+        self.addCleanup(response.close)
+        return response
+
+    def test_https_uses_shared_context_and_preserves_timeout(self) -> None:
+        url = "https://models.example/file"
+        context = mock.Mock(spec=ssl.SSLContext)
+        with (
+            mock.patch.object(
+                download_module,
+                "create_https_context",
+                create=True,
+                return_value=context,
+            ),
+            mock.patch.object(
+                urllib.request.AbstractHTTPHandler,
+                "do_open",
+                return_value=self.response(url),
+            ) as opened,
+        ):
+            response = download_module.UrllibFetcher().open(url, {}, 7.0)
+            self.assertEqual(response.read(10), b"model")
+            self.assertIs(opened.call_args.kwargs["context"], context)
+            self.assertEqual(opened.call_args.args[1].timeout, 7.0)
+
+    def test_http_does_not_load_a_tls_context(self) -> None:
+        url = "http://127.0.0.1/file"
+        with (
+            mock.patch.object(
+                download_module,
+                "create_https_context",
+                create=True,
+                side_effect=ssl.SSLError("no CA"),
+            ) as context,
+            mock.patch.object(
+                urllib.request.AbstractHTTPHandler,
+                "do_open",
+                return_value=self.response(url),
+            ),
+        ):
+            response = download_module.UrllibFetcher().open(url, {}, 7.0)
+            self.assertEqual(response.read(10), b"model")
+            context.assert_not_called()
+
+    def test_http_redirect_to_https_uses_shared_context(self) -> None:
+        url = "http://127.0.0.1/file"
+        context = mock.Mock(spec=ssl.SSLContext)
+        with (
+            mock.patch.object(
+                download_module,
+                "create_https_context",
+                create=True,
+                return_value=context,
+            ),
+            mock.patch.object(
+                urllib.request.AbstractHTTPHandler,
+                "do_open",
+                side_effect=[
+                    self.response(url, 302),
+                    self.response("https://models.example/file"),
+                ],
+            ) as opened,
+        ):
+            response = download_module.UrllibFetcher().open(url, {}, 7.0)
+            self.assertEqual(response.read(10), b"model")
+            self.assertEqual(opened.call_count, 2)
+            self.assertIs(opened.call_args.kwargs["context"], context)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -404,6 +486,23 @@ class DownloadFileTest(unittest.TestCase):
         self.file = ModelFile(
             "blob.whl", len(self.DATA), hashlib.sha256(self.DATA).hexdigest()
         )
+
+    def test_tls_context_failure_keeps_the_download_error_contract(self) -> None:
+        error = ssl.SSLError("cannot load CA")
+        with (
+            mock.patch.object(
+                download_module, "create_https_context", create=True, side_effect=error
+            ),
+            mock.patch.object(
+                urllib.request.AbstractHTTPHandler,
+                "do_open",
+                side_effect=AssertionError("must not connect"),
+            ),
+            self.assertRaises(ModelDownloadError) as raised,
+        ):
+            download_file(self.URL, self.dest, self.file)
+        self.assertIs(raised.exception.__cause__, error)
+        self.assertFalse(self.dest.exists())
 
     def test_downloads_verifies_and_reports_file_progress(self) -> None:
         fetcher = _FakeFetcher({"blob.whl": _FakeResponse(200, self.DATA)})

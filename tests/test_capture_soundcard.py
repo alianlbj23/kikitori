@@ -507,6 +507,138 @@ class OpenMicrophoneTest(unittest.TestCase):
                 )
 
 
+def mac_fake(open_delay: float = 0.0) -> FakeSoundcard:
+    return FakeSoundcard(
+        [FakeMic("73", "MacBook Microphone", channels=1, open_delay=open_delay)],
+        None,
+        "73",
+    )
+
+
+class MacMicrophonePermissionTest(unittest.TestCase):
+    """macOS 的 CoreAudio 不回報權限錯誤：被拒時錄到全零，尚未詢問時開啟會卡到使用者回答
+    （M1／macOS 27 實測卡在 AudioUnitSetProperty）。開啟前要先查 TCC 狀態。"""
+
+    def statuses(self, *values: str) -> "Callable[[], Any]":
+        seq = list(values)
+        calls: list[str] = []
+
+        def check() -> Any:
+            calls.append("x")
+            return seq.pop(0) if len(seq) > 1 else seq[0]
+
+        check.calls = calls  # type: ignore[attr-defined]
+        return check
+
+    def test_denied_or_restricted_fails_before_opening_the_device(self) -> None:
+        for status in ("denied", "restricted"):
+            with self.subTest(status=status):
+                sc = mac_fake()
+                with self.assertRaises(MicrophonePermissionError) as caught:
+                    backend.open_microphone(
+                        sc,
+                        "darwin",
+                        "microphone",
+                        None,
+                        authorization=self.statuses(status),
+                    )
+                self.assertIn("System Settings", str(caught.exception))
+                self.assertEqual(sc.mics[0].recorders, [])
+
+    def test_unanswered_prompt_waits_longer_than_the_normal_open_timeout(
+        self,
+    ) -> None:
+        # 系統詢問期間開啟會卡住；一般的開啟逾時太短，使用者還沒按就失敗。
+        sc = mac_fake(open_delay=0.3)
+        src = backend.open_microphone(
+            sc,
+            "darwin",
+            "microphone",
+            None,
+            authorization=self.statuses("not_determined", "authorized"),
+            open_timeout=0.05,
+            prompt_timeout=5.0,
+        )
+        src.start()
+        src.stop()
+        self.assertTrue(sc.mics[0].recorders[0].entered)
+
+    def test_authorized_keeps_the_normal_open_timeout(self) -> None:
+        sc = mac_fake(open_delay=0.3)
+        src = backend.open_microphone(
+            sc,
+            "darwin",
+            "microphone",
+            None,
+            authorization=self.statuses("authorized"),
+            open_timeout=0.05,
+            prompt_timeout=5.0,
+        )
+        with self.assertRaises(CaptureError) as caught:
+            src.start()
+        src.stop()
+        self.assertNotIsInstance(caught.exception, MicrophonePermissionError)
+
+    def test_prompt_answered_with_deny_is_a_permission_error(self) -> None:
+        # 使用者在詢問中按「不允許」：CoreAudio 照樣開啟、之後只給全零，要自己再查一次。
+        sc = mac_fake(open_delay=0.05)
+        src = backend.open_microphone(
+            sc,
+            "darwin",
+            "microphone",
+            None,
+            authorization=self.statuses("not_determined", "denied"),
+            prompt_timeout=5.0,
+        )
+        with self.assertRaises(MicrophonePermissionError):
+            src.start()
+        src.stop()
+
+    def test_prompt_never_answered_is_a_permission_error(self) -> None:
+        sc = mac_fake(open_delay=0.5)
+        src = backend.open_microphone(
+            sc,
+            "darwin",
+            "microphone",
+            None,
+            authorization=self.statuses("not_determined"),
+            prompt_timeout=0.05,
+        )
+        with self.assertRaises(MicrophonePermissionError) as caught:
+            src.start()
+        src.stop()
+        self.assertIn("permission prompt", str(caught.exception))
+
+    def test_unknown_status_opens_as_before(self) -> None:
+        sc = mac_fake()
+        src = backend.open_microphone(
+            sc, "darwin", "microphone", None, authorization=self.statuses("unknown")
+        )
+        src.start()
+        src.stop()
+        self.assertTrue(sc.mics[0].recorders[0].entered)
+
+    def test_macos_block_fits_the_coreaudio_slice_limit(self) -> None:
+        # soundcard 的 CoreAudio 後端要求 blocksize ≤ MaximumFramesPerSlice（M1／macOS 27
+        # 實測 512）；20 ms（960 frames）會讓麥克風一開就 TypeError，口譯模式完全不能用。
+        sc = mac_fake()
+        src = backend.open_microphone(
+            sc, "darwin", "microphone", None, authorization=self.statuses("authorized")
+        )
+        src.start()
+        src.stop()
+        self.assertLessEqual(sc.mics[0].recorders[0].blocksize, 512)
+
+    def test_other_platforms_never_ask(self) -> None:
+        check = self.statuses("denied")
+        src = backend.open_microphone(
+            linux_fake(), "linux", "microphone", None, authorization=check
+        )
+        src.start()
+        src.stop()
+        self.assertEqual(check.calls, [])  # type: ignore[attr-defined]
+
+
 def wait_until(pred: Callable[[], bool], timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

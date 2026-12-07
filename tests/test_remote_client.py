@@ -747,6 +747,24 @@ class ManageHostTest(RemoteClientCase):
         follower.join(WAIT)
         self.assertEqual((seen[-1]["state"], seen[-1]["code"]), ("error", "network"))
 
+    def test_tls_download_failure_passes_its_code_and_details_on(self) -> None:
+        download = self.download(app_version="0.5.0")
+        download.start()
+        seen: list[dict[str, Any]] = []
+        follower = threading.Thread(target=download.follow, args=(seen.append,))
+        follower.start()
+        self.assertTrue(
+            RecorderLike.wait_for(lambda: "large-v3" in self.manager.progress)
+        )
+        detail = "SSLCertVerificationError: certificate verify failed"
+        self.manager.progress["large-v3"](0, 100, "error", detail, "tls")
+        follower.join(WAIT)
+        self.assertFalse(follower.is_alive())
+        self.assertEqual(
+            (seen[-1]["state"], seen[-1]["code"], seen[-1]["error"]),
+            ("error", "tls", detail),
+        )
+
     def test_download_errors(self) -> None:
         with self.assertRaises(RemoteError) as ctx:
             self.download("huge-v9").start()

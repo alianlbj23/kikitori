@@ -7,6 +7,14 @@ import type { PluralMessage } from "./types";
 import { zhTW } from "./zh-TW";
 
 const baseKeys = Object.keys(zhTW).sort();
+
+/**
+ * Categories a locale gained or lost between CLDR versions. The runtime's ICU
+ * decides which categories exist (Node 24.23 / ICU 79 gives vi "one"; older
+ * ICU and macOS 27 WebKit give only "other"), so the dictionary carries both and
+ * must pass on either runtime. `tp()` falls back to `other` anyway.
+ */
+const CLDR_DRIFT: Record<string, readonly string[]> = { vi: ["one"] };
 const dictionaries = Object.entries(DICTIONARIES) as [string, Record<string, string | PluralMessage>][];
 
 function placeholders(text: string): string[] {
@@ -52,12 +60,15 @@ describe.each(dictionaries)("dictionary %s", (locale, messages) => {
 
   it("is plural exactly where the base is, with every category the locale needs", () => {
     const categories = new Intl.PluralRules(locale).resolvedOptions().pluralCategories;
+    const drift = CLDR_DRIFT[locale] ?? [];
     for (const [key, v] of Object.entries(messages)) {
       const base = zhTW[key as keyof typeof zhTW];
       expect(typeof v, key).toBe(typeof base);
       if (typeof v === "string") continue;
       for (const c of categories) expect(v[c], `${locale} ${key} needs "${c}"`).toBeTypeOf("string");
-      const extra = Object.keys(v).filter((c) => !(categories as readonly string[]).includes(c));
+      const extra = Object.keys(v).filter(
+        (c) => !(categories as readonly string[]).includes(c) && !drift.includes(c),
+      );
       expect(extra, `${locale} ${key} has categories the locale never selects`).toEqual([]);
     }
   });

@@ -229,6 +229,8 @@ v0.5：「改了就存」（ADR-0006）——下表的欄位改了就各自儲�
 
 ### 訊息
 
+下載錯誤新增 `tls`：說明無法建立安全連線、檢查電腦日期時間，仍失敗時複製「詳細資料」回報（13 語系的 `download.error.tls`）。原始錯誤只放詳細資料。新引擎／運算主機的 code 優先；舊引擎沒有 code 時才從文字判斷，TLS 特徵先於一般網路特徵。事件契約與信任來源見 `pipeline-engine.md`、`https-trust.md`。
+
 v0.5 起分三類（ADR-0007，`lib/notices.ts`）：**錯誤**常駐到使用者關閉（`role=alert`，不會被擠掉）；**確認**幾秒後自己收起（滑鼠或焦點在上面時暫停），執行中也顯示，太多時只淘汰最舊的確認；**建議**（更適合的組合、GPU 加速元件）不進提醒列，改成「模型」導覽圓點＋模型頁頂端卡片。執行中提醒列只顯示錯誤與確認；在模型頁不顯示 GPU 提醒；下載與刪除的成敗只在該列顯示。已由狀態碼或 `download_progress` 回報的引擎 log 以白名單比對後不再推成「引擎提醒」；不認得的 error 顯示一句在地化說明＋「詳細資料」，warning 只進診斷紀錄。容器 `aria-live="polite"`，只有錯誤另加 `role=alert`。
 
 內容區上方的訊息列（v0.5 前最多三則）：操作失敗的原因與下一步、引擎 `log` 事件的 warning／error、`status: error` 的 `code` 對應說明（例如 `model_not_downloaded` →「模型還沒下載。請到『模型』頁下載後再開始。」，`translation_model_missing`、`translation_server_auth_failed` 也有說明）、引擎錯誤碼的說明（含 `license_not_accepted`、`gpu_runtime_unsupported`、`download_in_progress`、`pull_unsupported`、`translation_server_unreachable`、`translation_server_auth_failed`）、下載完成或失敗（開始前下載面板裡的下載除外）、GPU 加速元件安裝後的重啟、更新提示。

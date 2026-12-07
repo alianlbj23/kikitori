@@ -398,12 +398,16 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 
 ### 授權（NVIDIA EULA）
 
+GPU 下載與 ASR、振假名、說話者模型共用 `UrllibFetcher` 的 HTTPS 信任來源，詳見 `https-trust.md`；不另外維護 CA 設定。
+
 - wheel 內的 `License.txt` 是 NVIDIA CUDA Toolkit EULA（PyPI 標示 "NVIDIA Proprietary Software"）。Attachment A 把 `cublas.dll`、`cublasLt.dll`、`libcublas.so`、`libcublasLt.so` 列為可隨應用程式再散布的元件（條件：應用程式有實質額外功能、元件只供該應用程式使用、散布條款與 EULA 一致等）。
 - **本專案不再散布**：安裝檔與 repo 都不含 NVIDIA 檔案（避免 0.8 GB 的安裝檔與專有授權進入發行物；也符合 asr.md「把 cuBLAS 列為依賴或隨安裝檔散布要先問」）。檔案由使用者自己的電腦直接從 PyPI（NVIDIA 官方發布管道）下載，等同使用者自行 `pip install`。
 - **UI 要求**：按鈕旁顯示「這會從 PyPI 下載 NVIDIA cuBLAS（約 570 MB），使用即表示同意 NVIDIA CUDA EULA」與連結 `https://docs.nvidia.com/cuda/eula/index.html`（`GpuRuntimeStatus.license_url`）；使用者確認後才呼叫 `install_gpu_runtime()`。`License.txt` 保留在安裝目錄。
 - 若之後要改成隨安裝檔散布，需重新評估 Attachment A 的條件並先問使用者。
 
 ## Ollama 下載翻譯模型（`ollama.py`，Milestone 13）
+
+HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https_context()`（`https-trust.md`）。context／連線建立失敗也進入原有錯誤通道；Ollama `_connect()` 保留最後一個連線例外的 cause，讓 TLS 失敗可被分類。此設定只作用於引擎到 Ollama 的連線，Ollama 行程向 registry 下載模型仍由 Ollama 管理。
 
 翻譯伺服器是 Ollama 時，引擎可以替使用者下載翻譯模型（`models.pull_translation`）；其他 OpenAI 相容伺服器只能提示使用者
 自行安裝。全部用標準庫 `http.client`（不經 proxy；`localhost` 依序試 127.0.0.1、::1，理由同翻譯伺服器探測）。
@@ -429,9 +433,12 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
     （`re.fullmatch`：結尾的換行也不行）。比伺服器列出的名稱（`translation_server.is_listed_model_name()`：任何可列印字元，只用來
     顯示與比對「已安裝」）嚴格，因為這個名稱會轉送給伺服器。
   - 每行最多 64 KiB、必須是 JSON 物件；`status` 必須是 ≤ 200 字的字串；`error` 必須是字串（截斷 300 字、只留可列印字元後
-    放進 `PullError`）。進度欄位逐一驗證：`digest` 符合 `sha256:` 格式、`total` 為 0–10¹³ 的整數、`completed` 為非負整數
+    放進 `PullError`）。進度欄位逐一驗證：`digest` 是 `sha256:` 加 64 位十六進位字元，或精確的 `sha256:model`；`total` 為 0–10¹³ 的整數、`completed` 為非負整數
     （大於 total 時以 total 計）；不合法的進度行略過（不中斷）。不同的層最多 512 個（實際模型只有數層），超過 → `PullError`。
   - 進度：各層（digest）的 completed／total 加總後回報 `(completed, total)`，只在改變時回報；新的層出現時 total 會變大。
+    Ollama 的 tensor／transfer 路徑以 `status: "pulling model"`、`digest: "sha256:model"` 回報整個模型的進度，取代逐層回報；必須接受這個固定識別字，否則 UI 會停在初始 0，直到成功。它只用來分組進度，檔案驗證仍由 Ollama 負責。數字驗證、去重、取消、逾時與收到 `success` 才完成的規則不變。
+    依據：2026-12-02 查核的 [Ollama 官方原始碼](https://github.com/ollama/ollama/blob/abd187bdc55a9e6ebaf96fa0c6e142efd21a769d/server/images.go#L1527-L1533)；`tests/test_hardware_ollama.py` 以本機 HTTP 串流重播此格式，涵蓋進度、錯誤／缺少 success 與非法欄位。
+    Mac 實機（2026-12-02，M1 8 GB、macOS 27.0.1、Ollama 0.40.19）：以隔離的 `ollama serve`（另一個 port 與模型資料夾，不碰使用者模型庫）用 `pull_model()` 下載 `qwen3.5:0.8b`（1.24 GB），兩次各約 140 s，第一行就有正確的 total、最後 100% 並收到 `success`。串流約 7.7 萬行裡有約 1000 次 completed 往回 16384 bytes（Ollama 並行區塊的計數順序），佔總量 0.001%；引擎每 0.25 s／1% 才送一次 `download_progress`，介面只顯示百分比與容量、不算速度，所以不另外處理。
   - 收到 `success` 才算完成；串流在那之前結束 → `PullError`。串流開始後狀態碼已是 200，官方文件說明錯誤只會以最後一行
     `{"error": …}` 出現（實測不存在的模型就是這樣）。HTTP 狀態碼不是 200 → `PullError("HTTP <code> from /api/pull: <error>")`
     （官方錯誤格式 `{"error": "…"}`，`application/json`）；401／403 → `OllamaAuthError`；3xx → `PullError`（寫明不跟隨轉址）。

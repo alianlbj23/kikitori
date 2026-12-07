@@ -214,6 +214,9 @@ class _Session:
         """本機辨識時的被動速度校正；結束狀態送出前存檔（hardware.md「速度校正」）。"""
         self.remote: RemoteClientSession | None = None
         """遠端運算（`compute.mode == "remote"`）時取代 `pipeline`；受 `lock` 保護。"""
+        self.source: AudioSource | None = None
+        """`pipeline.start()` 正在開啟的擷取來源。開啟時持有 `lock`（macOS 等使用者回答麥克風
+        權限詢問最多 120 秒），所以 `_stop_session` 不等 `lock` 就先停止它。"""
 
 
 class _Download:
@@ -1435,6 +1438,9 @@ class EngineServer:
                 ),
             )
             with session.lock:
+                # 先登記再檢查 cancelled（_stop_session 的順序相反）：停止要嘛在這裡被看到，
+                # 要嘛拿得到來源並中斷開啟
+                session.source = source
                 if session.cancelled.is_set():
                     self._release_components(session)
                     return
@@ -1460,8 +1466,14 @@ class EngineServer:
                 try:
                     pipeline.start(source)
                 except CaptureError as exc:
-                    logger.error("cannot start audio capture: %s", exc)
                     _clear_tracebacks(exc)
+                    if session.cancelled.is_set():
+                        # 使用者在開啟期間按了停止：由 _stop_session 送 idle，不是錯誤
+                        logger.info(
+                            "session %d stopped while opening audio", session.id
+                        )
+                        return
+                    logger.error("cannot start audio capture: %s", exc)
                     self._session_failed(session, _capture_code(exc), str(exc))
                 except Exception as exc:
                     logger.exception("starting session %d failed", session.id)
@@ -1507,6 +1519,7 @@ class EngineServer:
                     self._session_failed(session, exc.code, str(exc))
                 return
             with session.lock:
+                session.source = source  # 同本機 session：開啟中按停止要能中斷
                 if session.cancelled.is_set():
                     client.stop(STOP_TIMEOUT)
                     return
@@ -1515,8 +1528,13 @@ class EngineServer:
                 try:
                     client.start(source)
                 except CaptureError as exc:
-                    logger.error("cannot start audio capture: %s", exc)
                     _clear_tracebacks(exc)
+                    if session.cancelled.is_set():
+                        logger.info(
+                            "session %d stopped while opening audio", session.id
+                        )
+                        return
+                    logger.error("cannot start audio capture: %s", exc)
                     self._session_failed(session, _capture_code(exc), str(exc))
                 except Exception as exc:
                     logger.exception("starting remote session %d failed", session.id)
@@ -1869,6 +1887,10 @@ class EngineServer:
         if session is None:
             return
         session.cancelled.set()
+        source = session.source
+        if source is not None:
+            # 不等 session.lock：載入執行緒可能正卡在開啟裝置（macOS 權限詢問）
+            source.stop()
         remote = session.remote
         if remote is not None:
             # 還在連線的話先中斷它（不等 session.lock：載入執行緒可能正卡在連線）

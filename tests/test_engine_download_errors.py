@@ -6,9 +6,11 @@
 
 import errno
 import http.client
+import ssl
 import threading
 import unittest
 import urllib.error
+from unittest import mock
 
 from kikitori.asr.download import (
     DownloadCancelledError,
@@ -40,10 +42,10 @@ def _chained(outer: BaseException, cause: BaseException) -> BaseException:
 
 
 class ClassifyDownloadErrorTest(unittest.TestCase):
-    def test_codes_are_the_documented_five(self) -> None:
+    def test_codes_are_the_documented_six(self) -> None:
         self.assertEqual(
             DOWNLOAD_ERROR_CODES,
-            ("network", "integrity", "disk_full", "cancelled", "other"),
+            ("network", "integrity", "disk_full", "cancelled", "tls", "other"),
         )
 
     def test_cancelled(self) -> None:
@@ -112,6 +114,74 @@ class ClassifyDownloadErrorTest(unittest.TestCase):
             with self.subTest(exc=exc):
                 self.assertEqual(classify_download_error(exc), "other")
 
+    def test_tls_errors_direct_and_wrapped(self) -> None:
+        cert = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        for exc in (
+            cert,
+            ssl.SSLError(1, "handshake failed"),
+            urllib.error.URLError(cert),
+            _chained(ModelDownloadError("cannot connect"), urllib.error.URLError(cert)),
+            _chained(OllamaUnreachableError("cannot connect"), cert),
+        ):
+            with self.subTest(exc=exc):
+                self.assertEqual(classify_download_error(exc), "tls")
+
+    def test_tls_context_and_explicit_cause(self) -> None:
+        exc = ModelDownloadError("cannot connect")
+        exc.__context__ = ssl.SSLError(1, "handshake failed")
+        self.assertEqual(classify_download_error(exc), "tls")
+        # 明確的 cause 取代處理途中無關的 context。
+        exc.__cause__ = ConnectionResetError("reset")
+        self.assertEqual(classify_download_error(exc), "network")
+
+    def test_suppressed_tls_context_is_ignored(self) -> None:
+        exc = ModelDownloadError("HTTP 503")
+        exc.__context__ = ssl.SSLError(1, "unrelated handshake")
+        exc.__suppress_context__ = True
+        self.assertEqual(classify_download_error(exc), "network")
+
+    def test_tls_does_not_override_actionable_failures(self) -> None:
+        for exc, expected in (
+            (DownloadCancelledError("stop"), "cancelled"),
+            (PullCancelledError("stop"), "cancelled"),
+            (OSError(errno.ENOSPC, "full"), "disk_full"),
+            (ModelIntegrityError("hash mismatch"), "integrity"),
+        ):
+            with self.subTest(expected=expected):
+                exc.__cause__ = ssl.SSLError(1, "handshake failed")
+                self.assertEqual(classify_download_error(exc), expected)
+        self.assertEqual(
+            classify_download_error(ssl.SSLError(1, "failed"), cancelled=True),
+            "cancelled",
+        )
+
+    def test_url_reason_text_is_not_guessed_as_tls(self) -> None:
+        self.assertEqual(
+            classify_download_error(urllib.error.URLError("CERTIFICATE_VERIFY_FAILED")),
+            "network",
+        )
+        self.assertEqual(
+            classify_download_error(RuntimeError("SSLError: handshake failed")),
+            "other",
+        )
+
+    def test_url_reason_is_checked_even_with_a_separate_cause(self) -> None:
+        exc = urllib.error.URLError(ssl.SSLError(1, "handshake failed"))
+        exc.__cause__ = RuntimeError("wrapper")
+        exc.__cause__.__cause__ = exc
+        self.assertEqual(classify_download_error(exc), "tls")
+
+    def test_cyclic_url_reason_terminates(self) -> None:
+        exc = urllib.error.URLError("placeholder")
+        exc.reason = exc
+        self.assertEqual(classify_download_error(exc), "network")
+
+    def test_exception_traversal_has_a_total_bound(self) -> None:
+        exc: BaseException = ssl.SSLError(1, "outside traversal bound")
+        for _ in range(20):
+            exc = _chained(RuntimeError("wrapper"), exc)
+        self.assertEqual(classify_download_error(exc), "other")
+
     def test_suppressed_context_is_not_a_cause(self) -> None:
         # `raise … from None`：處理途中無關的例外不影響分類
         exc = ModelDownloadError("HTTP 503")
@@ -141,6 +211,22 @@ def _progress(name: str, model: str) -> object:
 
 
 class DownloadProgressCodeTest(EngineCase):
+    def test_tls_failure_reports_code_and_preserves_details(self) -> None:
+        cert = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        error = _chained(
+            ModelDownloadError(f"cannot connect: {cert}"), urllib.error.URLError(cert)
+        )
+        self.downloads.release.set()
+        with (
+            mock.patch.object(self.downloads.catalog, "download", side_effect=error),
+            self.assertLogs("kikitori.engine.server", "ERROR"),
+        ):
+            self.request("models.download", {"model": "fake-missing"})
+            final = self.sink.wait(_progress("download_progress", "fake-missing"))  # type: ignore[arg-type]
+        self.assertEqual(final["data"]["state"], "error")
+        self.assertEqual(final["data"]["code"], "tls")
+        self.assertEqual(final["data"]["error"], f"ModelDownloadError: {error}")
+
     def test_failed_download_reports_a_code(self) -> None:
         self.downloads.release.set()
         self.request("models.download", {"model": "fake-broken"})

@@ -94,7 +94,14 @@ _MAX_STEP_CHARS = 64
 HOST_ERROR_CODES = ERROR_CODES
 """`host.error` 的 code（compute-capacity 七）；A 只接受這些。"""
 DOWNLOAD_STATES = ("downloading", "done", "error")
-DOWNLOAD_ERROR_CODES = ("network", "integrity", "disk_full", "cancelled", "other")
+DOWNLOAD_ERROR_CODES = (
+    "network",
+    "integrity",
+    "disk_full",
+    "cancelled",
+    "tls",
+    "other",
+)
 """`host.download_progress.code`：與 `engine.download_errors.DOWNLOAD_ERROR_CODES` 相同（本模組不匯入
 engine）。A 收到不認得的代碼時當成 `other`（較新的 B 可能多出新的種類）。"""
 _DOWNLOAD_CODE = re.compile(r"^[a-z_]{1,32}$")

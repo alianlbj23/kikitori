@@ -1,7 +1,7 @@
 /**
  * Turns a failed download (`download_progress` with `state: "error"`) into what the user should do (M3).
  *
- * Role: the engine sends an error code (`network`, `integrity`, `disk_full`,
+ * Role: the engine sends an error code (`network`, `tls`, `integrity`, `disk_full`,
  * `cancelled`, `other`; engine/download_errors.py) and the upstream message
  * for diagnostics. The interface says one plain sentence with the next step;
  * the raw message goes under 「詳細資料」. Engines older than the code are
@@ -12,8 +12,8 @@
 
 import { t, type StringKey } from "./i18n";
 
-export type DownloadErrorCode = "network" | "integrity" | "disk_full" | "cancelled" | "other";
-export const DOWNLOAD_ERROR_CODES: readonly DownloadErrorCode[] = ["network", "integrity", "disk_full", "cancelled", "other"];
+export type DownloadErrorCode = "network" | "tls" | "integrity" | "disk_full" | "cancelled" | "other";
+export const DOWNLOAD_ERROR_CODES: readonly DownloadErrorCode[] = ["network", "tls", "integrity", "disk_full", "cancelled", "other"];
 
 export function isDownloadErrorCode(v: unknown): v is DownloadErrorCode {
   return (DOWNLOAD_ERROR_CODES as readonly unknown[]).includes(v);
@@ -27,6 +27,8 @@ const FALLBACK: readonly [RegExp, DownloadErrorCode][] = [
   [/cancel/i, "cancelled"],
   [/InsufficientDiskSpaceError|not enough disk space|no space left on device|not enough space on the disk|ENOSPC/i, "disk_full"],
   [/ModelIntegrityError|SHA-256|checksum/i, "integrity"],
+  // Match TLS diagnostics inside older wrappers, not a hostname such as "tls:443".
+  [/\bSSL(?:CertVerification|ZeroReturn|WantRead|WantWrite|Syscall|EOF)?Error\b|CERTIFICATE_VERIFY_FAILED|certificate verify failed|\[SSL:|\b(?:SSL|TLS) handshake\b/i, "tls"],
   [
     /ModelDownloadError|OllamaUnreachableError|URLError|ConnectionError|Connection(Reset|Aborted|Refused)|TimeoutError|timed out|IncompleteRead|HTTP \d{3}|cannot connect|network/i,
     "network",
@@ -42,6 +44,7 @@ export function downloadErrorCode(error: string | null, code: DownloadErrorCode 
 
 const PLAIN: Readonly<Record<DownloadErrorCode, StringKey>> = {
   network: "download.error.network",
+  tls: "download.error.tls",
   integrity: "download.error.integrity",
   disk_full: "download.error.diskFull",
   cancelled: "download.error.cancelled",

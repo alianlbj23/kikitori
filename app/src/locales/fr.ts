@@ -41,6 +41,7 @@ export const fr: Messages = {
   "device.hint.missing":
     "Le périphérique choisi précédemment n’est pas disponible\u00A0; le périphérique par défaut du système sera utilisé.",
   "device.systemDefault": "Par défaut du système",
+  "device.macSystemAudio": "Son du système",
   "device.handsFree.tag": "fait passer le casque Bluetooth en qualité d’appel",
   "device.handsFree.tagWithStereo": "fait passer le casque Bluetooth en qualité d’appel, choisissez «\u00A0{stereoName}\u00A0»",
   "device.handsFree.outputWindows": "Le périphérique de lecture par défaut de Windows (ou la source choisie) est le point de terminaison d’appel du casque Bluetooth, c’est pourquoi le casque est en qualité d’appel. Dans «\u00A0Paramètres › Système › Son › Sortie\u00A0», choisissez «\u00A0{stereoName}\u00A0», puis revenez le sélectionner ici.",
@@ -1435,6 +1436,7 @@ export const fr: Messages = {
   "download.error.network": "La connexion réseau a été coupée et le téléchargement n’a pas abouti. Vérifiez le réseau, puis appuyez sur «\u00A0Télécharger à nouveau\u00A0».",
   "download.error.integrity": "Le fichier téléchargé était incomplet (souvent à cause d’un réseau instable) et a été supprimé. Appuyez sur «\u00A0Télécharger à nouveau\u00A0».",
   "download.error.diskFull": "Espace disque insuffisant. Libérez de l’espace, puis appuyez sur «\u00A0Télécharger à nouveau\u00A0».",
+  "download.error.tls": "Impossible d’établir une connexion sécurisée avec le site de téléchargement. Vérifiez la date et l’heure de votre ordinateur. Si le problème persiste, copiez le contenu de «\u00A0Détails\u00A0» et signalez le problème.",
   "download.error.cancelled": "Le téléchargement a été annulé.",
   "download.error.other": "Appuyez sur «\u00A0Télécharger à nouveau\u00A0» pour réessayer\u00A0; si l’échec persiste, copiez le diagnostic dans Paramètres › À propos et signalez-le.",
   "tr.pull": "Télécharger dans Ollama (environ {size})",

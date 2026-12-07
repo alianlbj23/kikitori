@@ -12,7 +12,7 @@ Ollama 的原生 API 在同一個主機的根路徑（`/api/...`），所以先�
 別的主機會把 `Authorization` 帶過去，而 Ollama 本身從不轉址，出現就是設定錯了。
 
 協定以官方文件（docs.ollama.com/api：pull、version、generate、errors）與本機 Ollama 0.40.14（卸載為 0.40.15）的
-實測為準，實測的串流內容記錄在 `docs/specs/hardware.md`。
+實測為準；另支援官方 transfer 路徑的整體模型進度。串流內容與來源記錄在 `docs/specs/hardware.md`。
 """
 
 import http.client
@@ -60,10 +60,11 @@ AUTH_STATUSES = frozenset({401, 403})
 """金鑰錯誤或缺少（反向代理常見）：伺服器可能就是 Ollama，只是無法確認。"""
 
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
-_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# transfer 路徑用固定的 sha256:model 回報整體進度；此欄位只用來分組，不驗證檔案。
+_DIGEST = re.compile(r"sha256:(?:[0-9a-f]{64}|model)")
 
 ProgressCallback = Callable[[int, int], None]
-"""`(completed_bytes, total_bytes)`：目前已知各層的合計（總量會隨新的層出現而變大）。"""
+"""`(completed_bytes, total_bytes)`：各層合計或 transfer 的整體進度（新層會使總量變大）。"""
 
 
 class OllamaError(RuntimeError):
@@ -196,24 +197,30 @@ def _connect(
         else [root.host]
     )
     last_error = "no address to connect"
+    last_cause: OSError | None = None
     for host in hosts:
         limit = timeout
         if deadline is not None:
             limit = min(timeout, deadline - time.monotonic())
             if limit <= 0:
                 last_error = "timed out"
+                last_cause = None
                 break
-        conn = connect(root.scheme, host, root.port, limit)
+        conn: http.client.HTTPConnection | None = None
         try:
+            conn = connect(root.scheme, host, root.port, limit)
             conn.connect()
         except OSError as exc:
-            conn.close()
+            if conn is not None:
+                conn.close()
             last_error = f"{type(exc).__name__}: {exc}"
+            # 下載錯誤分類需辨識原始 TLS 例外，不能只保留顯示用的文字。
+            last_cause = exc
             continue
         return conn
     raise OllamaUnreachableError(
         f"cannot connect to {root.host}:{root.port}: {_clean(last_error)}"
-    )
+    ) from last_cause
 
 
 def _redirect_message(resp: http.client.HTTPResponse, path: str) -> str:
@@ -415,7 +422,7 @@ def _http_error(resp: http.client.HTTPResponse) -> OllamaError:
 
 
 class _Layers:
-    """各層（blob）的進度；Ollama 對每一層分別回報 total／completed。"""
+    """各層（blob）的進度；transfer 路徑改用單一 sha256:model 回報所有層的總量。"""
 
     def __init__(self, max_layers: int = MAX_LAYERS) -> None:
         self._layers: dict[str, tuple[int, int]] = {}

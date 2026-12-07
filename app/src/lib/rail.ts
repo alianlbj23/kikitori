@@ -86,6 +86,18 @@ export function sessionInfoPreview(text: string, max = SESSION_INFO_PREVIEW_CHAR
   return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : oneLine;
 }
 
+/** The engine's id for macOS system audio (ScreenCaptureKit); the engine names it in English only. */
+export const MAC_SYSTEM_AUDIO_ID = "screencapturekit:loopback:system";
+
+/**
+ * A sound source's name for the menu. Device names come from the OS (already in
+ * the user's language) except the Mac system-audio source, which the engine
+ * names itself, so it is translated here.
+ */
+export function sourceLabel(device: DeviceInfo): string {
+  return device.id === MAC_SYSTEM_AUDIO_ID ? t("device.macSystemAudio") : device.name;
+}
+
 export interface DeviceMenuOption {
   readonly id: string;
   readonly label: string;
@@ -115,10 +127,10 @@ function stereoName(devices: readonly DeviceInfo[], d: DeviceInfo): string | nul
  * endpoint to choose instead, by its real name (Windows 11 has no 「Stereo」 in it).
  */
 function deviceLabel(devices: readonly DeviceInfo[], d: DeviceInfo): string {
-  if (!d.hands_free) return d.name;
+  if (!d.hands_free) return sourceLabel(d);
   const stereo = stereoName(devices, d);
   const note = stereo === null ? t("device.handsFree.tag") : t("device.handsFree.tagWithStereo", { stereoName: stereo });
-  return t("common.parenthetical", { text: d.name, note });
+  return t("common.parenthetical", { text: sourceLabel(d), note });
 }
 
 /** The device the session would open: the chosen one, or the default when none is chosen or it is gone. */

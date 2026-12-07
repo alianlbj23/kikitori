@@ -9,6 +9,7 @@ import {
   railSummary,
   scrollHints,
   sessionInfoPreview,
+  sourceLabel,
   type LanguageSettings,
 } from "./rail";
 import type { ComputeSettings } from "./remote";
@@ -103,6 +104,22 @@ describe("deviceMenuView", () => {
       { id: "spk", label: "喇叭 (Realtek High Definition Audio)" },
       { id: "hdmi", label: "HDMI" },
     ]);
+  });
+
+  it("names the Mac system-audio source in the interface language, not the engine's English", () => {
+    const mac: DeviceInfo = {
+      id: "screencapturekit:loopback:system",
+      name: "System audio (ScreenCaptureKit)",
+      kind: "loopback",
+      is_default: true,
+      hands_free: false,
+      stereo_device_id: null,
+    };
+    const view = deviceMenuView("media", [mac], null, "mac");
+    expect(view.defaultLabel).toBe("系統聲音");
+    expect(view.options).toEqual([{ id: mac.id, label: "系統聲音" }]);
+    expect(sourceLabel(mac)).toBe("系統聲音");
+    expect(sourceLabel(devices[1]!)).toBe("HDMI");
   });
 });
 

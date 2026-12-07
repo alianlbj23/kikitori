@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { DICTIONARIES, UI_LOCALES } from "../locales";
 import { downloadErrorCode, downloadErrorDetails, downloadErrorText, isDownloadErrorCode } from "./download-error";
-import { setLocale } from "./i18n";
+import { setLocale, t } from "./i18n";
 
 describe("downloadErrorText", () => {
   beforeEach(() => setLocale("zh-TW"));
@@ -31,6 +32,29 @@ describe("downloadErrorText", () => {
     expect(downloadErrorText("HTTP 500 from /api/pull")).not.toContain("HTTP 500");
   });
 
+  it("explains a TLS failure with a next step and keeps the raw error in details", () => {
+    const raw = "ModelDownloadError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed (_ssl.c:1000)>";
+    const text = downloadErrorText(raw, "tls");
+    expect(text).toContain("安全連線");
+    expect(text).toContain("日期與時間");
+    expect(text).toContain("詳細資料");
+    expect(text).not.toContain("CERTIFICATE_VERIFY_FAILED");
+    expect(text).not.toContain("ModelDownloadError");
+    expect(downloadErrorText(null, "tls")).toBe(text);
+    expect(downloadErrorText(raw)).toBe(text);
+    expect(downloadErrorDetails(raw)).toBe(raw);
+  });
+
+  it.each(UI_LOCALES)("provides TLS guidance in %s and names its details control", (locale) => {
+    expect(Object.hasOwn(DICTIONARIES[locale], "download.error.tls")).toBe(true);
+    setLocale(locale);
+    const text = downloadErrorText("SSLError: handshake failed", "tls");
+    expect(text).toContain(t("notice.details"));
+    expect(text).not.toContain("SSLError");
+    expect(text).not.toBe("download.error.tls");
+    if (locale !== "en") expect(text).not.toBe(DICTIONARIES.en["download.error.tls"]);
+  });
+
   it("names a missing reason", () => {
     expect(downloadErrorText(null)).toBe("未知原因");
     expect(downloadErrorText("  ")).toBe("未知原因");
@@ -47,6 +71,29 @@ describe("downloadErrorText", () => {
 describe("downloadErrorCode", () => {
   it("prefers the engine's code", () => {
     expect(downloadErrorCode("SHA-256 mismatch", "network")).toBe("network");
+    expect(downloadErrorCode("URLError: [SSL: CERTIFICATE_VERIFY_FAILED]", "network")).toBe("network");
+    expect(downloadErrorCode("URLError: connection refused", "tls")).toBe("tls");
+  });
+
+  it.each([
+    "URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>",
+    "ModelDownloadError: SSLCertVerificationError: certificate verify failed",
+    "OllamaUnreachableError: cannot connect: SSLError: handshake failed",
+    "SSLError: [SSL: WRONG_VERSION_NUMBER] wrong version number",
+    "URLError: TLS handshake failed",
+  ])("recognises TLS before a general network error: %s", (raw) => {
+    expect(downloadErrorCode(raw)).toBe("tls");
+  });
+
+  it("preserves more specific failure priorities above TLS", () => {
+    expect(downloadErrorCode("DownloadCancelledError: cancelled after SSLError")).toBe("cancelled");
+    expect(downloadErrorCode("ENOSPC after SSLError")).toBe("disk_full");
+    expect(downloadErrorCode("ModelIntegrityError: checksum mismatch after SSLError")).toBe("integrity");
+  });
+
+  it.each(["tls", "ssl"])("does not mistake a DNS failure for the host %s as TLS", (host) => {
+    const raw = `OllamaUnreachableError: cannot connect to ${host}:443: gaierror: [Errno 11001] getaddrinfo failed`;
+    expect(downloadErrorCode(raw)).toBe("network");
   });
 
   it("guesses from older engines' messages", () => {
@@ -60,7 +107,8 @@ describe("downloadErrorCode", () => {
     expect(downloadErrorCode(null)).toBe("other");
   });
 
-  it("knows the five codes", () => {
+  it("knows the six codes", () => {
+    expect(isDownloadErrorCode("tls")).toBe(true);
     expect(isDownloadErrorCode("disk_full")).toBe(true);
     expect(isDownloadErrorCode("disk")).toBe(false);
     expect(isDownloadErrorCode(null)).toBe(false);

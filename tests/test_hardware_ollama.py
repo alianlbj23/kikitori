@@ -9,12 +9,14 @@ import http.client
 import http.server
 import json
 import socket
+import ssl
 import threading
 import time
 import unittest
 from typing import Any, ClassVar
 from unittest import mock
 
+from kikitori.hardware import translation_server as server_module
 from kikitori.hardware.ollama import (
     MAX_LAYERS,
     NotOllamaError,
@@ -73,6 +75,46 @@ REAL_PULL_MISSING = [
 """不存在的模型：HTTP 200、串流中的最後一行是 error，之後串流結束（沒有 success）。"""
 REAL_INVALID_NAME_BODY = b'{"error":"invalid model name"}'
 """名稱不合法（或缺少 model）：HTTP 400、`application/json`，不是串流。"""
+
+
+class HttpsConnectionTest(unittest.TestCase):
+    def test_certificate_error_keeps_its_cause_and_closes_connection(self) -> None:
+        error = ssl.SSLCertVerificationError("untrusted certificate")
+        connection = mock.Mock()
+        connection.connect.side_effect = error
+        with self.assertRaises(OllamaUnreachableError) as raised:
+            ollama_version(
+                "https://models.example", connect=mock.Mock(return_value=connection)
+            )
+        self.assertIs(raised.exception.__cause__, error)
+        connection.close.assert_called_once_with()
+
+    def test_context_creation_failure_keeps_its_cause(self) -> None:
+        error = ssl.SSLError("cannot load CA")
+        with (
+            mock.patch.object(
+                server_module, "create_https_context", create=True, side_effect=error
+            ),
+            mock.patch.object(
+                server_module.http.client,
+                "HTTPSConnection",
+                side_effect=AssertionError("must not connect"),
+            ),
+            self.assertRaises(OllamaUnreachableError) as raised,
+        ):
+            ollama_version("https://models.example")
+        self.assertIs(raised.exception.__cause__, error)
+
+    def test_connection_creation_failure_keeps_last_localhost_cause(self) -> None:
+        first = OSError("IPv4 setup failed")
+        last = OSError("IPv6 setup failed")
+        connect = mock.Mock(side_effect=[first, last])
+        with self.assertRaises(OllamaUnreachableError) as raised:
+            ollama_version("http://localhost:11434", connect=connect)
+        self.assertIs(raised.exception.__cause__, last)
+        self.assertEqual(
+            [call.args[1] for call in connect.call_args_list], ["127.0.0.1", "::1"]
+        )
 
 
 def ndjson(*items: dict[str, Any]) -> list[bytes]:
@@ -363,6 +405,78 @@ class OllamaServerTest(unittest.TestCase):
         self.assertIn((600, 1000), seen)
         self.assertIn((610, 1010), seen)
         self.assertEqual(seen[-1], (1010, 1010))
+
+    def test_pull_streams_transfer_model_progress(self) -> None:
+        # Ollama 的 transfer 路徑用整體模型識別字，並不是單一 blob 的 SHA-256。
+        self.server.lines = ndjson(
+            {"status": "pulling manifest"},
+            *(
+                {
+                    "status": "pulling model",
+                    "digest": "sha256:model",
+                    "total": 4_000_000_000,
+                    "completed": completed,
+                }
+                for completed in (0, 1_000_000_000, 1_000_000_000, 4_000_000_000)
+            ),
+            {"status": "writing manifest"},
+            {"status": "success"},
+        )
+        self.assertEqual(
+            self.pull(),
+            [
+                (0, 4_000_000_000),
+                (1_000_000_000, 4_000_000_000),
+                (4_000_000_000, 4_000_000_000),
+            ],
+        )
+
+    def test_transfer_progress_does_not_hide_failure(self) -> None:
+        seen: list[tuple[int, int]] = []
+        for ending in ({"error": "download failed"}, None):
+            with self.subTest(ending=ending):
+                seen.clear()
+                self.server.lines = ndjson(
+                    {
+                        "status": "pulling model",
+                        "digest": "sha256:model",
+                        "total": 1000,
+                        "completed": 1000,
+                    },
+                    *([] if ending is None else [ending]),
+                )
+                with self.assertRaises(PullError):
+                    pull_model(
+                        self.base,
+                        "qwen3.5:9b",
+                        progress=lambda done, total: seen.append((done, total)),
+                        cancel=threading.Event(),
+                        env={},
+                    )
+                self.assertEqual(seen, [(1000, 1000)])
+
+    def test_transfer_progress_rejects_invalid_fields(self) -> None:
+        progress = {
+            "status": "pulling model",
+            "digest": "sha256:model",
+            "total": 1000,
+            "completed": 500,
+        }
+        self.server.lines = ndjson(
+            *(
+                progress | fields
+                for fields in (
+                    {"digest": "sha256:models"},
+                    {"digest": "sha256:model\n"},
+                    {"total": "1000"},
+                    {"total": -1},
+                    {"completed": True},
+                    {"completed": -1},
+                )
+            ),
+            {"status": "success"},
+        )
+        self.assertEqual(self.pull(), [])
 
     def test_error_line_fails_the_pull(self) -> None:
         self.server.lines = ndjson(

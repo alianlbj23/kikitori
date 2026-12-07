@@ -961,6 +961,15 @@ describe("compute host report: translation models (compute-capacity.md 七)", ()
 });
 
 describe("engine://remote events of compute-capacity.md 七、八", () => {
+  it("keeps a compute host's TLS error code and its diagnostic message", () => {
+    const ev = { kind: "host_download", model: "tiny", downloaded_bytes: 0, total_bytes: 100, state: "error", error: "URLError: certificate verify failed" };
+    expect(parseRemoteEvent({ ...ev, code: "tls" })).toMatchObject({ code: "tls", error: ev.error });
+    expect(parseRemoteEvent(ev)).toMatchObject({ code: null, error: ev.error });
+    for (const state of ["downloading", "done"]) {
+      expect(parseRemoteEvent({ ...ev, state, code: "tls" })).toMatchObject({ code: null });
+    }
+  });
+
   it("parses host_download progress", () => {
     const ev = { kind: "host_download", model: "large-v3", downloaded_bytes: 10, total_bytes: 100, state: "downloading", error: null };
     expect(parseRemoteEvent(ev)).toEqual({ ...ev, code: null });

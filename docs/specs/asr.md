@@ -162,6 +162,7 @@ class Transcriber(Protocol):
 - **取消**：可傳入 `threading.Event`，每個區塊之間檢查，被設定就丟 `DownloadCancelledError`。
 - **本機路徑**：`load_transcriber(model_path=...)` 直接使用使用者指定的 CTranslate2 Whisper 目錄（必須有 `model.bin`、`config.json`、`tokenizer.json`），不下載、不驗雜湊。
 - **可替換的 fetcher**：下載透過 `Fetcher` Protocol（預設用 `urllib`），測試注入假 fetcher 或本機 HTTP 伺服器，不連網。
+- **HTTPS 信任來源**：`UrllibFetcher` 在每次 HTTPS 請求（含轉址）使用 `kikitori.https.create_https_context()`；純 HTTP 與快取命中不載入 CA。macOS 缺少預設 CA 路徑、沒有明確環境覆寫且未載入 CA 時，才使用 `/etc/ssl/cert.pem` 後備；憑證與主機名稱驗證始終開啟。context 載入與握手失敗保留例外成因，由下載錯誤通道回報（TLS 分類見 `pipeline-engine.md`）。完整契約與 Mac 待驗條件見 `https-trust.md`。
 - **磁碟用量與刪除**（F7，`models.list` 的 `disk_bytes`、`models.delete`）：`model_disk_bytes(spec, cache)` 回傳 `<cache>/<id>`
   底下普通檔案的大小合計（含其他 revision、`.part` 殘留與 `derived/` 底下的預先量化衍生檔，不跟隨連結），沒有下載完成（`is_downloaded()` 為 False）時 None。
   `delete_model(spec, cache)` 刪掉整個 `<cache>/<id>`，回傳釋放的位元組數；全部檢查通過才刪任何東西：id 是單一資料夾名稱

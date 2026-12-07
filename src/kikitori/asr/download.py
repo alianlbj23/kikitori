@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Protocol
 
 from kikitori.asr.registry import ModelFile, ModelSpec
+from kikitori.https import create_https_context
 
 logger = logging.getLogger(__name__)
 
@@ -126,11 +127,26 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)  # type: ignore[arg-type]
 
 
+class _HttpsHandler(urllib.request.HTTPSHandler):
+    """在 HTTPS 請求時才載入 CA，讓純 HTTP 與快取命中不依賴憑證檔。"""
+
+    def __init__(self) -> None:
+        # HTTPSHandler 的預設建構式會提早載入 CA；延後才能沿用下載的例外包裝。
+        urllib.request.AbstractHTTPHandler.__init__(self)
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(
+            http.client.HTTPSConnection, req, context=create_https_context()
+        )
+
+
 class UrllibFetcher:
     """以標準函式庫 `urllib` 實作的 `Fetcher`。"""
 
     def __init__(self) -> None:
-        self._opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+        self._opener = urllib.request.build_opener(
+            _HttpsOnlyRedirectHandler(), _HttpsHandler()
+        )
 
     def open(self, url: str, headers: Mapping[str, str], timeout: float) -> Response:
         """開啟 URL；4xx／5xx 也回傳 `Response`（狀態碼由呼叫端判斷）。"""
