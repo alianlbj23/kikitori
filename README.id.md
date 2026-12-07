@@ -194,6 +194,7 @@ uv sync                                       Pasang dependensi Python
 uv run python -m unittest discover -s tests   Tes Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu interaktif (menjalankan engine, menampilkan perangkat audio…)
+./server.sh                                   Menu host komputasi di server Linux tanpa antarmuka grafis (SSH; tetap berjalan di tmux)
 cd app && npm ci && npm run menu              Menu pengembangan aplikasi desktop (butuh Node dan Rust)
 cd app && npm test && npx tsc --noEmit        Tes frontend dan pemeriksaan tipe
 ```

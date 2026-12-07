@@ -194,6 +194,7 @@ uv sync                                       Cài phụ thuộc Python
 uv run python -m unittest discover -s tests   Kiểm thử Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu tương tác (khởi động engine, liệt kê thiết bị âm thanh…)
+./server.sh                                   Menu máy chủ tính toán trên máy chủ Linux chỉ có giao diện văn bản (SSH; chạy tiếp trong tmux)
 cd app && npm ci && npm run menu              Menu phát triển của ứng dụng desktop (cần Node và Rust)
 cd app && npm test && npx tsc --noEmit        Kiểm thử frontend và kiểm tra kiểu
 ```

@@ -194,6 +194,7 @@ uv sync                                       Установить зависи�
 uv run python -m unittest discover -s tests   Тесты Python
 uv run ruff check                             Lint
 uv run kikitori                               Интерактивное меню (запуск движка, список аудиоустройств…)
+./server.sh                                   Меню вычислительного хоста на Linux-сервере без графики (SSH; продолжает работать в tmux)
 cd app && npm ci && npm run menu              Меню разработки настольного приложения (нужны Node и Rust)
 cd app && npm test && npx tsc --noEmit        Тесты фронтенда и проверка типов
 ```

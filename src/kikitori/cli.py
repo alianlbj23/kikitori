@@ -1,14 +1,15 @@
 """`kikitori` 指令：`kikitori engine` 給 Tauri 啟動引擎；不帶參數時顯示互動選單。
 
 位於套件的進入點層。依使用者規則，給人用的工具做成編號選單，不靠記指令參數；
-`engine` 子指令只給程式（Tauri）呼叫。
+子指令只給程式呼叫：`engine` 給 Tauri，`host` 給 `server.sh`（直接進「運算主機」選單，
+本身仍是互動選單）。
 """
 
 import io
 import sys
 from collections.abc import Callable, Sequence
 
-USAGE = "usage: kikitori [engine]\n  (no arguments: interactive menu)\n"
+USAGE = "usage: kikitori [engine | host]\n  (no arguments: interactive menu)\n"
 
 MENU = """
 kikitori
@@ -95,6 +96,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args == ["engine"]:
         return _run_engine()
+    if args == ["host"]:
+        from kikitori.remote.host import host_menu
+
+        _use_utf8_stdout()
+        return host_menu()
     if args:
         sys.stderr.write(USAGE)
         return 2

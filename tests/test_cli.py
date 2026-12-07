@@ -89,6 +89,26 @@ class MainTest(unittest.TestCase):
             self.assertEqual(cli.main(["engine"]), 0)
         run.assert_called_once()
 
+    def test_host_subcommand_opens_the_compute_host_menu(self) -> None:
+        # server.sh 直接進「運算主機」選單，不必先在主選單選 4
+        with mock.patch("kikitori.remote.host.host_menu", return_value=0) as host:
+            self.assertEqual(cli.main(["host"]), 0)
+        host.assert_called_once()
+
+    def test_host_subcommand_returns_the_menu_exit_code(self) -> None:
+        # 身分檔讀不出來又不重建時 host_menu 回 1：server.sh 靠結束碼知道沒有成功
+        with mock.patch("kikitori.remote.host.host_menu", return_value=1):
+            self.assertEqual(cli.main(["host"]), 1)
+
+    def test_host_subcommand_takes_no_arguments(self) -> None:
+        with (
+            mock.patch("kikitori.remote.host.host_menu") as host,
+            mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+        ):
+            self.assertEqual(cli.main(["host", "--listen", "0.0.0.0"]), 2)
+        host.assert_not_called()
+        self.assertIn("usage", err.getvalue())
+
     def test_unknown_arguments(self) -> None:
         with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             self.assertEqual(cli.main(["--help"]), 2)
