@@ -659,6 +659,18 @@ class RecommendLanguageTest(unittest.TestCase):
         self.assertEqual(rec.translation_status, "recommended")
         self.assertEqual(rec.translation_final, "qwen3.5:9b")
 
+    def test_japanese_to_english_still_recommends_qwen(self) -> None:
+        # Gemma 4 E4B 只給使用者自選（ADR-0009）：裝了也不改變推薦，也不提示它「更適合」。
+        gemma = "gemma4:e4b-it-q4_K_M"
+        rec = recommend(
+            make_info(gpus=(gpu(),), models=(gemma, "qwen3.5:9b")),
+            languages=langs(target="en"),
+        )
+        self.assertEqual(
+            (rec.translation_fast, rec.translation_final), ("qwen3.5:9b", "qwen3.5:9b")
+        )
+        self.assertNotIn("translation_better_model_available", codes(rec.reasons))
+
     def test_same_whisper_language_needs_no_translation_model(self) -> None:
         rec = recommend(
             make_info(gpus=(gpu(),)), languages=langs(source="zh-CN", target="zh-TW")
@@ -985,6 +997,25 @@ class ValidateCombinationTest(unittest.TestCase):
             make_info(gpus=(gpu(8188, "8.9"),)),
         )
         self.assertIn("vram_overflow", codes(result.warnings))
+
+    def test_vram_overflow_uses_the_measured_size_of_gemma(self) -> None:
+        # Gemma 4 E4B 的權重檔 6.6 GB，純文字載入實測約 4.6 GB：10 GB 的卡配 turbo／large-v3
+        # 放得下它，放不下同樣是 6.6 GB 檔案的 qwen3.5:9b。
+        info = make_info(
+            gpus=(gpu(10240, "8.6", name="RTX 3080"),),
+            models=("gemma4:e4b-it-q4_K_M", "qwen3.5:9b"),
+        )
+        asr = {
+            "fast": "large-v3-turbo",
+            "final": "large-v3",
+            "compute_type": "int8_float16",
+        }
+        gemma = validate_combination(
+            combo(translation="gemma4:e4b-it-q4_K_M", **asr), info
+        )
+        qwen = validate_combination(combo(translation="qwen3.5:9b", **asr), info)
+        self.assertNotIn("vram_overflow", codes(gemma.warnings))
+        self.assertIn("vram_overflow", codes(qwen.warnings))
 
     def test_translation_checks(self) -> None:
         info = make_info(gpus=(gpu(),), models=("qwen3.5:9b",))

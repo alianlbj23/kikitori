@@ -2610,6 +2610,35 @@ body[data-mode="serve"] .start:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* The computers using this one: a row each, its own 中斷連線 at the end. */
+.serve-peer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.serve-peer-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.serve-peer-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.serve-peer-list li[data-waiting] .serve-peer-text {
+  color: var(--on-ai-dim);
+}
+
 .serve-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));

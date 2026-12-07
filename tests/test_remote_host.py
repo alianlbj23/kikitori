@@ -9,6 +9,7 @@ import errno
 import os
 import queue
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -39,6 +40,27 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def pairable(port: int) -> bool:
+    """`port` 的「主埠＋1」（配對埠）目前能不能綁定。"""
+    if port >= 65534:
+        return False
+    try:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", port + 1))
+    except OSError:
+        return False
+    return True
+
+
+def free_port_pair() -> int:
+    """回傳一個主埠，它與「主埠＋1」（配對埠）目前都沒人用（同 test_engine_remote_methods）。"""
+    for _ in range(50):
+        port = free_port()
+        if pairable(port):
+            return port
+    raise RuntimeError("no free port pair")
 
 
 class Script:
@@ -82,12 +104,31 @@ class HostCase(unittest.TestCase):
         return any(text in line for line in self.lines)
 
     def listen_on_loopback(self) -> int:
-        port = free_port()
+        # 配對埠是「主埠＋1」，也要是空的（見 LoopbackPortTest）
+        port = free_port_pair()
         # 監聽埠是 listen_port；port（這台連別台用的）留預設，確定主機不會用錯
         self.store.update(
             {"compute": {"listen_host": "127.0.0.1", "listen_port": port}}
         )
         return port
+
+
+class LoopbackPortTest(HostCase):
+    def test_the_pairing_port_next_to_the_main_port_is_free_too(self) -> None:
+        # Windows 依序配發臨時埠：「主埠＋1」（配對埠）常常剛被別的連線用掉，配對窗口就開不起來
+        # （2026-12-05 Windows CI：PairTest 兩個測試都因此失敗）
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            blocked = int(taken.getsockname()[1]) - 1
+            good = free_port_pair()
+            this_module = sys.modules[__name__]
+            with mock.patch.object(
+                this_module, "free_port", side_effect=[blocked, good]
+            ):
+                port = self.listen_on_loopback()
+        self.assertEqual(port, good)
+        self.assertEqual(self.store.get().compute.listen_port, good)
 
 
 class ListenHostTest(HostCase):
@@ -348,6 +389,56 @@ class ServeTest(HostCase):
             busy.listen()
             h.serve(self.host, Script("q"), self.out)
         self.assertTrue(self.said("無法開始監聽"))
+
+
+class ManyComputersMenuTest(HostCase):
+    """「一對多」：列出全部電腦、選一台或全部斷開。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.a = load_or_create_identity(self.root / "a")
+        self.c = load_or_create_identity(self.root / "c")
+        self.trust.add(self.a.cert_path.read_bytes(), "Living room PC")
+        self.trust.add(self.c.cert_path.read_bytes(), "Kitchen laptop")
+        self.kicked: list[bytes | None] = []
+        peers = [
+            SimpleNamespace(spki=self.a.spki, state="connected", session=None),
+            SimpleNamespace(spki=self.c.spki, state="waiting_resume", session=None),
+        ]
+
+        def disconnect(spki: bytes | None = None) -> bool:
+            self.kicked.append(spki)
+            return True
+
+        self.host.server = SimpleNamespace(  # type: ignore[assignment]
+            peers=lambda: peers, disconnect=disconnect, stop=lambda: None
+        )
+
+    def test_list_marks_every_computer_in_use(self) -> None:
+        h.list_peers(self.host, self.out)
+        self.assertTrue(self.said("Living room PC"))
+        self.assertTrue(
+            any("Living room PC" in x and "連線中" in x for x in self.lines)
+        )
+        self.assertTrue(
+            any("Kitchen laptop" in x and "等待重新連線" in x for x in self.lines)
+        )
+
+    def test_disconnect_one(self) -> None:
+        self.assertTrue(h.disconnect_from_menu(self.host, Script("2"), self.out))
+        self.assertEqual(self.kicked, [self.c.spki])
+        self.assertTrue(self.said("已斷開「Kitchen laptop」"))
+
+    def test_disconnect_all(self) -> None:
+        self.assertTrue(h.disconnect_from_menu(self.host, Script("a"), self.out))
+        self.assertEqual(self.kicked, [None])
+        self.assertTrue(self.said("已斷開所有電腦"))
+
+    def test_cancel_and_invalid(self) -> None:
+        self.assertFalse(h.disconnect_from_menu(self.host, Script(""), self.out))
+        self.assertFalse(h.disconnect_from_menu(self.host, Script("9"), self.out))
+        self.assertTrue(self.said("無效的選項"))
+        self.assertEqual(self.kicked, [])
 
 
 class FakeDriver:
@@ -894,16 +985,23 @@ class HeadlessManagerTest(HostCase):
 class LoadLineTest(HostCase):
     """compute-capacity 六：提供運算中按 s 顯示目前負荷一行。"""
 
-    def server(self, metrics: Any, owner: bytes | None = b"x") -> SimpleNamespace:
+    def server(self, load: dict[str, Any] | None, peers: int = 1) -> SimpleNamespace:
         return SimpleNamespace(
-            owner_spki=lambda: owner,
-            current_metrics=lambda: metrics,
+            peers=lambda: [
+                SimpleNamespace(spki=bytes([i]), state="connected", session=None)
+                for i in range(peers)
+            ],
+            current_load=lambda: load,
             stop=lambda: None,  # HostCase 收尾時呼叫 stop_server
         )
 
+    @staticmethod
+    def load(final_busy: float | None, backlog: int) -> dict[str, Any]:
+        return {"final_busy": final_busy, "rtf": None, "backlog": backlog, "gpu": None}
+
     def test_nobody_is_using_this_computer(self) -> None:
         self.assertIn("目前沒有電腦在用這台", h.load_line(self.host))
-        self.host.server = self.server(None, owner=None)
+        self.host.server = self.server(None, peers=0)
         self.assertIn("目前沒有電腦在用這台", h.load_line(self.host))
 
     def test_still_loading(self) -> None:
@@ -911,15 +1009,17 @@ class LoadLineTest(HostCase):
         self.assertIn("載入", h.load_line(self.host))
 
     def test_busy_and_vram(self) -> None:
-        self.host.server = self.server(SimpleNamespace(final_busy=0.45, backlog=1))
+        # 「一對多」：整台的負荷與台數
+        self.host.server = self.server(self.load(0.45, 1), peers=2)
         self.host.vram = lambda: (6246, 11264)
         line = h.load_line(self.host)
+        self.assertIn("正在替 2 台電腦處理（最多 4 台）", line)
         self.assertIn("45%", line)
-        self.assertIn("待處理 1 句", line)
+        self.assertIn("待處理最多 1 句", line)
         self.assertIn("6.1／11.0 GB", line)
 
     def test_no_data_yet_and_no_gpu(self) -> None:
-        self.host.server = self.server(SimpleNamespace(final_busy=None, backlog=0))
+        self.host.server = self.server(self.load(None, 0))
         self.host.vram = lambda: None
         line = h.load_line(self.host)
         self.assertIn("還沒有資料", line)

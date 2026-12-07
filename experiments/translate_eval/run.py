@@ -17,8 +17,11 @@ from pathlib import Path
 from typing import Any
 
 from common import (
+    ALL_SETS,
     CONTEXT_LINES,
-    EVAL_SETS,
+    GEMMA4_E4B,
+    HY_MT3_7B,
+    HY_MT3_18B,
     LATENCY_DIR,
     SYSTEMS_BY_KEY,
     SystemConfig,
@@ -34,13 +37,89 @@ from kikitori.translate import (
     PRESETS,
     ContextFallbackTranslator,
     Glossary,
+    ModelPreset,
     OpenAICompatibleTranslator,
     TranslationError,
     TranslationRequest,
     Translator,
     TranslatorConfig,
 )
+from kikitori.translate import client as translate_client
 from kikitori.translate.postprocess import to_script
+from kikitori.translate.prompts import Message, PromptStyle, build_messages
+
+
+def _extra_presets() -> dict[str, ModelPreset]:
+    """只在這個實驗用的模型設定（還不是正式支援的模型）。
+
+    - Gemma 4 E4B：通用提示詞，其餘與 Qwen3.5 預設組相同（溫度 0、關閉思考），只比模型。
+    - Hy-MT3：官方 README（2026-12-06 查閱）的預設與術語範本和 HY-MT1.5 的中文範本相同，
+      所以沿用 `hunyuan_mt` 格式；溫度 0 的理由同 HY-MT1.5（字幕不因重翻而跳動）。
+    """
+    qwen = PRESETS["qwen3.5:9b"]
+    hunyuan = PRESETS["hy-mt1.5-7b:latest"]
+    return {
+        GEMMA4_E4B: dataclasses.replace(
+            qwen,
+            model=GEMMA4_E4B,
+            label="Gemma 4 E4B",
+            presence_penalty=None,
+            approx_vram_gb=6.6,
+        ),
+        HY_MT3_7B: dataclasses.replace(
+            hunyuan,
+            model=HY_MT3_7B,
+            label="Hy-MT3 7B",
+            supports_context=True,
+            approx_vram_gb=5.15,
+            license="Apache-2.0",
+            excluded_regions=(),
+        ),
+        HY_MT3_18B: dataclasses.replace(
+            hunyuan,
+            model=HY_MT3_18B,
+            label="Hy-MT3 1.8B",
+            supports_context=True,
+            approx_vram_gb=1.35,
+            license="Apache-2.0",
+            excluded_regions=(),
+        ),
+    }
+
+
+EXTRA_PRESETS: dict[str, ModelPreset] = _extra_presets()
+
+
+def preset_for(model: str) -> ModelPreset:
+    """受測模型的使用方式：正式的 PRESETS 優先，其次是實驗用的 EXTRA_PRESETS。"""
+    return PRESETS.get(model) or EXTRA_PRESETS[model]
+
+
+def hy3_background_messages(
+    style: PromptStyle, request: TranslationRequest, terms: Any = ()
+) -> list[Message]:
+    """Hy-MT3 帶前文時改用官方的「背景信息」範本；其他情況照正式的 `build_messages()`。
+
+    Hy-MT3 README（2026-12-06 查閱）的 Structured Data 2 範本：
+    【背景信息】…／请结合背景信息将以下文本翻译为 {target_lang}。／【待翻译文本】…
+    正式程式的 `hunyuan_mt` 前文範本是 HY-MT1.5 的（「参考上面的信息…」），Hy-MT3 沒有
+    列出它，所以實驗時在這裡替換；只影響 `hunyuan_mt` 格式且有前文、沒有術語的請求。
+    """
+    if style != "hunyuan_mt" or not request.context or terms:
+        return build_messages(style, request, terms)
+    target = HUNYUAN_TARGET_NAMES[request.target_language]
+    content = (
+        "【背景信息】\n"
+        + "\n".join(request.context)
+        + f"\n\n请结合背景信息将以下文本翻译为{target}。\n\n【待翻译文本】\n"
+        + request.text
+    )
+    return [{"role": "user", "content": content}]
+
+
+# 只需要評測用到的兩個譯文語言（README 的語言表：繁体中文、英语）。
+HUNYUAN_TARGET_NAMES = {"zh-TW": "繁体中文", "en": "英语"}
+
 
 # 每次 socket 讀取的上限；GPU 被共用、模型部分在 CPU 時第一次載入可能很久。
 READ_TIMEOUT = 180.0
@@ -54,7 +133,10 @@ def make_translator(system: SystemConfig) -> Translator:
     `convert_script=False` 才能拿到模型原始輸出（算簡體殘留）；之後用正式程式的
     `to_script()` 轉成使用者實際看到的譯文，結果與 `convert_script=True` 相同。
     """
-    preset = PRESETS[system.model]
+    preset = preset_for(system.model)
+    if system.background:
+        # 替換的是 client 模組裡的名稱；沒有前文的請求不受影響（見 hy3_background_messages）
+        translate_client.build_messages = hy3_background_messages  # type: ignore[assignment]
     if not system.context:
         # 不帶前文：用預設組的副本關掉前文，其他取樣參數不動。
         preset = dataclasses.replace(preset, supports_context=False)
@@ -133,7 +215,7 @@ def run_quality(system: SystemConfig, set_names: list[str]) -> None:
     translator = make_translator(system)
     loaded = False
     for name in set_names:
-        eval_set = EVAL_SETS[name]
+        eval_set = ALL_SETS[name]
         if not system_applies(system, eval_set):
             continue
         data = read_json(set_path(name))
@@ -234,14 +316,12 @@ def _json_line(row: dict[str, Any]) -> str:
 def run_latency(system: SystemConfig, set_names: list[str]) -> dict[str, Any]:
     """只量延遲：每個資料集取前 LATENCY_PER_SET 句，結果另存，不動品質輸出。"""
     translator = make_translator(system)
-    first = next(
-        EVAL_SETS[n] for n in set_names if system_applies(system, EVAL_SETS[n])
-    )
+    first = next(ALL_SETS[n] for n in set_names if system_applies(system, ALL_SETS[n]))
     gpu_before = gpu_snapshot()
     load_s = warmup(translator, first.target)
     rows: list[dict[str, Any]] = []
     for name in set_names:
-        eval_set = EVAL_SETS[name]
+        eval_set = ALL_SETS[name]
         if not system_applies(system, eval_set):
             continue
         history: dict[str, list[str]] = {}

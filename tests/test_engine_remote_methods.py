@@ -253,7 +253,7 @@ class ComputeHostTest(EngineCase):
         self.sink.wait(
             lambda m: (
                 m.get("event") == "remote"
-                and (m["data"].get("peer") or {}).get("state") == "connected"
+                and [p["state"] for p in m["data"].get("peers", [])] == ["connected"]
             )
         )
         # 同一張 GPU：替 A 運算時這台不能自己開始字幕，A 用的模型也不能刪
@@ -266,7 +266,8 @@ class ComputeHostTest(EngineCase):
         # 有電腦正在用這台：不重建身分（會把它斷掉），要先斷開或等它結束
         self.assertEqual(self.error("remote.identity_reset"), "session_active")
         self.assertEqual(
-            self.ok("remote.status")["server"]["peer"]["name"], "Living room PC"
+            [p["name"] for p in self.ok("remote.status")["server"]["peers"]],
+            ["Living room PC"],
         )
         self.assertTrue(ended.wait(WAIT))
         session.stop(5.0)
@@ -384,6 +385,57 @@ class ComputeHostTest(EngineCase):
         self.assertEqual(self.error("remote.identity_reset"), "session_active")
         self.ok("session.stop")
 
+    def test_disconnect_one_computer_by_fingerprint(self) -> None:
+        # 「一對多」：remote.disconnect {fingerprint} 只斷那一台；不帶時全部斷開
+        port = self.start_server()
+        a_id, a_servers = self.pair_a(port)
+        session = RemoteClientSession(
+            identity=a_id,
+            servers=a_servers,
+            host="127.0.0.1",
+            port=port,
+            app_version="0.3.1",
+            mode="media",
+            settings=Settings(),
+            on_status=lambda *_: None,
+            on_event=lambda *_: None,
+            capture_code=str,
+        )
+        self.addCleanup(session.stop, 5.0)
+        session.connect()
+        self.sink.wait(
+            lambda m: (
+                m.get("event") == "remote"
+                and m["data"]["kind"] == "server"
+                and len(m["data"]["peers"]) == 1
+            )
+        )
+        peers = self.ok("remote.status")["server"]["peers"]
+        self.assertEqual([p["state"] for p in peers], ["connected"])
+        self.assertEqual(
+            self.ok("remote.disconnect", {"fingerprint": "0000 0000"}),
+            {"disconnected": False},
+        )
+        self.assertEqual(
+            self.ok("remote.disconnect", {"fingerprint": peers[0]["fingerprint"]}),
+            {"disconnected": True},
+        )
+        for _ in range(int(WAIT / 0.05)):
+            if not self.ok("remote.status")["server"]["peers"]:
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual(self.ok("remote.status")["server"]["peers"], [])
+        self.assertEqual(self.ok("remote.disconnect"), {"disconnected": False})
+        for bad in ("ABCD", "0000-0000", 5, ""):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    self.error("remote.disconnect", {"fingerprint": bad}),
+                    "invalid_params",
+                )
+        self.assertEqual(
+            self.error("remote.disconnect", {"spki": "00"}), "invalid_params"
+        )
+
     def test_disconnect_and_unpair(self) -> None:
         port = self.start_server()
         a_id, _ = self.pair_a(port)
@@ -457,7 +509,7 @@ class ComputeHostTest(EngineCase):
         } & set(MODELS)
         self.assertEqual({k for k, m in models.items() if m["downloaded"]}, downloaded)
         # 只是查詢：沒有佔用這台
-        self.assertIsNone(self.ok("remote.status")["server"]["peer"])
+        self.assertEqual(self.ok("remote.status")["server"]["peers"], [])
         self.assertEqual(
             self.error("remote.host_info"), "remote_not_configured"
         )  # 這台自己沒有設定要連的運算主機
@@ -722,7 +774,7 @@ class ServingEventTest(EngineCase):
         self.assertGreaterEqual(elapsed, 0.8)  # 不是一直送
         self.assertEqual(
             events[0],
-            {"kind": "serving", "peer": None, "session": None, "metrics": None},
+            {"kind": "serving", "peers": [], "max_clients": 4, "metrics": None},
         )
         self.ok("remote.server_set", {"enabled": False})
         count = len(self.serving())
@@ -767,23 +819,26 @@ class ServingEventTest(EngineCase):
             lambda m: (
                 m.get("event") == "remote"
                 and m["data"]["kind"] == "serving"
-                and (m["data"]["peer"] or {}).get("state") == "connected"
+                and [p["state"] for p in m["data"]["peers"]] == ["connected"]
             )
         )["data"]
-        self.assertEqual(connected["peer"]["name"], "Living room PC")
+        self.assertEqual(connected["peers"][0]["name"], "Living room PC")
+        self.assertEqual(
+            set(connected["peers"][0]), {"name", "fingerprint", "state", "session"}
+        )
         session.start(ArraySource(_speech_track(), chunk_samples=800, realtime=True))
         counted = self.sink.wait(
             lambda m: (
                 m.get("event") == "remote"
                 and m["data"]["kind"] == "serving"
-                and (m["data"]["session"] or {}).get("sentences", 0) >= 1
+                and m["data"]["peers"]
+                and (m["data"]["peers"][0]["session"] or {}).get("sentences", 0) >= 1
                 and m["data"]["metrics"] is not None
             )
         )["data"]
-        self.assertEqual(
-            set(counted["session"]), {"started_at_ms", "sentences", "mode"}
-        )
-        self.assertEqual(counted["session"]["mode"], "media")
+        counted_session = counted["peers"][0]["session"]
+        self.assertEqual(set(counted_session), {"started_at_ms", "sentences", "mode"})
+        self.assertEqual(counted_session["mode"], "media")
         self.assertEqual(
             set(counted["metrics"]), {"final_busy", "rtf", "backlog", "gpu"}
         )
@@ -794,13 +849,12 @@ class ServingEventTest(EngineCase):
             lambda m: (
                 m.get("event") == "remote"
                 and m["data"]["kind"] == "serving"
-                and m["data"]["peer"] is None
-                and m["data"]["session"] is None
+                and m["data"]["peers"] == []
             )
         )
         events = self.serving()
         self.assertGreaterEqual(
-            sum(1 for e in events if e["session"] is not None), 5
+            sum(1 for e in events if any(p["session"] for p in e["peers"])), 5
         )  # 有 session 時每（測試用的 0.1）秒一次
         self.assertTrue(texts, "the session produced no subtitles")
         dumped = json.dumps(events, ensure_ascii=False)
@@ -808,7 +862,7 @@ class ServingEventTest(EngineCase):
             if text:
                 self.assertNotIn(text, dumped)  # 不把 A 的字幕內容給這台的畫面
         self.assertTrue(
-            all(set(e) == {"kind", "peer", "session", "metrics"} for e in events)
+            all(set(e) == {"kind", "peers", "max_clients", "metrics"} for e in events)
         )
 
 

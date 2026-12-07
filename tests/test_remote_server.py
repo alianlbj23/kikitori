@@ -1,7 +1,8 @@
 """遠端運算的運算主機：真的 TLS 連線（127.0.0.1）＋假的 pipeline 元件（docs/specs/remote-compute.md）。
 
 涵蓋威脅模型筆記的安全測試：未配對的電腦在握手時被拒、移除配對後舊憑證失效、帶 Origin 的
-（瀏覽器）連線被拒、錯誤路徑、壞 JSON、亂序音訊、第二台電腦 busy，以及正常的一場字幕。
+（瀏覽器）連線被拒、錯誤路徑、壞 JSON、亂序音訊、超過上限的電腦 busy，以及正常的一場字幕；
+一對多（ADR 0008）：多台同時跑、共用一組模型、上限、彙總負荷、別台在用時不能換模型。
 """
 
 import json
@@ -25,6 +26,7 @@ from kikitori.engine.testing import _speech_track, fake_services
 from kikitori.hardware.nvidia import GpuUsage
 from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline import Pipeline
+from kikitori.pipeline.metrics import PipelineMetrics
 from kikitori.remote import protocol as rp
 from kikitori.remote import server as server_module
 from kikitori.remote.identity import Identity, load_or_create_identity
@@ -157,6 +159,39 @@ class FakeManager:
         self.progress[model] = progress
 
 
+class CountingComponents:
+    """包裝假的 `SharedComponentBuilder`：記下載入與每場建立的次數，可以讓載入停住。"""
+
+    def __init__(self) -> None:
+        self.inner = fake_services().shared_components
+        self.loads = 0
+        self.builds = 0
+        self.shared: list[Any] = []
+        self.gate: threading.Event | None = None
+        """設定時載入停在這裡，直到它被 set（模擬載入模型數秒）。"""
+        self.loading = threading.Event()
+        self.on_build: Any = None
+        self.fail_load: Exception | None = None
+
+    def load_shared(self, settings: Settings, mode: Any, **kwargs: Any) -> Any:
+        self.loads += 1
+        self.loading.set()
+        if self.gate is not None:
+            self.gate.wait(WAIT)
+        if self.fail_load is not None:
+            raise self.fail_load
+        shared = self.inner.load_shared(settings, mode, **kwargs)
+        self.shared.append(shared)
+        return shared
+
+    def build_session(self, shared: Any, settings: Settings, mode: Any) -> Any:
+        self.builds += 1
+        components = self.inner.build_session(shared, settings, mode)
+        if self.on_build is not None:
+            self.on_build(components)
+        return components
+
+
 class RemoteServerCase(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -170,17 +205,21 @@ class RemoteServerCase(unittest.TestCase):
         self.stranger = load_or_create_identity(root / "x")
         self.trust = TrustStore(root / "b" / "trusted.json")
         self.trust.add(self.client_id.cert_path.read_bytes(), "A")
-        # 另一台也配對過的電腦（測一對一 busy）：信任錨在伺服器啟動時載入，要先加
+        # 另一台也配對過的電腦（測一對多與上限）：信任錨在伺服器啟動時載入，要先加
         self.other = load_or_create_identity(root / "c")
         self.trust.add(self.other.cert_path.read_bytes(), "C")
+        self.third = load_or_create_identity(root / "d")
+        self.trust.add(self.third.cert_path.read_bytes(), "D")
+        self.settings = Settings()
+        self.components = CountingComponents()
         self.gate = Gate()
         self.capacity = FakeCapacity({"base", "small"})
         self.manager = FakeManager()
         self.server = RemoteServer(
             identity=self.server_id,
             trust=self.trust,
-            settings=Settings,
-            build_components=fake_services().build_components,
+            settings=lambda: self.settings,
+            components=self.components,
             acquire_gpu=self.gate.acquire,
             release_gpu=self.gate.release,
             host="127.0.0.1",
@@ -216,6 +255,21 @@ class RemoteServerCase(unittest.TestCase):
     def hello(self, ws: ClientConnection) -> dict[str, Any]:
         ws.send(rp.client_hello("0.3.1"))
         return rp.parse_server(ws.recv(timeout=WAIT))
+
+    def peer_spkis(self) -> list[bytes]:
+        return [peer.spki for peer in self.server.peers()]
+
+    def wait_peer_spkis(self, expected: list[bytes]) -> list[bytes]:
+        # 被斷開的連線要等它的處理執行緒收尾才離開清單，A 端先看到斷線是常態
+        for _ in range(200):
+            spkis = self.peer_spkis()
+            if spkis == expected:
+                return spkis
+            threading.Event().wait(0.05)
+        return self.peer_spkis()
+
+    def limit(self, max_clients: int) -> None:
+        self.settings = Settings().merged({"compute": {"max_clients": max_clients}})
 
 
 class HandshakeTest(RemoteServerCase):
@@ -268,12 +322,12 @@ class HandshakeTest(RemoteServerCase):
     def test_disconnect_kicks_the_current_computer(self) -> None:
         with self.connect() as ws:
             self.hello(ws)
-            self.assertEqual(self.server.owner_spki(), self.client_id.spki)
+            self.assertEqual(self.peer_spkis(), [self.client_id.spki])
             self.assertTrue(self.server.disconnect())
             with self.assertRaises(ConnectionClosed):
                 ws.recv(timeout=WAIT)
         self.assertTrue(self.wait_gpu_released())
-        self.assertIsNone(self.server.owner_spki())
+        self.assertEqual(self.peer_spkis(), [])
         self.assertFalse(self.server.disconnect(self.other.spki))
 
     def test_no_session_tickets_are_sent(self) -> None:
@@ -320,8 +374,24 @@ class HandshakeTest(RemoteServerCase):
                 with self.assertRaises(ConnectionClosed):
                     ws.recv(timeout=WAIT)
 
-    def test_a_second_computer_is_told_busy(self) -> None:
-        # compute-capacity 三：B 先握手（看 hello 的 intent）才決定佔不佔 GPU，busy 在 hello 之後
+    def test_a_second_computer_is_welcome_too(self) -> None:
+        # 一對多：上限內的第二台電腦照常連上，兩台都佔名額，GPU 使用權只取得一次
+        with self.connect() as first:
+            self.hello(first)
+            with self.connect(self.other) as second:
+                reply = self.hello(second)
+                self.assertEqual(
+                    self.peer_spkis(), [self.client_id.spki, self.other.spki]
+                )
+            # 第一台不受影響
+            first.send(json.dumps({"type": "ping", "nonce": 7}))
+            self.assertEqual(rp.parse_server(first.recv(timeout=WAIT))["type"], "pong")
+        self.assertEqual(reply["type"], "welcome")
+        self.assertTrue(self.wait_gpu_released())
+
+    def test_a_computer_beyond_the_limit_is_told_busy(self) -> None:
+        # compute-capacity 三：B 先握手（看 hello 的 intent）才決定佔不佔名額，busy 在 hello 之後
+        self.limit(1)
         with self.connect() as first:
             self.hello(first)
             with self.connect(self.other) as second:
@@ -330,6 +400,16 @@ class HandshakeTest(RemoteServerCase):
             first.send(json.dumps({"type": "ping", "nonce": 7}))
             self.assertEqual(rp.parse_server(first.recv(timeout=WAIT))["type"], "pong")
         self.assertEqual(reply["type"], "busy")
+        self.assertEqual(reply["reason"], server_module.FULL_REASON)
+
+    def test_this_computers_own_subtitles_make_everyone_busy(self) -> None:
+        # GPU 使用權仍是「本機」對「遠端」二選一
+        self.assertTrue(self.gate.acquire())
+        with self.connect() as ws:
+            reply = self.hello(ws)
+        self.assertEqual(reply["type"], "busy")
+        self.assertEqual(reply["reason"], server_module.BUSY_REASON)
+        self.assertEqual(self.peer_spkis(), [])
 
     def test_the_same_computer_reconnecting_replaces_its_old_connection(self) -> None:
         # Wi-Fi 斷線通常沒有 FIN／RST：B 還沒發現舊連線斷了，A 就重連；不能回 busy
@@ -408,13 +488,7 @@ class SessionTest(RemoteServerCase):
     def test_stop_while_loading_answers_idle_at_once(self) -> None:
         # 審查第 7 點：B 還在載入模型時 A 按停止，B 要回 idle（否則 A 每次白等 2 秒）
         release = threading.Event()
-        real = fake_services().build_components
-
-        def slow(*args: Any, **kwargs: Any) -> Any:
-            release.wait(WAIT)
-            return real(*args, **kwargs)
-
-        self.server._build_components = slow
+        self.components.gate = release
         self.addCleanup(release.set)
         with self.connect() as ws:
             self.hello(ws)
@@ -518,14 +592,10 @@ class SessionTest(RemoteServerCase):
         self.assertIsNone(data["gpu"])
 
     def test_metrics_carry_the_gpu_usage_when_b_uses_cuda(self) -> None:
-        real = fake_services().build_components
-
-        def on_cuda(*args: Any, **kwargs: Any) -> Any:
-            components = real(*args, **kwargs)
+        def on_cuda(components: Any) -> None:
             components.final_transcriber.device = "cuda"
-            return components
 
-        self.server._build_components = on_cuda
+        self.components.on_build = on_cuda
         usage = GpuUsage("NVIDIA GeForce GTX 1080 Ti", 6144, 11264, 37)
         with (
             mock.patch.object(events, "find_nvidia_smi", return_value=Path("smi")),
@@ -616,8 +686,7 @@ class ProbeTest(RemoteServerCase):
         self.assertEqual(code, 1000)
         # 沒有佔 GPU、沒有變成「正在使用這台的電腦」
         self.assertFalse(self.gate.held)
-        self.assertIsNone(self.server.owner_spki())
-        self.assertIsNone(self.server.peer_state())
+        self.assertEqual(self.server.peers(), [])
 
     def test_probe_is_answered_while_another_computer_runs_a_session(self) -> None:
         with self.connect() as first:
@@ -627,7 +696,7 @@ class ProbeTest(RemoteServerCase):
             welcome, _ = self.probe(self.other)
             self.assertEqual(welcome["host"], HOST_INFO)
             # 正在用的那台不受影響：GPU 仍是它的，連線照常
-            self.assertEqual(self.server.owner_spki(), self.client_id.spki)
+            self.assertEqual(self.peer_spkis(), [self.client_id.spki])
             first.send(json.dumps({"type": "ping", "nonce": 3}))
             while rp.parse_server(first.recv(timeout=WAIT))["type"] != "pong":
                 pass
@@ -719,7 +788,7 @@ class SetModelsTest(ManageCase):
         )
         # 管理不佔 GPU
         self.assertFalse(self.gate.held)
-        self.assertIsNone(self.server.owner_spki())
+        self.assertEqual(self.server.peers(), [])
 
     def test_a_model_that_may_overload_this_computer_is_still_applied(self) -> None:
         # 使用者補充：超出負荷由 A 的介面警告，執意要選時 B 不能拒絕（fit 不是 B 的檢查項目）
@@ -973,8 +1042,12 @@ class OwnModelsTest(RemoteServerCase):
 class ServingInfoTest(RemoteServerCase):
     """compute-capacity 八：B 的畫面顯示「正在替誰處理・幾句・負荷」，不含字幕內容。"""
 
+    def session_info(self) -> dict[str, Any] | None:
+        peers = self.server.peers()
+        return peers[0].session if peers else None
+
     def test_session_info_counts_the_final_subtitles(self) -> None:
-        self.assertIsNone(self.server.session_info())
+        self.assertIsNone(self.session_info())
         audio = _speech_track()
         infos: list[dict[str, Any] | None] = []
         finals = 0
@@ -994,7 +1067,7 @@ class ServingInfoTest(RemoteServerCase):
                     and (m["data"]["original"] or m["data"]["translation"])
                 ):
                     finals += 1
-                    infos.append(self.server.session_info())
+                    infos.append(self.session_info())
                 if m["type"] == "status" and m["state"] in ("idle", "error"):
                     break
         self.assertGreater(finals, 0)
@@ -1005,7 +1078,7 @@ class ServingInfoTest(RemoteServerCase):
         self.assertIsInstance(last["started_at_ms"], int)
         self.assertEqual(set(last), {"started_at_ms", "sentences", "mode"})
         self.assertTrue(self.wait_gpu_released())
-        self.assertIsNone(self.server.session_info())
+        self.assertIsNone(self.session_info())
 
     def test_current_load_while_running(self) -> None:
         self.assertIsNone(self.server.current_load())
@@ -1025,6 +1098,361 @@ class ServingInfoTest(RemoteServerCase):
         self.assertIsNone(load["gpu"])  # 假元件不是 CUDA
         self.assertTrue(self.wait_gpu_released())
         self.assertIsNone(self.server.current_load())
+
+
+class _Recorder:
+    """收下 `Link.send` 的假連線（直接測 `_Session` 的送出）。"""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send(self, text: str) -> None:
+        self.sent.append(text)
+
+
+class _RunningPipeline:
+    """只有 `state` 與 `metrics()` 的假 pipeline（測整台負荷的彙總）。"""
+
+    state = "running"
+
+    def __init__(self, metrics: PipelineMetrics) -> None:
+        self._metrics = metrics
+
+    def metrics(self) -> PipelineMetrics:
+        return self._metrics
+
+
+class SessionHelpers(RemoteServerCase):
+    """開始／停止一場的小工具（沒有測試；給一對多的測試類別共用）。"""
+
+    def start(self, who: Identity, mode: str = "media") -> ClientConnection:
+        """連上、開始一場，等到 running；回傳連線（呼叫端負責關閉）。"""
+        ws = self.connect(who)
+        self.addCleanup(ws.close)
+        self.hello(ws)
+        ws.send(rp.client_session_start(mode, Settings()))  # type: ignore[arg-type]
+        self.wait_state(ws, "running")
+        return ws
+
+    def wait_state(self, ws: ClientConnection, state: str) -> dict[str, Any]:
+        while True:
+            m = rp.parse_server(ws.recv(timeout=WAIT))
+            if m["type"] == "status":
+                self.assertNotEqual(m["state"], "error", m)
+                if m["state"] == state:
+                    return m
+
+    def stop(self, ws: ClientConnection) -> None:
+        ws.send(json.dumps({"type": "session.stop"}))
+        self.wait_state(ws, "idle")
+
+    def feed(self, ws: ClientConnection, audio: np.ndarray) -> None:
+        chunk = 1600
+        for seq, start in enumerate(range(0, len(audio), chunk)):
+            ws.send(rp.encode_audio(seq, start, audio[start : start + chunk]))
+        ws.send(rp.client_end_audio())
+
+    def finals_until_idle(self, ws: ClientConnection) -> list[dict[str, Any]]:
+        finals: list[dict[str, Any]] = []
+        while True:
+            m = rp.parse_server(ws.recv(timeout=WAIT))
+            if (
+                m["type"] == "event"
+                and m["name"] == "subtitle"
+                and m["data"]["is_final"]
+                and m["data"]["original"]
+            ):
+                finals.append(m["data"])
+            if m["type"] == "status" and m["state"] in ("idle", "error"):
+                self.assertEqual(m["state"], "idle", m)
+                return finals
+
+
+class ManyComputersTest(SessionHelpers):
+    """docs/specs/remote-compute.md「一對多」：多台電腦同時用一台運算主機（ADR 0008）。"""
+
+    def test_two_computers_run_at_once_on_one_set_of_models(self) -> None:
+        audio = _speech_track()
+        first = self.start(self.client_id)
+        second = self.start(self.other)
+        self.feed(first, audio)
+        self.feed(second, audio)
+        self.assertTrue(self.finals_until_idle(first))
+        self.assertTrue(self.finals_until_idle(second))
+        # 模型只載入一次；兩場各自從它建自己的元件（真實實作是 with_options）
+        self.assertEqual(self.components.loads, 1)
+        self.assertEqual(self.components.builds, 2)
+        first.close()
+        second.close()
+        self.assertTrue(self.wait_gpu_released())
+
+    def test_the_models_and_gpu_are_released_after_the_last_computer(self) -> None:
+        first = self.start(self.client_id)
+        second = self.start(self.other)
+        shared = self.components.shared[0]
+        self.stop(first)
+        first.close()
+        # 中間一台離開不影響另一台：模型與 GPU 使用權都還在
+        second.send(json.dumps({"type": "ping", "nonce": 9}))
+        while rp.parse_server(second.recv(timeout=WAIT))["type"] != "pong":
+            pass
+        self.assertEqual(shared.closed, 0)
+        self.assertTrue(self.gate.held)
+        self.assertEqual(self.server.session_models(), shared.models)
+        self.stop(second)
+        second.close()
+        self.assertTrue(self.wait_gpu_released())
+        self.assertEqual(shared.closed, 1)
+        self.assertEqual(self.server.session_models(), ())
+
+    def test_a_computer_beyond_the_limit_is_busy_and_waiting_sessions_count(
+        self,
+    ) -> None:
+        self.limit(2)
+        first = self.start(self.client_id)
+        # 第二台斷線（沒有 FIN）：它的 session 保留等續接，仍佔名額
+        second = self.start(self.other)
+        sock = second.socket
+        sock.shutdown(2)
+        for _ in range(200):
+            states = {p.spki: p.state for p in self.server.peers()}
+            if states.get(self.other.spki) == "waiting_resume":
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual(states.get(self.other.spki), "waiting_resume")
+        with self.connect(self.third) as third:
+            reply = self.hello(third)
+        self.assertEqual(reply["type"], "busy")
+        self.assertEqual(reply["reason"], server_module.FULL_REASON)
+        self.stop(first)
+
+    def test_a_second_session_waits_for_the_same_load(self) -> None:
+        release = threading.Event()
+        self.components.gate = release
+        self.addCleanup(release.set)
+        first = self.connect(self.client_id)
+        self.addCleanup(first.close)
+        self.hello(first)
+        first.send(rp.client_session_start("media", Settings()))
+        self.assertTrue(self.components.loading.wait(WAIT))
+        second = self.connect(self.other)
+        self.addCleanup(second.close)
+        self.hello(second)
+        second.send(rp.client_session_start("media", Settings()))
+        threading.Event().wait(0.3)  # 讓第二場也進入等待
+        # 第一台在載入中停止：第二台還在等，載入照常完成、交給它
+        first.send(json.dumps({"type": "session.stop"}))
+        self.wait_state(first, "idle")
+        release.set()
+        self.wait_state(second, "running")
+        self.assertEqual(self.components.loads, 1)
+        self.assertEqual(self.components.builds, 1)
+        self.stop(second)
+
+    def test_the_gpu_stays_taken_until_an_abandoned_load_is_closed(self) -> None:
+        # 載入中唯一的一場停止、連線也斷了：載入本身不能中斷，模型還在顯示卡上載入，
+        # 這時歸還 GPU 使用權會讓這台自己的字幕同時載入另一份（審查：_release_if_idle）
+        release = threading.Event()
+        self.components.gate = release
+        self.addCleanup(release.set)
+        ws = self.connect(self.client_id)
+        self.addCleanup(ws.close)
+        self.hello(ws)
+        ws.send(rp.client_session_start("media", Settings()))
+        self.assertTrue(self.components.loading.wait(WAIT))
+        ws.send(json.dumps({"type": "session.stop"}))
+        self.wait_state(ws, "idle")
+        ws.close()
+        threading.Event().wait(0.5)
+        self.assertTrue(self.gate.held)
+        release.set()
+        self.assertTrue(self.wait_gpu_released())
+        self.assertEqual(self.components.shared[0].closed, 1)
+
+    def test_a_new_session_after_one_ended_by_itself_releases_the_old_one(
+        self,
+    ) -> None:
+        # 上一場自己結束（音訊送完、pipeline 回 idle）後同一條連線再開一場：舊的那場的元件與
+        # 共用模型的名額要先放掉，否則最後一台離開時模型也不會關閉
+        audio = _speech_track()
+        ws = self.start(self.client_id)
+        self.feed(ws, audio)
+        self.finals_until_idle(ws)
+        shared = self.components.shared[0]
+        ws.send(rp.client_session_start("media", Settings()))  # type: ignore[arg-type]
+        self.wait_state(ws, "running")
+        self.stop(ws)
+        ws.close()
+        self.assertTrue(self.wait_gpu_released())
+        self.assertEqual(shared.closed, 1)
+
+    def test_a_failed_load_reaches_every_waiting_session(self) -> None:
+        release = threading.Event()
+        self.components.gate = release
+        self.components.fail_load = RuntimeError("out of memory")
+        self.addCleanup(release.set)
+        sockets = []
+        for who in (self.client_id, self.other):
+            ws = self.connect(who)
+            self.addCleanup(ws.close)
+            self.hello(ws)
+            ws.send(rp.client_session_start("media", Settings()))
+            sockets.append(ws)
+        self.assertTrue(self.components.loading.wait(WAIT))
+        threading.Event().wait(0.3)
+        with self.assertLogs("kikitori.remote.server", "ERROR"):
+            release.set()
+            errors = []
+            for ws in sockets:
+                while True:
+                    m = rp.parse_server(ws.recv(timeout=WAIT))
+                    if m["type"] == "status" and m["state"] == "error":
+                        errors.append((m["code"], m["detail"]))
+                        break
+        self.assertEqual(len(set(errors)), 1)
+        self.assertEqual(errors[0][0], "load_error")
+        self.assertEqual(self.components.loads, 1)
+        # 下一場重新載入
+        self.components.fail_load = None
+        for ws in sockets:
+            ws.close()
+        self.assertTrue(self.wait_gpu_released())
+        again = self.start(self.client_id)
+        self.assertEqual(self.components.loads, 2)
+        self.stop(again)
+
+    def test_welcome_counts_the_computers(self) -> None:
+        first = self.connect(self.client_id)
+        self.addCleanup(first.close)
+        self.assertEqual(
+            self.hello(first)["serving"], {"computers": 1, "others": 0, "max": 4}
+        )
+        second = self.connect(self.other)
+        self.addCleanup(second.close)
+        self.assertEqual(
+            self.hello(second)["serving"], {"computers": 2, "others": 1, "max": 4}
+        )
+        # probe 不佔名額：問的那台不在裡面，others 就是全部
+        with self.connect(self.third) as probe:
+            probe.send(rp.client_hello("0.3.1", "probe"))
+            welcome = rp.parse_server(probe.recv(timeout=WAIT))
+        self.assertEqual(welcome["serving"], {"computers": 2, "others": 2, "max": 4})
+        # 正在用的那台 probe：自己不算在 others
+        with self.connect(self.client_id) as probe:
+            probe.send(rp.client_hello("0.3.1", "probe"))
+            welcome = rp.parse_server(probe.recv(timeout=WAIT))
+        self.assertEqual(welcome["serving"], {"computers": 2, "others": 1, "max": 4})
+        self.assertEqual(len(self.server.peers()), 2)
+
+    def test_disconnecting_one_computer_leaves_the_others(self) -> None:
+        first = self.start(self.client_id)
+        second = self.start(self.other)
+        self.assertTrue(self.server.disconnect(self.client_id.spki))
+        with self.assertRaises(ConnectionClosed):
+            while True:
+                first.recv(timeout=WAIT)
+        second.send(json.dumps({"type": "ping", "nonce": 5}))
+        while rp.parse_server(second.recv(timeout=WAIT))["type"] != "pong":
+            pass
+        self.assertEqual(self.wait_peer_spkis([self.other.spki]), [self.other.spki])
+        self.assertTrue(self.gate.held)
+        self.assertFalse(self.server.disconnect(self.client_id.spki))
+        # 不指定：全部斷開
+        self.assertTrue(self.server.disconnect())
+        self.assertTrue(self.wait_gpu_released())
+
+    def test_overlapping_sessions_do_not_record_speed(self) -> None:
+        saved: list[int] = []
+
+        class Recorder:
+            def observe(self, metrics: Any) -> None:
+                pass
+
+            def save(self) -> None:
+                saved.append(1)
+
+        self.server._speed = SpeedStore(Path(self._testMethodName) / "speed.json")
+        with mock.patch.object(
+            server_module, "speed_recorder_for", lambda *a: Recorder()
+        ):
+            first = self.start(self.client_id)
+            second = self.start(self.other)
+            self.stop(first)
+            self.stop(second)
+            first.close()
+            second.close()
+            self.assertTrue(self.wait_gpu_released())
+            self.assertEqual(saved, [])
+            # 自己一台跑的那場照常記
+            alone = self.start(self.client_id)
+            self.stop(alone)
+            alone.close()
+            self.assertTrue(self.wait_gpu_released())
+        self.assertEqual(saved, [1])
+
+    def test_metrics_carry_the_whole_hosts_final_busy(self) -> None:
+        a = server_module._Session(1, "media", b"a")
+        b = server_module._Session(2, "media", b"b")
+        out = _Recorder()
+        a.attach(out)  # type: ignore[arg-type]
+        with self.server._lock:
+            self.server._sessions = {b"a": a, b"b": b}
+        b.final_busy = 0.5
+        self.server._send_metrics(a, "metrics", {"final_busy": 0.3, "backlog": 2})
+        sent = json.loads(out.sent[-1])["data"]
+        self.assertEqual(sent["final_busy"], 0.8)
+        self.assertEqual(sent["backlog"], 2)  # backlog 維持自己的
+        self.assertEqual(a.final_busy, 0.3)
+        # 加總上限 1；已結束的場次不算
+        b.final_busy = 0.9
+        self.server._send_metrics(a, "metrics", {"final_busy": 0.3, "backlog": 0})
+        self.assertEqual(json.loads(out.sent[-1])["data"]["final_busy"], 1.0)
+        b.ended.set()
+        self.server._send_metrics(a, "metrics", {"final_busy": 0.3, "backlog": 0})
+        self.assertEqual(json.loads(out.sent[-1])["data"]["final_busy"], 0.3)
+        self.server._send_metrics(a, "metrics", {"final_busy": None, "backlog": 0})
+        self.assertIsNone(json.loads(out.sent[-1])["data"]["final_busy"])
+        with self.server._lock:
+            self.server._sessions = {}
+
+    def test_current_load_sums_busy_and_takes_the_worst_rtf_and_backlog(self) -> None:
+        a = server_module._Session(1, "media", b"a")
+        b = server_module._Session(2, "media", b"b")
+        a.pipeline = _RunningPipeline(  # type: ignore[assignment]
+            PipelineMetrics(-20.0, 1, None, final_busy=0.4, rtf=0.2)
+        )
+        b.pipeline = _RunningPipeline(  # type: ignore[assignment]
+            PipelineMetrics(-20.0, 3, None, final_busy=0.3, rtf=0.5)
+        )
+        b.gpu = {"name": "GPU", "vram_used_mb": 1, "vram_total_mb": 2, "util_pct": 3}
+        with self.server._lock:
+            self.server._sessions = {b"a": a, b"b": b}
+        load = self.server.current_load()
+        with self.server._lock:
+            self.server._sessions = {}
+        self.assertEqual(
+            load, {"final_busy": 0.7, "rtf": 0.5, "backlog": 3, "gpu": b.gpu}
+        )
+
+
+class SetModelsWhileServingTest(ManageCase, SessionHelpers):
+    """「一對多」第 3 點：別台在用時不能換模型；只有自己在用時可以。"""
+
+    def test_refused_while_another_computer_uses_the_models(self) -> None:
+        first = self.start(self.client_id)
+        replies, _ = self.manage(
+            rp.client_set_models({"final_model": "base"}, {}), self.other
+        )
+        self.assertEqual(
+            [(r["type"], r.get("code"), r.get("detail")) for r in replies],
+            [("host.error", "settings_error", server_module.OTHERS_USING_DETAIL)],
+        )
+        self.assertEqual(self.manager.calls, [])
+        # 正在用的那台自己可以換（下一場生效）
+        replies, _ = self.manage(rp.client_set_models({"final_model": "base"}, {}))
+        self.assertEqual(replies[0]["type"], "host.updated")
+        self.assertEqual(self.manager.calls, [("A", {"final_model": "base"}, {})])
+        self.stop(first)
 
 
 class SourceAddressTest(unittest.TestCase):

@@ -24,7 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from common import DATA_DIR, EVAL_SETS, SEED, set_path, write_json
+from common import ASR_SET, DATA_DIR, EVAL_SETS, SEED, set_path, write_json
 
 RAW_DIR = DATA_DIR / "raw"
 TIMEOUT = 60.0
@@ -395,6 +395,66 @@ def prepare_all() -> None:
         manifest.update(step())
     write_json(DATA_DIR / "manifest.json", manifest)
     print(json.dumps(manifest, ensure_ascii=False, indent=1))
+
+
+ASR_RESULTS = (
+    Path(__file__).resolve().parent.parent
+    / "vtuber_eval"
+    / "results"
+    / "large-v3_cuda_float16_final_full.jsonl"
+)
+MAX_ASR_TEXT = 500
+
+
+def prepare_asr_set() -> dict[str, Any]:
+    """用 kikitori 自己的辨識輸出建立沒有參考譯文的資料集（`zh_asr`）。
+
+    來源是 `experiments/vtuber_eval` 的結果：YODAS（YouTube 口語）乾淨條件、large-v3
+    完整路徑（beam 5）的辨識文字，只留當時通過 app 過濾規則的片段——也就是使用者實際會
+    看到、會被送去翻譯的字幕。文件是影片；片段是抽樣來的，同一支影片的片段依時間排序但
+    不一定相鄰，所以「前文」比真實直播鬆散。
+
+    Raises:
+        FileNotFoundError: 還沒跑過 vtuber_eval 的 large-v3 完整路徑評測。
+        TypeError: 結果檔的某一行不是 JSON 物件。
+        ValueError: 欄位不是預期的型別，或文字過長。
+    """
+    if not ASR_RESULTS.exists():
+        raise FileNotFoundError(
+            f"找不到 {ASR_RESULTS}；先在 experiments/vtuber_eval 的選單跑 large-v3 完整路徑"
+        )
+    segments = []
+    with ASR_RESULTS.open(encoding="utf-8") as lines:
+        for number, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise TypeError(f"{ASR_RESULTS.name} 第 {number} 行不是物件")
+            if row.get("set") != "yodas" or row.get("condition") != "clean":
+                continue
+            text, block, source = row.get("text"), row.get("block"), row.get("id")
+            if not all(isinstance(v, str) for v in (text, block, source)):
+                raise ValueError(f"{ASR_RESULTS.name} 第 {number} 行的欄位型別不對")
+            text = text.strip()
+            if row.get("rejected_at_run") is not None or not text:
+                continue
+            if len(text) > MAX_ASR_TEXT:
+                raise ValueError(f"{ASR_RESULTS.name} 第 {number} 行的文字過長")
+            segments.append({"id": source, "doc": block, "src": text, "ref": None})
+    # id 是「影片-序號-起-迄」，同一支影片內照字串排序就是時間順序。
+    segments.sort(key=lambda s: (s["doc"], s["id"]))
+    write_json(
+        set_path(ASR_SET),
+        {
+            "source": {"name": "experiments/vtuber_eval large-v3 final（YODAS clean）"},
+            "note": "kikitori 的辨識輸出，沒有參考譯文，只能用無參考（QE）指標",
+            "segments": segments,
+        },
+    )
+    return {
+        ASR_SET: {"segments": len(segments), "docs": len({s["doc"] for s in segments})}
+    }
 
 
 def missing_sets() -> list[str]:

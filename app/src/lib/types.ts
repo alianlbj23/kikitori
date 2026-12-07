@@ -276,7 +276,15 @@ export interface DeviceInfo {
   id: string;
   name: string;
   kind: "loopback" | "microphone";
+  /** The system default (what `device_id: null` opens). */
   is_default: boolean;
+  /**
+   * A Bluetooth headset's hands-free (HFP/HSP) endpoint or its microphone: opening it turns the
+   * whole headset into call quality (docs/specs/capture.md 「藍牙耳機與免持端點」).
+   */
+  hands_free: boolean;
+  /** For a hands-free endpoint: the same headset's stereo endpoint (its `id`), to suggest by name; null when there is none. */
+  stereo_device_id: string | null;
 }
 
 /** `hardware.gpus[]` (docs/specs/hardware.md `GpuInfo`). Memory is in MiB. */

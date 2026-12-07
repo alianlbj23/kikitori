@@ -63,12 +63,15 @@
         "port": 47100,
         "server_enabled": false,
         "listen_host": "",
-        "listen_port": 47100
+        "listen_port": 47100,
+        "max_clients": 4
       },
       "shortcuts": {
         "enabled": true
       },
-      "subtitle": {},
+      "subtitle": {
+        "original_scale_percent": 72
+      },
       "ui": {}
     },
     "path": "C:/fake/settings.json",
@@ -428,6 +431,30 @@
           "approx_vram_gb": 6.6
         },
         {
+          "name": "gemma4:e4b-it-q4_K_M",
+          "label": "Gemma 4 E4B",
+          "installed": false,
+          "known": true,
+          "recommended_for": [],
+          "license": "Apache-2.0",
+          "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+          "commercial_use": true,
+          "excluded_regions": [],
+          "approx_vram_gb": 6.6
+        },
+        {
+          "name": "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M",
+          "label": "Hy-MT3 7B",
+          "installed": false,
+          "known": true,
+          "recommended_for": [],
+          "license": "Apache-2.0",
+          "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+          "commercial_use": true,
+          "excluded_regions": [],
+          "approx_vram_gb": 5.15
+        },
+        {
           "name": "hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS",
           "label": "Sakura-GalTransl 7B v3",
           "installed": false,
@@ -486,6 +513,24 @@
           "label": "Qwen3.5 9B",
           "license": "Apache-2.0",
           "license_url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE",
+          "commercial_use": true,
+          "excluded_regions": [],
+          "installed": false
+        },
+        {
+          "model": "gemma4:e4b-it-q4_K_M",
+          "label": "Gemma 4 E4B",
+          "license": "Apache-2.0",
+          "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+          "commercial_use": true,
+          "excluded_regions": [],
+          "installed": false
+        },
+        {
+          "model": "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M",
+          "label": "Hy-MT3 7B",
+          "license": "Apache-2.0",
+          "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
           "commercial_use": true,
           "excluded_regions": [],
           "installed": false
@@ -668,12 +713,15 @@
         "port": 47100,
         "server_enabled": false,
         "listen_host": "",
-        "listen_port": 47100
+        "listen_port": 47100,
+        "max_clients": 4
       },
       "shortcuts": {
         "enabled": true
       },
-      "subtitle": {},
+      "subtitle": {
+        "original_scale_percent": 72
+      },
       "ui": {}
     },
     "path": "C:/fake/settings.json",
@@ -1223,12 +1271,15 @@
         "port": 47100,
         "server_enabled": false,
         "listen_host": "",
-        "listen_port": 47100
+        "listen_port": 47100,
+        "max_clients": 4
       },
       "shortcuts": {
         "enabled": true
       },
-      "subtitle": {},
+      "subtitle": {
+        "original_scale_percent": 72
+      },
       "ui": {}
     },
     "differs": true,
@@ -1425,12 +1476,15 @@
         "port": 47100,
         "server_enabled": false,
         "listen_host": "",
-        "listen_port": 47100
+        "listen_port": 47100,
+        "max_clients": 4
       },
       "shortcuts": {
         "enabled": true
       },
-      "subtitle": {},
+      "subtitle": {
+        "original_scale_percent": 72
+      },
       "ui": {}
     },
     "differs": true,
@@ -1656,12 +1710,15 @@
         "port": 47100,
         "server_enabled": false,
         "listen_host": "",
-        "listen_port": 47100
+        "listen_port": 47100,
+        "max_clients": 4
       },
       "shortcuts": {
         "enabled": true
       },
-      "subtitle": {},
+      "subtitle": {
+        "original_scale_percent": 72
+      },
       "ui": {}
     },
     "path": "C:/fake/settings.json",

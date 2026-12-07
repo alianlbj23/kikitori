@@ -349,14 +349,26 @@ pub struct ServingMetrics {
     pub gpu: Option<GpuUsage>,
 }
 
+/// One computer in `serving.peers`: who it is and its own session here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServingPeer {
+    pub name: String,
+    pub fingerprint: String,
+    pub state: RemotePeerState,
+    #[serde(default)]
+    pub session: Option<ServingSession>,
+}
+
 /// `kind: "serving"` (B): once a second while serving, every 5 s while nobody
-/// is connected.
+/// is connected. A compute host serves several computers at once
+/// (remote-compute.md "一對多"): one entry per computer, and the load of the
+/// whole host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ServingPayload {
     #[serde(default)]
-    pub peer: Option<RemotePeer>,
-    #[serde(default)]
-    pub session: Option<ServingSession>,
+    pub peers: Vec<ServingPeer>,
+    /// `compute.max_clients`: how many computers this host lets in at once.
+    pub max_clients: u8,
     #[serde(default)]
     pub metrics: Option<ServingMetrics>,
 }
@@ -398,7 +410,7 @@ pub struct RemotePairing {
     pub code: Option<String>,
 }
 
-/// `server.peer.state`.
+/// `server.peers[*].state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemotePeerState {
@@ -407,7 +419,7 @@ pub enum RemotePeerState {
     WaitingResume,
 }
 
-/// The computer currently using this compute host.
+/// A computer currently using this compute host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemotePeer {
     pub name: String,
@@ -419,14 +431,18 @@ pub struct RemotePeer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteServer {
     pub listening: bool,
+    /// Every computer using this compute host (connected or waiting to resume).
     #[serde(default)]
-    pub peer: Option<RemotePeer>,
+    pub peers: Vec<RemotePeer>,
     #[serde(default)]
     pub error: Option<String>,
 }
 
 /// Computer names (the contract's `TrustedEntry.name` limit).
 const MAX_PEER_NAME_CHARS: usize = 64;
+/// `compute.max_clients` is 1–8, so no compute host serves more computers.
+const MAX_SERVING_PEERS: usize = 8;
+const MAX_CLIENTS_RANGE: std::ops::RangeInclusive<u8> = 1..=8;
 /// Year 2286 in Unix milliseconds: later is a broken clock (and it stays far
 /// below 2^53, so JavaScript reads it exactly).
 const MAX_EPOCH_MS: u64 = 10_000_000_000_000;
@@ -672,8 +688,11 @@ fn validate_remote(p: &RemotePayload) -> Result<(), ParseError> {
             }
         }
         RemotePayload::Server(server) => {
-            if let Some(peer) = &server.peer {
-                check_peer(peer)?;
+            if server.peers.len() > MAX_SERVING_PEERS {
+                return Err(shape("remote.peers lists too many computers"));
+            }
+            for peer in &server.peers {
+                check_peer(&peer.name, &peer.fingerprint)?;
             }
             if let Some(error) = &server.error {
                 check_len("remote.error", error, MAX_TEXT_CHARS)?;
@@ -693,17 +712,23 @@ fn validate_remote(p: &RemotePayload) -> Result<(), ParseError> {
             check_translation_model("remote.translation.final", &changed.translation.r#final)?;
         }
         RemotePayload::Serving(serving) => {
-            if let Some(peer) = &serving.peer {
-                check_peer(peer)?;
+            if serving.peers.len() > MAX_SERVING_PEERS {
+                return Err(shape("remote.peers lists too many computers"));
             }
-            if let Some(session) = &serving.session {
-                if session.started_at_ms > MAX_EPOCH_MS {
-                    return Err(shape("remote.session.started_at_ms is out of range"));
+            if !MAX_CLIENTS_RANGE.contains(&serving.max_clients) {
+                return Err(shape("remote.max_clients is out of range"));
+            }
+            for peer in &serving.peers {
+                check_peer(&peer.name, &peer.fingerprint)?;
+                if let Some(session) = &peer.session {
+                    if session.started_at_ms > MAX_EPOCH_MS {
+                        return Err(shape("remote.session.started_at_ms is out of range"));
+                    }
+                    if session.sentences > MAX_SENTENCES {
+                        return Err(shape("remote.session.sentences is out of range"));
+                    }
+                    check_identifier("remote.session.mode", &session.mode, MAX_SESSION_MODE_CHARS)?;
                 }
-                if session.sentences > MAX_SENTENCES {
-                    return Err(shape("remote.session.sentences is out of range"));
-                }
-                check_identifier("remote.session.mode", &session.mode, MAX_SESSION_MODE_CHARS)?;
             }
             if let Some(m) = &serving.metrics
                 && (m.final_busy.is_some_and(|b| !FINAL_BUSY_RANGE.contains(&b))
@@ -719,15 +744,14 @@ fn validate_remote(p: &RemotePayload) -> Result<(), ParseError> {
     Ok(())
 }
 
-fn check_peer(peer: &RemotePeer) -> Result<(), ParseError> {
-    check_len("remote.peer.name", &peer.name, MAX_PEER_NAME_CHARS)?;
+fn check_peer(name: &str, fingerprint: &str) -> Result<(), ParseError> {
+    check_len("remote.peer.name", name, MAX_PEER_NAME_CHARS)?;
     check_non_empty_len(
         "remote.peer.fingerprint",
-        &peer.fingerprint,
+        fingerprint,
         MAX_FINGERPRINT_CHARS,
     )?;
-    if !peer
-        .fingerprint
+    if !fingerprint
         .bytes()
         .all(|b| b.is_ascii_hexdigit() || b == b' ')
     {
@@ -1501,10 +1525,10 @@ mod tests {
     }
 
     fn server_json() -> Value {
-        json!({"kind": "server", "listening": true, "error": null, "peer": {
+        json!({"kind": "server", "listening": true, "error": null, "peers": [{
             "name": "DESKTOP-A", "fingerprint": "05aa 3f39 4a53 9a23 62d9 a1e4 cd57 cba2",
             "state": "connected"
-        }})
+        }]})
     }
 
     #[test]
@@ -1561,19 +1585,19 @@ mod tests {
             panic!("expected server, got {p:?}");
         };
         assert!(server.listening);
-        assert_eq!(
-            server.peer.as_ref().unwrap().state,
-            RemotePeerState::Connected
-        );
+        assert_eq!(server.peers[0].state, RemotePeerState::Connected);
         assert_eq!(serde_json::to_value(&p).unwrap(), server_json());
 
+        // Several computers at once (remote-compute.md "一對多").
         let mut waiting = server_json();
-        waiting["peer"]["state"] = json!("waiting_resume");
+        let second =
+            json!({"name": "LAPTOP", "fingerprint": "0123 4567", "state": "waiting_resume"});
+        waiting["peers"].as_array_mut().unwrap().push(second);
         assert_eq!(
             serde_json::to_value(parse_remote(waiting.clone())).unwrap(),
             waiting
         );
-        let off = json!({"kind": "server", "listening": false, "peer": null,
+        let off = json!({"kind": "server", "listening": false, "peers": [],
                          "error": "port 47100 is in use"});
         assert_eq!(
             serde_json::to_value(parse_remote(off.clone())).unwrap(),
@@ -1629,7 +1653,8 @@ mod tests {
             ("listening", json!(null)),
             ("error", json!("e".repeat(MAX_TEXT_CHARS + 1))),
             ("error", json!(1)),
-            ("peer", json!("DESKTOP-A")),
+            ("peers", json!("DESKTOP-A")),
+            ("peers", json!(null)),
         ];
         for (field, value) in server_bad {
             let mut v = server_json();
@@ -1649,9 +1674,13 @@ mod tests {
         ];
         for (field, value) in peer_bad {
             let mut v = server_json();
-            v["peer"][field] = value;
+            v["peers"][0][field] = value;
             cases.push(v);
         }
+        let mut crowded = server_json();
+        let one = crowded["peers"][0].clone();
+        crowded["peers"] = json!(vec![one; MAX_SERVING_PEERS + 1]);
+        cases.push(crowded);
         let mut no_listening = server_json();
         no_listening.as_object_mut().unwrap().remove("listening");
         cases.push(no_listening);
@@ -1677,8 +1706,12 @@ mod tests {
 
     fn serving_json() -> Value {
         json!({"kind": "serving",
-               "peer": {"name": "DESKTOP-A", "fingerprint": "05aa 3f39", "state": "connected"},
-               "session": {"started_at_ms": 1_795_000_000_000_u64, "sentences": 42, "mode": "media"},
+               "peers": [{"name": "DESKTOP-A", "fingerprint": "05aa 3f39", "state": "connected",
+                          "session": {"started_at_ms": 1_795_000_000_000_u64, "sentences": 42,
+                                      "mode": "media"}},
+                         {"name": "LAPTOP", "fingerprint": "0123 4567", "state": "waiting_resume",
+                          "session": null}],
+               "max_clients": 4,
                "metrics": {"final_busy": 0.4, "rtf": 0.3, "backlog": 0,
                            "gpu": {"name": "GTX 1080 Ti", "vram_used_mb": 6000.0,
                                    "vram_total_mb": 11264.0, "util_pct": 40.0}}})
@@ -1697,7 +1730,7 @@ mod tests {
             done
         );
         // Nobody connected: everything but the kind is null.
-        let idle = json!({"kind": "serving", "peer": null, "session": null, "metrics": null});
+        let idle = json!({"kind": "serving", "peers": [], "max_clients": 4, "metrics": null});
         assert_eq!(
             serde_json::to_value(parse_remote(idle.clone())).unwrap(),
             idle
@@ -1738,17 +1771,25 @@ mod tests {
             (host_changed_json, "/asr/final", json!("a b")),
             (host_changed_json, "/asr/fast", json!(null)),
             (host_changed_json, "/translation/final", json!("../x")),
-            (serving_json, "/peer/fingerprint", json!("<img>")),
-            (serving_json, "/peer/state", json!("idle")),
+            (serving_json, "/peers/0/fingerprint", json!("<img>")),
+            (serving_json, "/peers/1/state", json!("idle")),
+            (serving_json, "/peers", json!(null)),
+            (serving_json, "/max_clients", json!(0)),
+            (serving_json, "/max_clients", json!(9)),
+            (serving_json, "/max_clients", json!(null)),
             (
                 serving_json,
-                "/session/started_at_ms",
+                "/peers/0/session/started_at_ms",
                 json!(MAX_EPOCH_MS + 1),
             ),
-            (serving_json, "/session/sentences", json!(MAX_SENTENCES + 1)),
-            (serving_json, "/session/sentences", json!(-1)),
-            (serving_json, "/session/mode", json!("Media")),
-            (serving_json, "/session/mode", json!("")),
+            (
+                serving_json,
+                "/peers/0/session/sentences",
+                json!(MAX_SENTENCES + 1),
+            ),
+            (serving_json, "/peers/0/session/sentences", json!(-1)),
+            (serving_json, "/peers/0/session/mode", json!("Media")),
+            (serving_json, "/peers/0/session/mode", json!("")),
             (serving_json, "/metrics/final_busy", json!(1.5)),
             (serving_json, "/metrics/rtf", json!(5000.0)),
             (serving_json, "/metrics/backlog", json!(MAX_BACKLOG + 1)),

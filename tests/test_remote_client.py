@@ -7,6 +7,7 @@
 
 import os
 import socket
+import ssl
 import tempfile
 import threading
 import time
@@ -25,6 +26,7 @@ from kikitori.remote.client import (
     RemoteClientSession,
     RemoteError,
     _check_metrics,
+    probe_host,
     probe_host_info,
     set_host_models,
 )
@@ -115,7 +117,7 @@ class RemoteClientCase(unittest.TestCase):
             identity=self.server_id,
             trust=self.trust,
             settings=Settings,
-            build_components=fake_services().build_components,
+            components=fake_services().shared_components,
             acquire_gpu=self.gate.acquire,
             release_gpu=self.gate.release,
             host="127.0.0.1",
@@ -272,6 +274,19 @@ class ConnectErrorTest(RemoteClientCase):
         self.trust.remove(self.client_id.spki)
         error = self.connect_error(self.client(Recorder()))
         self.assertEqual(error.code, "remote_not_paired")
+
+    def test_the_host_closing_before_its_certificate_is_read(self) -> None:
+        # B 拒絕我們時可能在讀它的憑證之前就關掉連線：websockets 的讀取執行緒把 socket 關了，
+        # CPython 的 SSLSocket 讀憑證時丟 AttributeError（_sslobj 已是 None）或 OSError/ValueError
+        for exc in (
+            AttributeError("'NoneType' object has no attribute 'getpeercert'"),
+            OSError("closed"),
+            ValueError("closed"),
+        ):
+            with self.subTest(exc=type(exc).__name__):
+                with mock.patch.object(ssl.SSLSocket, "getpeercert", side_effect=exc):
+                    error = self.connect_error(self.client(Recorder()))
+                self.assertEqual(error.code, "remote_not_paired")
 
     def test_busy(self) -> None:
         self.assertTrue(self.gate.acquire())  # B 自己在跑字幕
@@ -505,7 +520,21 @@ class ProbeTest(RemoteClientCase):
     def test_probe_returns_the_validated_host_info(self) -> None:
         self.assertEqual(self.probe(), HOST_INFO)
         self.assertFalse(self.gate.held)
-        self.assertIsNone(self.server.owner_spki())
+        self.assertEqual(self.server.peers(), [])
+
+    def test_probe_host_also_tells_how_many_computers_are_served(self) -> None:
+        options: dict[str, Any] = {
+            "identity": self.client_id,
+            "servers": self.servers,
+            "host": "127.0.0.1",
+            "port": self.server.port,
+            "app_version": "0.5.0",
+        }
+        probe = probe_host(**options)
+        self.assertEqual(probe.host, HOST_INFO)
+        # probe 不佔名額
+        self.assertEqual(probe.serving, {"computers": 0, "others": 0, "max": 4})
+        self.assertEqual(self.server.peers(), [])
 
     def test_probe_works_while_the_host_is_busy(self) -> None:
         self.assertTrue(self.gate.acquire())

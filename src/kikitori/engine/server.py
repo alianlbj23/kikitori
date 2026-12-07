@@ -338,7 +338,7 @@ class EngineServer:
         self._remote = RemoteService(
             store=services.settings_store,
             send_event=self._send_event,
-            build_components=services.build_components,
+            components=services.shared_components,
             acquire_gpu=self._acquire_gpu_for_remote,
             release_gpu=self._release_gpu_for_remote,
             app_version=self._version,

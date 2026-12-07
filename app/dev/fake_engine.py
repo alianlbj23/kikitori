@@ -411,24 +411,55 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui": {},
 }
 
+# 藍牙耳機的三個端點（立體聲、免持、麥克風）讓介面的免持警告在假引擎也看得到。
 DEVICES: list[dict[str, Any]] = [
     {
         "id": "fake:loopback:speakers",
         "name": "喇叭（假裝置）",
         "kind": "loopback",
         "is_default": True,
+        "hands_free": False,
+        "stereo_device_id": None,
     },
     {
         "id": "fake:loopback:hdmi",
         "name": "HDMI 輸出（假裝置）",
         "kind": "loopback",
         "is_default": False,
+        "hands_free": False,
+        "stereo_device_id": None,
+    },
+    {
+        "id": "fake:loopback:bt-stereo",
+        "name": "耳機 (WH-1000XM5) [Loopback]（假裝置）",
+        "kind": "loopback",
+        "is_default": False,
+        "hands_free": False,
+        "stereo_device_id": None,
+    },
+    {
+        "id": "fake:loopback:bt-hands-free",
+        "name": "耳機 (WH-1000XM5 Hands-Free) [Loopback]（假裝置）",
+        "kind": "loopback",
+        "is_default": False,
+        "hands_free": True,
+        "stereo_device_id": "fake:loopback:bt-stereo",
     },
     {
         "id": "fake:microphone:builtin",
         "name": "內建麥克風（假裝置）",
         "kind": "microphone",
         "is_default": True,
+        "hands_free": False,
+        "stereo_device_id": None,
+    },
+    {
+        "id": "fake:microphone:bt",
+        "name": "耳機 (WH-1000XM5)（假裝置）",
+        "kind": "microphone",
+        "is_default": False,
+        "hands_free": True,
+        "stereo_device_id": None,
     },
 ]
 

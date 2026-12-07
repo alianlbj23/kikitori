@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "./i18n";
 import {
   deviceMenuView,
+  handsFreeAdvice,
+  pendingHandsFreeReminder,
   modeNoteText,
   railSummary,
   scrollHints,
@@ -76,25 +78,32 @@ describe("sessionInfoPreview", () => {
 
 describe("deviceMenuView", () => {
   const devices: DeviceInfo[] = [
-    { id: "spk", name: "喇叭 (Realtek High Definition Audio)", kind: "loopback", is_default: true },
-    { id: "hdmi", name: "HDMI", kind: "loopback", is_default: false },
-    { id: "mic", name: "Mic", kind: "microphone", is_default: true },
+    { id: "spk", name: "喇叭 (Realtek High Definition Audio)", kind: "loopback", is_default: true, hands_free: false, stereo_device_id: null },
+    { id: "hdmi", name: "HDMI", kind: "loopback", is_default: false, hands_free: false, stereo_device_id: null },
+    { id: "mic", name: "Mic", kind: "microphone", is_default: true, hands_free: false, stereo_device_id: null },
   ];
 
   it("labels the default entry with the device's own name and says it is the default below (X-13)", () => {
-    const view = deviceMenuView("media", devices, null);
+    const view = deviceMenuView("media", devices, null, "windows");
     expect(view.defaultLabel).toBe("喇叭 (Realtek High Definition Audio)");
     expect(view.hint).toBe("使用系統預設的裝置。影片翻譯會擷取電腦正在播放的聲音。");
     expect(view.defaultLabel).not.toMatch(/預設/);
   });
 
   it("explains the source only when a device is chosen, and warns when it is gone", () => {
-    expect(deviceMenuView("media", devices, "hdmi").hint).toBe("影片翻譯會擷取電腦正在播放的聲音。");
-    expect(deviceMenuView("media", devices, "gone").hint).toBe("先前選擇的裝置目前找不到，會改用系統預設。");
+    expect(deviceMenuView("media", devices, "hdmi", "windows").hint).toBe("影片翻譯會擷取電腦正在播放的聲音。");
+    expect(deviceMenuView("media", devices, "gone", "windows").hint).toBe("先前選擇的裝置目前找不到，會改用系統預設。");
   });
 
   it("falls back to 「系統預設」 when the system names no default", () => {
-    expect(deviceMenuView("interpret", [], null).defaultLabel).toBe("系統預設");
+    expect(deviceMenuView("interpret", [], null, "windows").defaultLabel).toBe("系統預設");
+  });
+
+  it("lists the devices of the mode as the menu's options", () => {
+    expect(deviceMenuView("media", devices, null, "windows").options).toEqual([
+      { id: "spk", label: "喇叭 (Realtek High Definition Audio)" },
+      { id: "hdmi", label: "HDMI" },
+    ]);
   });
 
   it("names the Mac system-audio source in the interface language, not the engine's English", () => {
@@ -103,10 +112,207 @@ describe("deviceMenuView", () => {
       name: "System audio (ScreenCaptureKit)",
       kind: "loopback",
       is_default: true,
+      hands_free: false,
+      stereo_device_id: null,
     };
-    expect(deviceMenuView("media", [mac], null).defaultLabel).toBe("系統聲音");
+    const view = deviceMenuView("media", [mac], null, "mac");
+    expect(view.defaultLabel).toBe("系統聲音");
+    expect(view.options).toEqual([{ id: mac.id, label: "系統聲音" }]);
     expect(sourceLabel(mac)).toBe("系統聲音");
     expect(sourceLabel(devices[1]!)).toBe("HDMI");
+  });
+});
+
+describe("deviceMenuView with a Bluetooth headset", () => {
+  const stereo: DeviceInfo = {
+    id: "stereo",
+    name: "耳機 (WH-1000XM5) [Loopback]",
+    kind: "loopback",
+    is_default: false,
+    hands_free: false,
+    stereo_device_id: null,
+  };
+  const handsFree: DeviceInfo = {
+    id: "hf",
+    name: "耳機 (WH-1000XM5 Hands-Free) [Loopback]",
+    kind: "loopback",
+    is_default: false,
+    hands_free: true,
+    stereo_device_id: "stereo",
+  };
+  const btMic: DeviceInfo = {
+    id: "btmic",
+    name: "耳機 (WH-1000XM5)",
+    kind: "microphone",
+    is_default: true,
+    hands_free: true,
+    stereo_device_id: null,
+  };
+  const devices = [stereo, handsFree, btMic];
+  const lonely = [{ ...handsFree, is_default: true, stereo_device_id: null }];
+
+  it("warns next to hands-free endpoints, naming the stereo endpoint to choose instead", () => {
+    expect(deviceMenuView("media", devices, null, "windows").options).toEqual([
+      { id: "stereo", label: "耳機 (WH-1000XM5) [Loopback]" },
+      { id: "hf", label: "耳機 (WH-1000XM5 Hands-Free) [Loopback]（會讓藍牙耳機變成通話音質，改選「耳機 (WH-1000XM5)」）" },
+    ]);
+    expect(deviceMenuView("media", lonely, null, "windows").options).toEqual([
+      { id: "hf", label: "耳機 (WH-1000XM5 Hands-Free) [Loopback]（會讓藍牙耳機變成通話音質）" },
+    ]);
+    expect(deviceMenuView("interpret", devices, null, "windows").options).toEqual([
+      { id: "btmic", label: "耳機 (WH-1000XM5)（會讓藍牙耳機變成通話音質）" },
+    ]);
+  });
+
+  it("tells how to change the Windows output to the stereo endpoint by its name", () => {
+    const defaultHf = [stereo, { ...handsFree, is_default: true }];
+    expect(deviceMenuView("media", defaultHf, null, "windows").hint).toBe(
+      "使用系統預設的裝置。Windows 的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請到「設定 › 系統 › 音效 › 輸出」改成「耳機 (WH-1000XM5)」，再回來選它。",
+    );
+    expect(deviceMenuView("media", devices, "stereo", "windows").hint).toBe("影片翻譯會擷取電腦正在播放的聲音。");
+  });
+
+  it("only asks to choose the stereo endpoint in the menu when the hands-free one was chosen there", () => {
+    expect(deviceMenuView("media", devices, "hf", "windows").hint).toBe(
+      "你選的來源是藍牙耳機的通話端點，會讓耳機變成通話音質。請在上面的選單改選「耳機 (WH-1000XM5)」。",
+    );
+  });
+
+  it("still sends a chosen hands-free endpoint to the Windows setting when it is also the default", () => {
+    // The video plays on the default: choosing the stereo endpoint alone would record nothing.
+    const defaultHf = [stereo, { ...handsFree, is_default: true }];
+    expect(deviceMenuView("media", defaultHf, "hf", "windows").hint).toMatch(/^Windows 的預設播放裝置/);
+  });
+
+  it("describes the stereo endpoint without a name when the headset has none", () => {
+    expect(deviceMenuView("media", lonely, null, "windows").hint).toBe(
+      "使用系統預設的裝置。Windows 的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請到「設定 › 系統 › 音效 › 輸出」改成同一副耳機不含 Hands-Free 的那個裝置，再回來選它。",
+    );
+  });
+
+  it("asks for the A2DP profile on Linux", () => {
+    expect(deviceMenuView("media", [stereo, { ...handsFree, is_default: true }], "hf", "linux").hint).toBe(
+      "系統的預設播放裝置（或你選的來源）是藍牙耳機的通話端點，所以耳機變成通話音質。請在系統的音效設定把這副耳機切換成 A2DP 設定檔（高音質播放），再回來選它。",
+    );
+  });
+
+  it("warns on the default entry when the default itself is hands-free", () => {
+    const view = deviceMenuView("media", [stereo, { ...handsFree, is_default: true }], null, "windows");
+    expect(view.defaultLabel).toBe(
+      "耳機 (WH-1000XM5 Hands-Free) [Loopback]（會讓藍牙耳機變成通話音質，改選「耳機 (WH-1000XM5)」）",
+    );
+    expect(view.hint).toMatch(/^使用系統預設的裝置。Windows 的預設播放裝置/);
+  });
+
+  it("advises another microphone for a Bluetooth one", () => {
+    expect(deviceMenuView("interpret", devices, "btmic", "windows").hint).toBe(
+      "用藍牙耳機的麥克風會讓耳機變成通話音質，建議改用內建或有線麥克風。",
+    );
+  });
+
+  it("keeps saying a missing device is missing", () => {
+    expect(deviceMenuView("media", lonely, "gone", "windows").hint).toBe("先前選擇的裝置目前找不到，會改用系統預設。");
+  });
+
+  it("speaks the interface language", () => {
+    setLocale("en");
+    expect(deviceMenuView("media", devices, "hf", "windows").options[1]?.label).toBe(
+      "耳機 (WH-1000XM5 Hands-Free) [Loopback] (turns Bluetooth headphones into call quality; choose “耳機 (WH-1000XM5)”)",
+    );
+  });
+});
+
+describe("handsFreeAdvice", () => {
+  const handsFree: DeviceInfo = {
+    id: "hf",
+    name: "Headset (WH-1000XM4 Hands-Free AG Audio) [Loopback]",
+    kind: "loopback",
+    is_default: true,
+    hands_free: true,
+    stereo_device_id: "st",
+  };
+  const stereo: DeviceInfo = {
+    id: "st",
+    name: "Headphones (WH-1000XM4 Stereo) [loopback]",
+    kind: "loopback",
+    is_default: false,
+    hands_free: false,
+    stereo_device_id: null,
+  };
+
+  it("drops the [Loopback] suffix from the name it suggests", () => {
+    expect(handsFreeAdvice([handsFree, stereo], handsFree, "windows")).toContain("「Headphones (WH-1000XM4 Stereo)」");
+  });
+
+  it("falls back to the unnamed advice when the stereo endpoint is not listed", () => {
+    expect(handsFreeAdvice([handsFree], handsFree, "windows")).toContain("不含 Hands-Free 的那個裝置");
+  });
+
+  it("names the stereo endpoint to choose in the menu for a chosen, non-default hands-free endpoint", () => {
+    const chosen = { ...handsFree, is_default: false };
+    expect(handsFreeAdvice([chosen, stereo], chosen, "windows", true)).toBe(
+      "你選的來源是藍牙耳機的通話端點，會讓耳機變成通話音質。請在上面的選單改選「Headphones (WH-1000XM4 Stereo)」。",
+    );
+    expect(handsFreeAdvice([chosen], chosen, "windows", true)).toContain("不含 Hands-Free 的那個裝置");
+    expect(handsFreeAdvice([handsFree, stereo], handsFree, "windows", true)).toMatch(/^Windows 的預設播放裝置/);
+  });
+
+  it("uses the A2DP wording off Windows, macOS included", () => {
+    expect(handsFreeAdvice([handsFree, stereo], handsFree, "mac")).toContain("A2DP");
+    expect(handsFreeAdvice([handsFree, stereo], handsFree, "linux")).toContain("A2DP");
+  });
+});
+
+describe("pendingHandsFreeReminder", () => {
+  const btMic: DeviceInfo = {
+    id: "btmic",
+    name: "Headset (AirPods)",
+    kind: "microphone",
+    is_default: false,
+    hands_free: true,
+    stereo_device_id: null,
+  };
+  const builtin: DeviceInfo = {
+    id: "builtin",
+    name: "Microphone",
+    kind: "microphone",
+    is_default: true,
+    hands_free: false,
+    stereo_device_id: null,
+  };
+  const output: DeviceInfo = {
+    id: "hf",
+    name: "Headset (AirPods Hands-Free) [Loopback]",
+    kind: "loopback",
+    is_default: true,
+    hands_free: true,
+    stereo_device_id: null,
+  };
+  const devices = [btMic, builtin, output];
+
+  it("names the hands-free device the mode would use, once", () => {
+    expect(pendingHandsFreeReminder("interpret", devices, "btmic", new Set())).toBe("btmic");
+    expect(pendingHandsFreeReminder("interpret", devices, "btmic", new Set(["btmic"]))).toBeNull();
+    expect(pendingHandsFreeReminder("media", devices, null, new Set())).toBe("hf");
+    expect(pendingHandsFreeReminder("media", devices, null, new Set(["hf"]))).toBeNull();
+  });
+
+  it("checks the default device when none is chosen or the chosen one is gone", () => {
+    const defaultBt = [{ ...btMic, is_default: true }, { ...builtin, is_default: false }];
+    expect(pendingHandsFreeReminder("interpret", defaultBt, null, new Set())).toBe("btmic");
+    expect(pendingHandsFreeReminder("interpret", defaultBt, "gone", new Set())).toBe("btmic");
+    expect(pendingHandsFreeReminder("interpret", devices, null, new Set())).toBeNull();
+  });
+
+  it("stays quiet for other devices", () => {
+    expect(pendingHandsFreeReminder("interpret", devices, "builtin", new Set())).toBeNull();
+    expect(pendingHandsFreeReminder("interpret", [], null, new Set())).toBeNull();
+    expect(pendingHandsFreeReminder("media", [{ ...output, hands_free: false }], null, new Set())).toBeNull();
+  });
+
+  it("waits for the settings: the chosen device is not known yet", () => {
+    const defaultBt = [{ ...btMic, is_default: true }, { ...builtin, is_default: false }];
+    expect(pendingHandsFreeReminder("interpret", defaultBt, undefined, new Set())).toBeNull();
   });
 });
 

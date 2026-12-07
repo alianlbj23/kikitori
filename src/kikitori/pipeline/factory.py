@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 from urllib.parse import urlsplit
 
 from kikitori.asr.types import Transcriber, Transcript
@@ -486,6 +486,35 @@ def build_components(
 
     forced_language, candidate_languages = asr_languages(settings, mode)
     fast_translator, final_translator = create_translators(settings)
+    loaded = _load_asr(settings, candidate_languages, forced_language, on_loaded)
+    try:
+        return PipelineComponents(
+            voice_model=SileroVad(),
+            fast_transcriber=loaded["asr_fast"],
+            final_transcriber=loaded["asr_final"],
+            fast_translator=fast_translator,
+            final_translator=final_translator,
+            transcript_filter=create_transcript_filter(
+                settings.pipeline.no_speech_threshold
+            ),
+            final_no_speech_reliable=no_speech_reliable(settings.asr.final_model),
+        )
+    except BaseException:
+        _close_transcribers(loaded.values())
+        raise
+
+
+def _load_asr(
+    settings: Settings,
+    candidate_languages: tuple[str, ...] | None,
+    forced_language: str | None,
+    on_loaded: Callable[[AsrLoadStep], None] | None,
+) -> dict[AsrLoadStep, "WhisperTranscriber"]:
+    """載入兩條路徑的 ASR（共用一份權重或各載入一個、並行或依序，見 `build_components()`）。
+
+    Raises:
+        同 `build_components()`。
+    """
     asr = settings.asr
     # 並行時另一個模型會先載入數秒才發現這個沒下載；先檢查（只讀完成標記與檔案大小）
     for model_id in dict.fromkeys((asr.fast_model, asr.final_model)):
@@ -528,7 +557,7 @@ def build_components(
 
     if shared:
         fast_transcriber = load_fast()
-        loaded: dict[AsrLoadStep, Transcriber] = {"asr_fast": fast_transcriber}
+        loaded: dict[AsrLoadStep, WhisperTranscriber] = {"asr_fast": fast_transcriber}
         try:
             loaded["asr_final"] = fast_transcriber.with_options(
                 decode_options("final", candidate_languages, forced_language)
@@ -538,28 +567,13 @@ def build_components(
         except BaseException:
             _close_transcribers(loaded.values())
             raise
-    else:
-        loaded = _load_transcribers(
-            (("asr_fast", load_fast), ("asr_final", load_final)),
-            report,
-            # auto 與 mps 失敗時會改用 CPU，同一行程之後的載入要看得到失敗紀錄，所以依序
-            parallel=asr.device not in ("auto", "mps"),
-        )
-    try:
-        return PipelineComponents(
-            voice_model=SileroVad(),
-            fast_transcriber=loaded["asr_fast"],
-            final_transcriber=loaded["asr_final"],
-            fast_translator=fast_translator,
-            final_translator=final_translator,
-            transcript_filter=create_transcript_filter(
-                settings.pipeline.no_speech_threshold
-            ),
-            final_no_speech_reliable=no_speech_reliable(asr.final_model),
-        )
-    except BaseException:
-        _close_transcribers(loaded.values())
-        raise
+        return loaded
+    return _load_transcribers(
+        (("asr_fast", load_fast), ("asr_final", load_final)),
+        report,
+        # auto 與 mps 失敗時會改用 CPU，同一行程之後的載入要看得到失敗紀錄，所以依序
+        parallel=asr.device not in ("auto", "mps"),
+    )
 
 
 def _ignore_step(step: AsrLoadStep) -> None:
@@ -595,15 +609,12 @@ def _close_transcribers(transcribers: Iterable[Transcriber]) -> None:
             close()
 
 
-_LoadResult = tuple[AsrLoadStep, Transcriber | None, BaseException | None]
-
-
-def _load_transcribers(
-    jobs: Sequence[tuple[AsrLoadStep, Callable[[], Transcriber]]],
+def _load_transcribers[T: Transcriber](
+    jobs: Sequence[tuple[AsrLoadStep, Callable[[], T]]],
     report: Callable[[AsrLoadStep], None],
     *,
     parallel: bool,
-) -> dict[AsrLoadStep, Transcriber]:
+) -> dict[AsrLoadStep, T]:
     """執行載入工作（`parallel` 時各一條執行緒），每完成一個就在呼叫端的執行緒上回報。
 
     回報放在呼叫端的執行緒：引擎的回報會寫 stdout，寫不出去時的例外要由載入流程
@@ -613,15 +624,17 @@ def _load_transcribers(
     Raises:
         依 `jobs` 順序第一個失敗的載入例外；載入都成功時是開不了執行緒或回報丟出的例外。
     """
-    results: queue.SimpleQueue[_LoadResult] = queue.SimpleQueue()
+    results: queue.SimpleQueue[tuple[AsrLoadStep, T | None, BaseException | None]] = (
+        queue.SimpleQueue()
+    )
 
-    def run(step: AsrLoadStep, load: Callable[[], Transcriber]) -> None:
+    def run(step: AsrLoadStep, load: Callable[[], T]) -> None:
         try:
             results.put((step, load(), None))
         except BaseException as exc:  # noqa: BLE001 - 交給呼叫端的執行緒記錄、清理並往上拋
             results.put((step, None, exc))
 
-    loaded: dict[AsrLoadStep, Transcriber] = {}
+    loaded: dict[AsrLoadStep, T] = {}
     load_errors: dict[AsrLoadStep, BaseException] = {}
     report_error: BaseException | None = None
 
@@ -968,3 +981,190 @@ def build_session_components(
     except BaseException:
         release_components(components)
         raise
+
+
+# --- 運算主機一對多：一組辨識模型給多場共用（ADR 0008） -----------------------------
+
+
+class SharedAsr(Protocol):
+    """一組已載入、可讓多場同時共用的辨識模型（`SharedComponentBuilder.load_shared()` 的結果）。
+
+    運算主機同一時間只載入一組（docs/specs/remote-compute.md「一對多」）：每場從它建立
+    自己的元件，最後一場結束後才 `close()`。
+    """
+
+    @property
+    def models(self) -> tuple[str, str]:
+        """（即時, 完整）ASR 模型 id（給「模型使用中」的判斷）。"""
+        ...
+
+    def close(self) -> None:
+        """不再有新的一場會用它：放回模型池（各場的元件另外 `release_components()`）。"""
+        ...
+
+
+class SharedComponentBuilder(Protocol):
+    """運算主機替多台電腦運算時的元件建立：載入一次、每場各建一份輕量元件。"""
+
+    def load_shared(
+        self,
+        settings: Settings,
+        mode: Mode,
+        *,
+        progress: LoadProgress | None = None,
+        cancelled: threading.Event | None = None,
+    ) -> SharedAsr:
+        """載入共用的辨識模型（數秒到數十秒）；翻譯模型的預熱也只在這裡做一次。
+
+        Args:
+            settings: 第一場的設定（ASR 模型與裝置是這台的；預熱的語言方向取自這一場）。
+            mode: 第一場的模式（預熱方向）。
+            progress: 同 `build_session_components()`。
+            cancelled: 等這組模型的每一場都已停止；ASR 載入完時已設定就不預熱。
+
+        Raises:
+            同 `build_components()`。
+        """
+        ...
+
+    def build_session(
+        self, shared: SharedAsr, settings: Settings, mode: Mode
+    ) -> PipelineComponents:
+        """從共用模型建一場的元件（不載入 ASR，很快）；用完以 `release_components()` 釋放。
+
+        Raises:
+            RuntimeError: `shared` 已關閉。
+            ValueError: 這場的語言模型不支援。
+        """
+        ...
+
+
+@dataclass(frozen=True, eq=False)
+class LoadedAsr:
+    """`load_shared_asr()` 載入的一組辨識模型（`SharedAsr` 的真實實作）。
+
+    兩個 transcriber 只是「持有者」：它們的解碼參數不用，每場用 `with_options()` 換成自己的
+    語言設定；這兩個加上各場的副本都關閉，CTranslate2 模型才放回模型池（`_ModelLease` 計數）。
+    """
+
+    fast: "WhisperTranscriber"
+    final: "WhisperTranscriber"
+    models: tuple[str, str]
+    final_no_speech_reliable: bool
+
+    def close(self) -> None:
+        """關閉兩個持有者（各場的副本仍可用到它們自己關閉為止）。"""
+        _close_transcribers((self.fast, self.final))
+
+
+def load_shared_asr(
+    settings: Settings,
+    mode: Mode,
+    *,
+    progress: LoadProgress | None = None,
+    cancelled: threading.Event | None = None,
+) -> LoadedAsr:
+    """載入一組給多場共用的辨識模型，再預熱翻譯模型（見 `SharedComponentBuilder.load_shared`）。
+
+    持有者不限制語言（每場的語言由 `build_shared_session_components()` 的 `with_options()`
+    決定）。載入方式與 `build_components()` 相同（同模型同精度只載入一次、其他情況並行）。
+    """
+    warm = will_warm_up(settings, mode)
+    total = 3 if warm else 2
+    done = 0
+
+    def report(step: LoadStep) -> None:
+        nonlocal done
+        done += 1
+        if progress is not None:
+            progress(step, done, total)
+
+    loaded = _load_asr(settings, None, None, report)
+    try:
+        shared = LoadedAsr(
+            fast=loaded["asr_fast"],
+            final=loaded["asr_final"],
+            models=(settings.asr.fast_model, settings.asr.final_model),
+            final_no_speech_reliable=no_speech_reliable(settings.asr.final_model),
+        )
+    except BaseException:
+        _close_transcribers(loaded.values())
+        raise
+    try:
+        if cancelled is not None and cancelled.is_set():
+            logger.info("every session stopped while loading; skipping the warm-up")
+        elif warm:
+            warm_up_translation(settings, mode)
+            report("translation")
+    except BaseException:
+        shared.close()
+        raise
+    return shared
+
+
+def build_shared_session_components(
+    shared: SharedAsr, settings: Settings, mode: Mode
+) -> PipelineComponents:
+    """從共用模型建一場的元件：ASR 用 `with_options()` 換成這場的語言，其他元件各一份。
+
+    VAD 與說話者標籤有狀態、翻譯器帶這場的術語表，所以每場各建一份（都很小）；保溫也是
+    每場自己的。不預熱翻譯模型（載入共用模型時已做過）。
+
+    Raises:
+        TypeError: `shared` 不是 `load_shared_asr()` 的結果。
+        RuntimeError: `shared` 已關閉。
+        ValueError: 這場的語言模型不支援。
+    """
+    from kikitori.vad import SileroVad
+
+    if not isinstance(shared, LoadedAsr):
+        raise TypeError(f"expected LoadedAsr, got {type(shared).__name__}")
+    forced_language, candidate_languages = asr_languages(settings, mode)
+    fast_translator, final_translator = create_translators(settings)
+    opened: list[Transcriber] = []
+    try:
+        fast = shared.fast.with_options(
+            decode_options("fast", candidate_languages, forced_language)
+        )
+        opened.append(fast)
+        final = shared.final.with_options(
+            decode_options("final", candidate_languages, forced_language)
+        )
+        opened.append(final)
+        components = PipelineComponents(
+            voice_model=SileroVad(),
+            fast_transcriber=fast,
+            final_transcriber=final,
+            fast_translator=fast_translator,
+            final_translator=final_translator,
+            transcript_filter=create_transcript_filter(
+                settings.pipeline.no_speech_threshold
+            ),
+            final_no_speech_reliable=shared.final_no_speech_reliable,
+        )
+        components = attach_voice_labeler(components, settings, mode)
+        return attach_keep_warm(components, settings, mode)
+    except BaseException:
+        _close_transcribers(opened)
+        raise
+
+
+class SharedSessionComponents:
+    """`SharedComponentBuilder` 的真實實作（`load_shared_asr`／`build_shared_session_components`）。"""
+
+    def load_shared(
+        self,
+        settings: Settings,
+        mode: Mode,
+        *,
+        progress: LoadProgress | None = None,
+        cancelled: threading.Event | None = None,
+    ) -> SharedAsr:
+        """見 `load_shared_asr()`。"""
+        return load_shared_asr(settings, mode, progress=progress, cancelled=cancelled)
+
+    def build_session(
+        self, shared: SharedAsr, settings: Settings, mode: Mode
+    ) -> PipelineComponents:
+        """見 `build_shared_session_components()`。"""
+        return build_shared_session_components(shared, settings, mode)

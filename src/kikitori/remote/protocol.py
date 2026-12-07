@@ -497,8 +497,10 @@ def welcome(
     app_version: str,
     models: dict[str, str],
     host: Mapping[str, Any] | None = None,
+    serving: Mapping[str, int] | None = None,
 ) -> str:
-    """握手成功；`models` 是 B 會用的模型（給 A 顯示），`host` 是 B 的能力（`HostInfo`）。"""
+    """握手成功；`models` 是 B 會用的模型（給 A 顯示），`host` 是 B 的能力（`HostInfo`），
+    `serving` 是 B 正在服務幾台電腦 `{computers, others, max}`（一對多；v0.5 的 A 會略過）。"""
     return json.dumps(
         {
             "type": "welcome",
@@ -506,6 +508,7 @@ def welcome(
             "app_version": app_version,
             "models": models,
             "host": None if host is None else dict(host),
+            "serving": None if serving is None else dict(serving),
         },
         ensure_ascii=False,
     )
@@ -919,6 +922,31 @@ def parse_host_info(value: object) -> dict[str, Any] | None:
         return None
 
 
+MAX_SERVING_COMPUTERS = 8
+"""`welcome.serving` 的上限（`compute.max_clients` 的範圍是 1–8）。"""
+
+
+def parse_serving(value: object) -> dict[str, int] | None:
+    """A 端：驗證 `welcome.serving`（`{computers, others, max}`）；不合格或沒有時 None。
+
+    範圍：三個都是整數，`0 ≤ others ≤ computers ≤ 8`、`1 ≤ max ≤ 8`。不要求 `computers ≤ max`：
+    B 的使用者把上限調低時不斷開已連上的電腦，那段期間台數本來就會超過上限。不合格不中斷連線
+    （只是給使用者看的資訊，與 `host` 相同）。
+    """
+    if value is None:
+        return None
+    try:
+        if not isinstance(value, dict):
+            raise ProtocolViolation("serving must be an object")
+        computers = _int(value.get("computers"), "computers", 0, MAX_SERVING_COMPUTERS)
+        others = _int(value.get("others"), "others", 0, computers)
+        maximum = _int(value.get("max"), "max", 1, MAX_SERVING_COMPUTERS)
+    except ProtocolViolation as exc:
+        logger.warning("ignoring what the compute host says it is serving: %s", exc)
+        return None
+    return {"computers": computers, "others": others, "max": maximum}
+
+
 def _check_host_reply(data: dict[str, Any]) -> None:
     """`manage` 的回覆（compute-capacity 七）；`host.updated.host` 不合格時當 null。"""
     kind = data["type"]
@@ -973,6 +1001,7 @@ def parse_server(text: str) -> dict[str, Any]:
         if not isinstance(data.get("models"), dict):
             raise ProtocolViolation("welcome.models must be an object")
         data["host"] = parse_host_info(data.get("host"))
+        data["serving"] = parse_serving(data.get("serving"))
     elif kind == "session.started":
         _fields(data, ("session_id",))
         _int(data.get("session_id"), "session_id", 1, _MAX_NONCE)

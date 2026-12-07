@@ -9,18 +9,21 @@
 - **只接受沒有 `Origin` 的連線**（瀏覽器一定會帶 → 跨站 WebSocket 劫持被擋）、關閉壓縮
   （壓縮炸彈）、不送版本標頭、訊息大小上限、握手與閒置逾時。
 - **只認得 `remote.protocol` 的幾種訊息**：不沿用 stdio 引擎的指令表（那裡有下載、刪除模型與改設定）。
-- **一次只服務一台**，而且與 B 自己的字幕 session 共用同一個「GPU 使用權」（`acquire_gpu`）。
-  同一台電腦（同一個 SPKI）的新連線取代舊連線：Wi-Fi 斷線通常沒有 FIN／RST，不取代的話
-  A 重連時會被自己還沒逾時的舊連線擋成 `busy`（設計審查第 1 點）。
+- **一對多**（docs/specs/remote-compute.md「一對多」、ADR 0008）：最多 `compute.max_clients`
+  台電腦同時使用（斷線後保留中的也算），共用**一組**辨識模型（第一場載入、之後的場次以
+  `with_options()` 換成自己的語言，最後一場結束才放回模型池）；每場自己的 VAD、翻譯器等各一份。
+  與 B 自己的字幕 session 仍共用同一個「GPU 使用權」（`acquire_gpu`，本機與遠端二選一）。
+  每台電腦（SPKI）最多一條連線、一場 session；同一台的新連線取代舊連線：Wi-Fi 斷線通常沒有
+  FIN／RST，不取代的話 A 重連時會被自己還沒逾時的舊連線擋成 `busy`（設計審查第 1 點）。
 - **先握手、後佔 GPU**（docs/specs/compute-capacity.md「三」）：`hello {intent: probe}` 只回
   `welcome`（含這台的能力 `host`，見 `remote.capacity`）就關閉，不佔 GPU、忙碌時也回答。
 - **A 管理這台的模型**（compute-capacity「七」）：`hello {intent: manage}` 之後只處理一則
   `host.set_models`／`host.download` 就關閉，同樣不佔 GPU。這裡只檢查 registry、已下載、
   翻譯模型已安裝（不看 `fit`：超出負荷由 A 的介面警告，使用者執意要選仍然可以），實際寫設定
   與下載交給宿主（`remote.manage.HostManager`）；下載是這台自己的，A 斷線不中斷。
-- 每場用的一律是這台設定裡的模型；`session_models()` 記下這場實際載入的（場中被 A 改了設定
-  也一樣），`session_info()`／`current_load()` 給這台的畫面顯示「正在替誰處理」與負荷
-  （compute-capacity「八」，只有句數、不含字幕內容）。
+- 每場用的一律是這台設定裡的模型；`session_models()` 記下實際載入的（場中被 A 改了設定
+  也一樣），`peers()`／`current_load()` 給這台的畫面顯示「正在替哪些電腦處理」與整台的負荷
+  （compute-capacity「八」，只有句數、不含字幕內容）。別台在用時不接受 `host.set_models`。
 - **送出只經過 `Link`**（單一寫入執行緒、有上限的佇列、看門狗）：pipeline 的 worker 執行緒
   與 metrics 不直接碰網路，連線卡住時不會把 pipeline 一起卡死（設計審查第 2 點）。
 - **log 不記**音訊與字幕內容。
@@ -32,7 +35,8 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
@@ -50,8 +54,11 @@ from kikitori.engine.events import (
 )
 from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline import Pipeline, PipelineState, SubtitleUpdate
-from kikitori.pipeline.factory import pipeline_config
-from kikitori.pipeline.metrics import PipelineMetrics
+from kikitori.pipeline.factory import (
+    SharedAsr,
+    SharedComponentBuilder,
+    pipeline_config,
+)
 from kikitori.pipeline.types import Mode, PipelineComponents, release_components
 from kikitori.remote import protocol as rp
 from kikitori.remote.capacity import HostCapacitySource, default_downloaded
@@ -94,9 +101,16 @@ MAX_REPLAY = 64
 """續接時最多補送幾則完整字幕。"""
 PROGRESS_SECS = 1.0
 """`host.download_progress` 的間隔：進度沒變也送，A 才分得出「還在下載」與「斷線」。"""
+GROUP_POLL_SECS = 0.1
+"""等共用模型載入時多久看一次「這場是不是已被停止」（停止後要立刻回 idle）。"""
+BUSY_REASON = "this computer is busy (it is running subtitles itself)"
+FULL_REASON = "this computer is serving as many computers as it allows"
+"""已達 `compute.max_clients` 時給 A 的 `busy` 原因（docs/specs/remote-compute.md「一對多」）。"""
+OTHERS_USING_DETAIL = "other computers are using this computer's models"
+"""別台在用時拒絕 `host.set_models` 的 `settings_error` 說明（不新增錯誤碼：v0.5 的 A 會把
+不認得的 code 當成協定錯誤）。"""
 
-ComponentBuilder = Callable[..., PipelineComponents]
-"""`(settings, mode, *, progress, cancelled)` → 元件（`pipeline.factory.build_session_components`）。"""
+PeerState = Literal["connected", "waiting_resume"]
 
 
 def server_ssl_context(identity: Identity, trust: TrustStore) -> ssl.SSLContext:
@@ -132,14 +146,21 @@ class _Session:
         session_id: int,
         mode: Mode,
         owner: bytes,
-        models: tuple[str, str] | None = None,
     ) -> None:
         self.id = session_id
         self.mode = mode
         self.owner = owner
-        self.models = models
-        """這一場載入的（即時, 完整）ASR 模型（給「使用中」判斷）：場中 A 可能改了 B 的設定，
-        但這場仍用開始時的模型。"""
+        self.models: tuple[str, str] | None = None
+        """這一場用的（即時, 完整）ASR 模型（給「使用中」判斷）：加入共用模型時設定。場中
+        A 可能改了 B 的設定，但這場仍用共用的那組。"""
+        self.group: _AsrGroup | None = None
+        """這場加入的共用辨識模型；離開時清掉（受 `RemoteServer._lock` 保護）。"""
+        self.overlapped = False
+        """這場曾和別的 session 同時跑過（受 `RemoteServer._lock` 保護）：共用模型時的速度
+        比較慢，不記進這台的實測速度（docs/specs/remote-compute.md「一對多」第 6 點）。"""
+        self.final_busy: float | None = None
+        """最近一則 metrics 裡這場自己的 `final_busy`（彙總整台的負荷用；受 `RemoteServer._lock`
+        保護）。"""
         self.started_at_ms = int(time.time() * 1000)
         """開始的時間（Unix 毫秒；B 的畫面顯示處理了多久）。"""
         self.sentences = 0
@@ -224,7 +245,7 @@ class _Session:
             out.send(text)
 
     def info(self) -> dict[str, Any]:
-        """`{started_at_ms, sentences, mode}`（compute-capacity 八的 `serving.session`）。"""
+        """`{started_at_ms, sentences, mode}`（serving 事件每台電腦的 `session`）。"""
         with self._out_lock:
             sentences = self.sentences
         return {
@@ -256,8 +277,47 @@ class _Session:
             out.send(text)
 
 
+class _AsrGroup:
+    """一組共用的辨識模型與正在用（或等它載入）的 session（ADR 0008）。
+
+    同一時間最多一組（`RemoteServer._group`）。第一場開始時建立並由那場的載入執行緒載入；
+    之後開始的場次加入同一組，載入中就等同一次載入。所有欄位受 `RemoteServer._lock` 保護，
+    `ready` 設定之後 `shared`／`error` 不再改變。
+    """
+
+    def __init__(self, models: tuple[str, str]) -> None:
+        self.models = models
+        self.users: dict[int, _Session] = {}
+        """加入這組的 session（以 session 編號為鍵）；最後一個離開時關閉共用模型。"""
+        self.ready = threading.Event()
+        """載入結束（成功或失敗）。"""
+        self.shared: SharedAsr | None = None
+        self.error: tuple[str, str] | None = None
+        """載入失敗時的 `(code, detail)`：等著的每一場都收到同一個 `status error`。"""
+        self.cancelled = threading.Event()
+        """載入中所有等著的 session 都停止了：ASR 載入完不預熱（載入本身不能中斷）。"""
+        self.retired = False
+        """這組已經決定收掉（失敗、被放棄或最後一場離開）；受 `RemoteServer._lock` 保護，
+        確保只收一次。"""
+
+
+@dataclass(frozen=True)
+class ServingPeer:
+    """正在使用這台電腦的一台電腦（連線中，或斷線後 session 保留中）。
+
+    Attributes:
+        spki: 對方憑證的 SPKI SHA-256。
+        state: `"connected"`（有連線）或 `"waiting_resume"`（斷線，session 等續接）。
+        session: 這台電腦這一場的 `{started_at_ms, sentences, mode}`；還沒開始時 None。
+    """
+
+    spki: bytes
+    state: PeerState
+    session: dict[str, Any] | None
+
+
 class RemoteServer:
-    """一對一的遠端運算伺服器。`start()` 在背景執行緒接受連線，`stop()` 關閉。"""
+    """一對多的遠端運算伺服器（ADR 0008）。`start()` 在背景執行緒接受連線，`stop()` 關閉。"""
 
     def __init__(
         self,
@@ -265,7 +325,7 @@ class RemoteServer:
         identity: Identity,
         trust: TrustStore,
         settings: Callable[[], Settings],
-        build_components: ComponentBuilder,
+        components: SharedComponentBuilder,
         acquire_gpu: Callable[[], bool],
         release_gpu: Callable[[], None],
         host: str,
@@ -283,16 +343,18 @@ class RemoteServer:
         Args:
             identity: B 自己的憑證。
             trust: 已配對的電腦。
-            settings: 讀取 B 目前的設定（模型組合、翻譯伺服器等用 B 的）。
-            build_components: 建立 pipeline 元件（載入 B 的模型）。
-            acquire_gpu: 取得 GPU 使用權（B 自己在跑字幕或已有連線時回 False）。
+            settings: 讀取 B 目前的設定（模型組合、翻譯伺服器、`compute.max_clients` 用 B 的）。
+            components: 載入共用的辨識模型、從它建每一場的元件
+                （`pipeline.factory.SharedSessionComponents`）。
+            acquire_gpu: 取得 GPU 使用權（B 自己在跑字幕時回 False）。第一台電腦連上時呼叫一次，
+                最後一台離開後才 `release_gpu`。
             release_gpu: 歸還 GPU 使用權。
             host: 監聽位址（例如 Tailscale IP；來源仍會檢查）。
             port: 監聽埠；0 表示由系統挑（測試用）。
             app_version: 握手時告訴 A 的版本。
             metrics_interval: metrics 的間隔（秒）。
             retain_secs: 斷線後保留 session 多久（從最後收到訊息起算；測試用較短的值）。
-            on_change: 連線中的電腦或它的狀態改變時呼叫（有電腦連上、斷線、等待續接、
+            on_change: 連線中的電腦或它們的狀態改變時呼叫（有電腦連上、斷線、等待續接、
                 離開、一場開始或結束）；給介面更新「目前連線中的電腦」。在連線執行緒上呼叫，
                 不能阻塞。
             capacity: B 的能力（`welcome.host`）、已下載的模型與已安裝的翻譯模型（檢查 A 要改的
@@ -302,7 +364,7 @@ class RemoteServer:
                 回 `settings_error`。
             progress_interval: 轉送下載進度的間隔（秒；測試用較短的值）。
             speed: B 的實測速度（替別台跑的每一場也記下來；`HostInfo.models[*].speed`）；
-                None 時不記。
+                None 時不記。和別場同時跑過的場次不記。
         """
         self._speed = speed
         self._capacity = capacity
@@ -311,7 +373,7 @@ class RemoteServer:
         self._identity = identity
         self._trust = trust
         self._settings = settings
-        self._build_components = build_components
+        self._components = components
         self._acquire_gpu = acquire_gpu
         self._release_gpu = release_gpu
         self._host = host
@@ -325,12 +387,18 @@ class RemoteServer:
         self._ssl_context: ssl.SSLContext | None = None
         self._next_session_id = 1
         self._lock = threading.Lock()
-        # 以下受 _lock 保護。GPU 使用權屬於一台電腦（_owner）：它的連線還在、或它的 session
-        # 還在等續接時都不放開，其他電腦一律 busy。
-        self._owner: bytes | None = None
-        self._current: tuple[bytes, Link, threading.Event] | None = None
-        """目前的連線：(對方 SPKI, Link, 收拾完成的事件)。"""
-        self._session: _Session | None = None
+        # 以下受 _lock 保護。每台電腦（SPKI）最多一條連線、一場 session；連線還在、或 session
+        # 還在等續接的電腦都算「正在使用」（佔 `max_clients` 的名額）。GPU 使用權在第一台
+        # 開始使用時取得、最後一台離開後才歸還（本機與遠端仍是二選一）。
+        self._conns: dict[bytes, tuple[Link, threading.Event]] = {}
+        """目前的連線：SPKI →（Link, 收拾完成的事件）。"""
+        self._sessions: dict[bytes, _Session] = {}
+        """每台電腦的那一場（含斷線後保留中的）。"""
+        self._gpu_held = False
+        self._group: _AsrGroup | None = None
+        """目前的共用辨識模型（載入中或已載入）；最後一場離開後清掉。"""
+        self._closing_groups = 0
+        """已經收掉、但模型還沒關完的組數：關完之前不歸還 GPU 使用權（模型還在顯示卡上）。"""
         self._closing = False
 
     @property
@@ -375,7 +443,7 @@ class RemoteServer:
         logger.info("remote compute server listening on %s:%d", self._host, self.port)
 
     def stop(self) -> None:
-        """停止接受連線、關閉現有連線並結束 session（包括等待續接的）。可重複呼叫。"""
+        """停止接受連線、關閉現有連線並結束所有 session（包括等待續接的）。可重複呼叫。"""
         with self._lock:
             self._closing = True  # 關閉造成的斷線不保留 session
         server, self._server = self._server, None
@@ -384,103 +452,104 @@ class RemoteServer:
         if self._thread is not None:
             self._thread.join(5.0)
             self._thread = None
-        self._drop_retained()
+        self._drop_retained(None)
 
     def trust_changed(self) -> None:
         """信任清單改了（配對或移除）：新配對的電腦立刻能連，被移除的電腦立刻斷線。
 
         OpenSSL 的信任錨只能增加不能移除，所以移除靠握手後的 SPKI 比對（`_peer_spki`）：
-        被移除的電腦即使還能完成 TLS 握手，也在交換任何應用層訊息之前被斷開。等待續接的
-        session 也一併結束。
+        被移除的電腦即使還能完成 TLS 握手，也在交換任何應用層訊息之前被斷開。它等待續接的
+        session 也一併結束；其他電腦不受影響。
         """
         context = self._ssl_context
         trusted = self._trust.trusted_pem()
         if context is not None and trusted:
             context.load_verify_locations(cadata=trusted)
-        with self._lock:
-            owner = self._owner
-            current = self._current
-        if owner is None or self._trust.is_trusted(owner):
-            return
-        if current is not None:
-            current[1].abort("this computer was unpaired")
-        self._drop_retained()
+        for spki in self._holders():
+            if not self._trust.is_trusted(spki):
+                self._kick(spki, "this computer was unpaired")
 
-    def owner_spki(self) -> bytes | None:
-        """正在使用這台電腦的那台（連線中或等待續接）的 SPKI；沒有時為 None。"""
+    def peers(self) -> list[ServingPeer]:
+        """正在使用這台電腦的電腦（連線中或等待續接），依開始使用的先後。"""
         with self._lock:
-            return self._owner
+            entries = [
+                (spki, spki in self._conns, self._sessions.get(spki))
+                for spki in self._holder_keys()
+            ]
+        return [
+            ServingPeer(
+                spki=spki,
+                state="connected" if connected else "waiting_resume",
+                session=None if session is None else session.info(),
+            )
+            for spki, connected, session in entries
+        ]
 
-    def peer_state(self) -> str | None:
-        """`"connected"`、`"waiting_resume"`（斷線、session 保留中）或 None。"""
+    def serving(self, spki: bytes | None = None) -> dict[str, int]:
+        """`welcome.serving`：`{computers, others, max}`（docs/specs/remote-compute.md「一對多」）。
+
+        Args:
+            spki: 問的那台電腦；它自己正在使用時不算在 `others` 裡。probe 不佔名額，
+                所以它問的時候通常不在裡面。
+        """
         with self._lock:
-            if self._current is not None:
-                return "connected"
-            return "waiting_resume" if self._session is not None else None
+            holders = self._holder_keys()
+        computers = len(holders)
+        return {
+            "computers": computers,
+            "others": computers - (1 if spki in holders else 0),
+            "max": self._max_clients(),
+        }
 
     def session_models(self) -> tuple[str, ...]:
-        """目前這一場（含等待續接的）載入的（即時, 完整）ASR 模型；沒有時空的。
+        """各場（含等待續接的）與目前共用的 ASR 模型（不重複）；沒有時空的。
 
-        是這場開始時這台設定裡的模型：場中 A 可以改這台的設定（下一場才生效），所以不一定
-        等於現在的設定；B 的引擎據此判斷模型「使用中」。
+        是載入共用模型時這台設定裡的模型：場中 A 可以改這台的設定（之後重新載入才生效），
+        所以不一定等於現在的設定；B 的引擎據此判斷模型「使用中」。
         """
         with self._lock:
-            session = self._session
-        if session is None or session.models is None:
-            return ()
-        return session.models
-
-    def session_info(self) -> dict[str, Any] | None:
-        """目前這一場（含等待續接的）的 `{started_at_ms, sentences, mode}`；沒有時 None。"""
-        with self._lock:
-            session = self._session
-        return None if session is None else session.info()
-
-    def current_metrics(self) -> PipelineMetrics | None:
-        """目前這一場的負荷（唯讀快照；無介面主機的「目前負荷」用）；沒有執行中的 pipeline 時 None。"""
-        with self._lock:
-            session = self._session
-        pipeline = None if session is None else session.pipeline
-        if pipeline is None or pipeline.state != "running":
-            return None
-        return pipeline.metrics()
+            pairs = [s.models for s in self._sessions.values() if s.models is not None]
+            if self._group is not None:
+                pairs.append(self._group.models)
+        return tuple(dict.fromkeys(model for pair in pairs for model in pair))
 
     def current_load(self) -> dict[str, Any] | None:
-        """這台畫面上的負荷 `{final_busy, rtf, backlog, gpu}`；沒有執行中的 pipeline 時 None。
+        """整台的負荷 `{final_busy, rtf, backlog, gpu}`；沒有執行中的 pipeline 時 None。
 
-        `final_busy`／`rtf` 與 metrics 事件一樣收斂範圍；`gpu` 用最近一則 metrics 取樣的。
+        `final_busy` 是各場的加總（上限 1）、`rtf` 與 `backlog` 取各場的最大值（「一對多」
+        第 5 點）；`gpu` 是整張卡，用最近一則 metrics 取樣的。範圍與 metrics 事件相同。
         """
-        metrics = self.current_metrics()
-        if metrics is None:
-            return None
         with self._lock:
-            session = self._session
-        event = metrics_event(metrics, 0, None)
+            sessions = list(self._sessions.values())
+        loads: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+        for session in sessions:
+            pipeline = session.pipeline
+            if pipeline is None or pipeline.state != "running":
+                continue
+            loads.append((metrics_event(pipeline.metrics(), 0, None), session.gpu))
+        if not loads:
+            return None
+        rtfs = [event["rtf"] for event, _ in loads if event["rtf"] is not None]
         return {
-            "final_busy": event["final_busy"],
-            "rtf": event["rtf"],
-            "backlog": event["backlog"],
-            "gpu": None if session is None else session.gpu,
+            "final_busy": _total_busy(event["final_busy"] for event, _ in loads),
+            "rtf": max(rtfs) if rtfs else None,
+            "backlog": max(event["backlog"] for event, _ in loads),
+            "gpu": next((gpu for _, gpu in loads if gpu is not None), None),
         }
 
     def disconnect(self, spki: bytes | None = None) -> bool:
-        """斷開正在使用的電腦（連線中或等待續接；`spki` 指定時只在是它的時候）。
+        """斷開正在使用這台的電腦（連線中或等待續接）：指定 `spki` 時只斷那一台，否則全部。
 
         Returns:
-            是否斷開了一台。
+            是否斷開了至少一台。
         """
-        with self._lock:
-            owner, current = self._owner, self._current
-        if owner is None or (spki is not None and owner != spki):
-            return False
-        with self._lock:
-            session = self._session
-        if session is not None:
-            self._end_session(session)  # 不保留：B 的使用者要拿回 GPU
-        if current is not None:
-            current[1].abort("disconnected by the compute host")
-        self._release_if_idle()
-        return True
+        targets = self._holders() if spki is None else [spki]
+        kicked = [
+            target
+            for target in targets
+            if self._kick(target, "disconnected by the compute host")
+        ]
+        return bool(kicked)
 
     # --- 連線 ---------------------------------------------------------------
 
@@ -506,30 +575,65 @@ class RemoteServer:
         spki = spki_sha256_der(der)
         return spki if self._trust.is_trusted(spki) else None
 
-    def _claim(self, spki: bytes, link: Link, done: threading.Event) -> bool:
-        """取得服務權：同一台電腦的舊連線先被中斷並收拾完；其他電腦在用時回 False。"""
+    def _holder_keys(self) -> list[bytes]:
+        """正在使用這台的電腦（連線中或 session 保留中）；呼叫端持有 `_lock`。"""
+        return list(dict.fromkeys([*self._conns, *self._sessions]))
+
+    def _holders(self) -> list[bytes]:
         with self._lock:
-            current = self._current
+            return self._holder_keys()
+
+    def _max_clients(self) -> int:
+        return self._settings().compute.max_clients
+
+    def _kick(self, spki: bytes, reason: str) -> bool:
+        """結束 `spki` 的 session（不保留：B 的使用者要它走）並中斷它的連線；回傳是否有它。"""
+        with self._lock:
+            conn = self._conns.get(spki)
+            session = self._sessions.get(spki)
+        if conn is None and session is None:
+            return False
+        if session is not None:
+            self._end_session(session)
+        if conn is not None:
+            conn[0].abort(reason)
+        self._release_if_idle()
+        return True
+
+    def _claim(self, spki: bytes, link: Link, done: threading.Event) -> str | None:
+        """取得服務名額：同一台電腦的舊連線先被中斷並收拾完。
+
+        Returns:
+            None 表示成功；不行時是給 A 的 `busy` 原因（B 自己在跑字幕、已達上限）。
+        """
+        with self._lock:
+            current = self._conns.get(spki)
         if current is not None:
-            old_spki, old_link, old_done = current
-            if old_spki != spki:
-                return False
+            old_link, old_done = current
             old_link.abort("the same computer reconnected")
             if not old_done.wait(TAKEOVER_TIMEOUT):
                 logger.warning("the previous connection did not finish in time")
-                return False
+                return BUSY_REASON
+        max_clients = self._max_clients()
         with self._lock:
-            if self._current is not None or self._closing:
-                return False
-            if self._owner is None:
+            if self._closing or spki in self._conns:
+                return BUSY_REASON
+            holders = self._holder_keys()
+            # 斷線後保留中的 session 也佔名額；同一台電腦重連（續接）不是新的一台
+            if spki not in holders and len(holders) >= max_clients:
+                logger.info(
+                    "refused a computer: already serving %d of %d",
+                    len(holders),
+                    max_clients,
+                )
+                return FULL_REASON
+            if not self._gpu_held:
                 if not self._acquire_gpu():
-                    return False
-                self._owner = spki
-            elif self._owner != spki:
-                return False  # 別台電腦的 session 正在等續接
-            self._current = (spki, link, done)
+                    return BUSY_REASON
+                self._gpu_held = True
+            self._conns[spki] = (link, done)
         self._changed()
-        return True
+        return None
 
     def _changed(self) -> None:
         if self._on_change is None:
@@ -540,25 +644,32 @@ class RemoteServer:
             # 只是給介面的通知：出錯不能影響連線
             logger.exception("the remote server change callback failed")
 
-    def _unclaim(self, link: Link) -> None:
+    def _unclaim(self, spki: bytes, link: Link) -> None:
         with self._lock:
-            mine = self._current is not None and self._current[1] is link
+            current = self._conns.get(spki)
+            mine = current is not None and current[0] is link
             if mine:
-                self._current = None
+                del self._conns[spki]
         self._release_if_idle()
         if mine:
             self._changed()
 
     def _release_if_idle(self) -> None:
-        """沒有連線、也沒有等待續接的 session 時歸還 GPU 使用權。"""
+        """沒有連線、等待續接的 session、也沒有共用模型（載入中或還沒關完）時歸還 GPU 使用權。
+
+        共用模型的載入不能中斷：所有場次都走了、模型還在載入或關閉中就歸還的話，這台自己的
+        字幕會在同一張卡上同時載入另一份。
+        """
         with self._lock:
             if (
-                self._owner is None
-                or self._current is not None
-                or self._session is not None
+                not self._gpu_held
+                or self._conns
+                or self._sessions
+                or self._group is not None
+                or self._closing_groups
             ):
                 return
-            self._owner = None
+            self._gpu_held = False
         self._release_gpu()
         self._changed()
 
@@ -580,7 +691,7 @@ class RemoteServer:
             link.join(5.0)
             return
         if hello.intent == "probe":
-            link.send(self._welcome(detect=True))
+            link.send(self._welcome(spki, detect=True))
             link.close(1000, "probe answered")
             link.join(5.0)
             return
@@ -592,8 +703,9 @@ class RemoteServer:
                 link.join(5.0)
             return
         done = threading.Event()
-        if not self._claim(spki, link, done):
-            link.send(rp.busy("this computer is busy (another session is running)"))
+        refused = self._claim(spki, link, done)
+        if refused is not None:
+            link.send(rp.busy(refused))
             link.close(1013, "busy")
             link.join(5.0)
             return
@@ -601,7 +713,7 @@ class RemoteServer:
         lost = False
         try:
             # 開字幕時不重新偵測硬體（nvidia-smi、翻譯伺服器要數秒）：用快取，沒有就不帶
-            link.send(self._welcome(detect=False))
+            link.send(self._welcome(spki, detect=False))
             while True:
                 message = connection.recv(timeout=IDLE_TIMEOUT)
                 if session is not None:
@@ -611,8 +723,12 @@ class RemoteServer:
                     continue
                 parsed = rp.parse_client(message)
                 if isinstance(parsed, rp.SessionStart):
-                    if session is not None and not session.ended.is_set():
-                        raise rp.ProtocolViolation("a session is already running")
+                    if session is not None:
+                        if not session.ended.is_set():
+                            raise rp.ProtocolViolation("a session is already running")
+                        # 上一場自己結束了（pipeline 回 idle）：先放掉它的元件與共用模型的
+                        # 名額，否則最後一台離開時模型也不會關閉
+                        self._end_session(session)
                     session = self._start_session(link, spki, parsed)
                 elif isinstance(parsed, rp.SessionResume):
                     if session is not None:
@@ -650,7 +766,7 @@ class RemoteServer:
                 if session is not None:
                     self._leave(session, link, lost)
             finally:
-                self._unclaim(link)
+                self._unclaim(spki, link)
                 done.set()
                 link.close()
                 link.join(5.0)
@@ -691,12 +807,13 @@ class RemoteServer:
             return None
         return hello
 
-    def _welcome(self, *, detect: bool) -> str:
+    def _welcome(self, spki: bytes, *, detect: bool) -> str:
         asr = self._settings().asr
         return rp.welcome(
             self._app_version,
             {"fast": asr.fast_model, "final": asr.final_model},
             self._host_info(detect=detect),
+            self.serving(spki),
         )
 
     def _host_info(self, *, detect: bool) -> dict[str, Any] | None:
@@ -719,7 +836,7 @@ class RemoteServer:
         self, connection: ServerConnection, link: Link, spki: bytes, hello: rp.Hello
     ) -> None:
         """`hello intent manage` 之後：讀一則請求、處理、回覆（呼叫端關閉連線）。不佔 GPU。"""
-        link.send(self._welcome(detect=False))
+        link.send(self._welcome(spki, detect=False))
         try:
             request = rp.parse_client(_text(connection.recv(timeout=IDLE_TIMEOUT)))
         except TimeoutError:
@@ -734,7 +851,7 @@ class RemoteServer:
             return
         by = self._peer_name(spki)
         if isinstance(request, rp.HostSetModels):
-            link.send(self._set_models(by, request))
+            link.send(self._set_models(by, spki, request))
         elif isinstance(request, rp.HostDownload):
             self._download(
                 link,
@@ -748,8 +865,20 @@ class RemoteServer:
             )
             link.close(1008, "protocol violation")
 
-    def _set_models(self, by: str, request: rp.HostSetModels) -> str:
-        """檢查後交給宿主套用；回 `host.updated`（新的能力，fit 依新組合重算）或 `host.error`。"""
+    def _set_models(self, by: str, spki: bytes, request: rp.HostSetModels) -> str:
+        """檢查後交給宿主套用；回 `host.updated`（新的能力，fit 依新組合重算）或 `host.error`。
+
+        別台電腦（不同 SPKI）的 session 在進行或保留中時拒絕：它們共用這組模型，換掉會影響
+        別人（「一對多」第 3 點）。只有提出的那台自己在用時照舊可以換（下一場生效）。
+        """
+        with self._lock:
+            others = [owner for owner in self._sessions if owner != spki]
+        if others:
+            logger.warning(
+                "refused to change this computer's models: %d other computer(s) use them",
+                len(others),
+            )
+            return rp.host_error("settings_error", OTHERS_USING_DETAIL)
         problem = self._asr_problem(request.asr.values()) if request.asr else None
         if problem is None and request.translation:
             problem = self._translation_problem(request.translation.values())
@@ -913,37 +1042,42 @@ class RemoteServer:
     ) -> _Session:
         """開始一場（模型用這台的設定；A 只帶白名單內的設定）。"""
         settings = rp.session_settings(self._settings(), start)
-        # A 不續接、直接開新的一場：保留中的舊 session（同一台電腦的）先結束、釋放模型
-        self._drop_retained()
+        # A 不續接、直接開新的一場：這台電腦保留中的舊 session 先結束（別台的不動）
+        self._drop_retained(owner)
         with self._lock:
-            session = _Session(
-                self._next_session_id,
-                start.mode,
-                owner,
-                (settings.asr.fast_model, settings.asr.final_model),
-            )
+            session = _Session(self._next_session_id, start.mode, owner)
             self._next_session_id += 1
-            self._session = session
+            self._sessions[owner] = session
+            running = [s for s in self._sessions.values() if not s.ended.is_set()]
+            if len(running) > 1:
+                # 同時跑的場次共用模型、互相拖慢：這段期間量到的速度都不是這台的真實速度
+                for other in running:
+                    other.overlapped = True
         session.attach(link)
         link.send(rp.session_started(session.id))
-        threading.Thread(
-            target=self._load,
-            args=(session, settings),
-            name=f"remote-session-{session.id}",
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=self._load,
+                args=(session, settings),
+                name=f"remote-session-{session.id}",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            # 開不了執行緒：這場不留在 `_sessions`，否則 GPU 使用權永遠不會歸還
+            logger.exception("cannot start remote session %d", session.id)
+            self._end_session(session)
+            raise
         self._changed()  # 這台的畫面立刻顯示「正在替〇〇處理」
         return session
 
     def _resume(
         self, link: Link, owner: bytes, resume: rp.SessionResume
     ) -> _Session | None:
-        """接回保留中的 session；不行（過期、別台電腦、編號不符）時回 `resume_failed`。"""
+        """接回這台電腦保留中的 session；不行（過期、編號不符）時回 `resume_failed`。"""
         with self._lock:
-            session = self._session
+            session = self._sessions.get(owner)
             ok = (
                 session is not None
-                and session.owner == owner
                 and session.id == resume.session_id
                 and not session.attached
             )
@@ -964,7 +1098,7 @@ class RemoteServer:
         timer = threading.Timer(delay, self._expire, args=(session,))
         timer.daemon = True
         with self._lock:
-            if self._session is not session:
+            if self._sessions.get(session.owner) is not session:
                 return
             session.retain = timer
         logger.info(
@@ -974,43 +1108,173 @@ class RemoteServer:
 
     def _expire(self, session: _Session) -> None:
         with self._lock:
-            if self._session is not session or session.attached:
+            if (
+                self._sessions.get(session.owner) is not session
+                or session.attached
+                # `_resume` 已在鎖內取消這個計時器、正要在鎖外接上連線：不能結束它
+                or session.retain is None
+            ):
                 return
             # 在同一把鎖內摘掉：之後到的 session.resume 一定看到「沒有可接回的 session」，
             # 不會剛接上就被結束（審查第 9 點）
-            self._session = None
+            del self._sessions[session.owner]
         logger.info("remote session %d was not resumed in time; ending it", session.id)
+        self._changed()
         self._end_session(session)
         self._release_if_idle()
 
-    def _drop_retained(self) -> None:
-        """結束等待續接的 session（沒有連線接著的那一場）。"""
+    def _drop_retained(self, owner: bytes | None) -> None:
+        """結束等待續接的 session（沒有連線接著的）：`owner` 指定時只結束那台電腦的。"""
         with self._lock:
-            session = self._session
-        if session is not None and not session.attached:
-            self._end_session(session)
+            sessions = [
+                session
+                for spki, session in self._sessions.items()
+                if owner is None or spki == owner
+            ]
+        for session in sessions:
+            if not session.attached:
+                self._end_session(session)
         self._release_if_idle()
+
+    # --- 共用的辨識模型（ADR 0008） -------------------------------------------------
+
+    def _join_group(
+        self, session: _Session, settings: Settings
+    ) -> tuple[_AsrGroup, bool]:
+        """加入目前的共用模型；沒有時建立一組。回傳（那一組, 是否由這場負責載入）。
+
+        已有一組時一律加入，即使這台設定裡的模型已經被改掉：同時只能有一組（顯示記憶體），
+        新的設定在這組被最後一場放掉、下次重新載入時才生效。
+        """
+        with self._lock:
+            group = self._group
+            loader = group is None
+            if group is None:
+                group = _AsrGroup((settings.asr.fast_model, settings.asr.final_model))
+                self._group = group
+            group.users[session.id] = session
+            # 載入中所有人都停了、又有新的一場加入：載入完照樣要用，預熱也不必省
+            group.cancelled.clear()
+            session.group = group
+            session.models = group.models
+        return group, loader
+
+    def _leave_group(self, session: _Session) -> None:
+        """這場不再用共用模型；最後一場離開時關閉它（載入中則交給載入的那場關閉）。"""
+        with self._lock:
+            group, session.group = session.group, None
+            if group is None:
+                return
+            group.users.pop(session.id, None)
+            if group.users:
+                return
+            if not group.ready.is_set():
+                group.cancelled.set()
+                return
+            retired, shared = self._retire_group(group)
+        if retired:
+            self._finish_retire(shared)
+
+    def _retire_group(self, group: _AsrGroup) -> tuple[bool, SharedAsr | None]:
+        """收掉這組（呼叫端持有 `_lock`）：回傳（這次是否真的收掉, 要關閉的模型）。
+
+        關閉在鎖外做（`_finish_retire`）；`_closing_groups` 讓關完之前不歸還 GPU 使用權。
+        """
+        if group.retired:
+            return False, None
+        group.retired = True
+        shared, group.shared = group.shared, None
+        if self._group is group:
+            self._group = None
+        self._closing_groups += 1
+        return True, shared
+
+    def _finish_retire(self, shared: SharedAsr | None) -> None:
+        """關閉收掉的那組模型，再看 GPU 使用權能不能歸還。"""
+        if shared is not None:
+            self._close_shared(shared)
+        with self._lock:
+            self._closing_groups -= 1
+        self._release_if_idle()
+
+    @staticmethod
+    def _close_shared(shared: SharedAsr) -> None:
+        try:
+            shared.close()
+        except Exception:
+            # 收尾失敗只記錄：最壞情況是模型物件不回到模型池，交給參照計數釋放
+            logger.exception("releasing the shared ASR models failed")
+        else:
+            logger.info("released the shared ASR models %s", "/".join(shared.models))
+
+    def _load_group(self, group: _AsrGroup, settings: Settings, mode: Mode) -> None:
+        """載入共用模型（在第一場的載入執行緒上；載入本身不能中斷），結果交給等著的每一場。"""
+
+        def progress(step: str, done: int, total: int) -> None:
+            with self._lock:
+                waiting = list(group.users.values())
+            data = {"step": step, "done": done, "total": total}
+            for waiter in waiting:
+                waiter.send_status("loading", None, None, data)
+
+        shared: SharedAsr | None = None
+        error: tuple[str, str] | None = None
+        try:
+            shared = self._components.load_shared(
+                settings, mode, progress=progress, cancelled=group.cancelled
+            )
+        except FileNotFoundError as exc:
+            error = ("model_not_downloaded", str(exc))
+        except Exception as exc:
+            logger.exception("loading the shared ASR models failed")
+            error = ("load_error", f"{type(exc).__name__}: {exc}")
+        abandoned: SharedAsr | None = None
+        retired = False
+        with self._lock:
+            group.shared = shared
+            group.error = error
+            if error is not None or not group.users:
+                # 失敗、或載入中每一場都停了：下一場重新載入
+                retired, abandoned = self._retire_group(group)
+            group.ready.set()
+        if retired:
+            self._finish_retire(abandoned)
+
+    def _wait_group(self, session: _Session, group: _AsrGroup) -> bool:
+        """等共用模型載入結束；這場先被停止時回 False（它離開那組由 `_end_session` 處理）。"""
+        while not group.ready.wait(GROUP_POLL_SECS):
+            if session.cancelled.is_set():
+                return False
+        return True
 
     def _load(self, session: _Session, settings: Settings) -> None:
         status = session.send_status
         status("loading", None)
-        try:
-            components = self._build_components(
-                settings,
-                session.mode,
-                progress=lambda step, done, total: status(
-                    "loading", None, None, {"step": step, "done": done, "total": total}
-                ),
-                cancelled=session.cancelled,
-            )
-        except FileNotFoundError as exc:
-            status("error", str(exc), "model_not_downloaded")
-            session.ended.set()
+        group, loader = self._join_group(session, settings)
+        if loader:
+            self._load_group(group, settings, session.mode)
+        if not self._wait_group(session, group) or session.cancelled.is_set():
+            self._leave_group(session)
             return
-        except Exception as exc:
-            logger.exception("loading a remote session failed")
-            status("error", f"{type(exc).__name__}: {exc}", "load_error")
+        with self._lock:
+            shared, error = group.shared, group.error
+        if error is not None or shared is None:
+            code, detail = error or ("load_error", "the shared models were released")
+            status("error", detail, code)
             session.ended.set()
+            self._leave_group(session)
+            return
+        try:
+            components = self._components.build_session(shared, settings, session.mode)
+        except Exception as exc:
+            session.ended.set()
+            self._leave_group(session)
+            if session.cancelled.is_set():
+                # 建立途中被停止：共用模型可能剛被最後一場放掉；這場已回過 idle，不再報錯
+                logger.info("remote session %d stopped while starting", session.id)
+                return
+            logger.exception("building a remote session failed")
+            status("error", f"{type(exc).__name__}: {exc}", "load_error")
             return
 
         def on_log(level: str, message: str) -> None:
@@ -1021,6 +1285,9 @@ class RemoteServer:
             if state in ("idle", "error"):
                 session.ended.set()
             status(state, detail, None if state != "error" else "pipeline_error")
+
+        def on_metrics(name: str, data: Mapping[str, Any]) -> None:
+            self._send_metrics(session, name, data)
 
         # 「檢查停止 → 建立並啟動 pipeline」與 `_end_session` 互斥：Pipeline.stop() 不能與
         # start() 同時進行（會 join 還沒啟動的執行緒），停止後也不能再啟動
@@ -1044,7 +1311,7 @@ class RemoteServer:
             session.metrics = MetricsReporter(
                 session.id,
                 pipeline,
-                session.send_metrics,
+                on_metrics,
                 self._metrics_interval,
                 gpu_usage=None if sampler is None else sampler.get,
                 observer=None if session.speed is None else session.speed.observe,
@@ -1056,6 +1323,28 @@ class RemoteServer:
                 logger.exception("starting a remote session failed")
                 status("error", f"{type(exc).__name__}: {exc}", "load_error")
                 session.ended.set()
+
+    def _send_metrics(
+        self, session: _Session, name: str, data: Mapping[str, Any]
+    ) -> None:
+        """送這場的 metrics，但 `final_busy` 換成整台的（各場加總、上限 1；「一對多」第 5 點）。
+
+        A 的負荷圖因此看得到 B 整體忙不忙；`backlog` 等其他欄位仍是這場自己的。
+        """
+        own = data.get("final_busy")
+        with self._lock:
+            session.final_busy = (
+                float(own)
+                if isinstance(own, int | float) and not isinstance(own, bool)
+                else None
+            )
+            others = [
+                s.final_busy
+                for s in self._sessions.values()
+                if s is not session and not s.ended.is_set()
+            ]
+        total = _total_busy([session.final_busy, *others])
+        session.send_metrics(name, {**data, "final_busy": total})
 
     def _on_audio(self, session: _Session | None, data: bytes) -> None:
         if session is None or session.ended.is_set() or session.audio_ended:
@@ -1086,9 +1375,9 @@ class RemoteServer:
             if session.retain is not None:
                 session.retain.cancel()
                 session.retain = None
-            current = self._session is session
+            current = self._sessions.get(session.owner) is session
             if current:
-                self._session = None
+                del self._sessions[session.owner]
         if current:
             self._changed()
         session.cancelled.set()
@@ -1105,21 +1394,39 @@ class RemoteServer:
             self._release(session)
         session.ended.set()
 
-    @staticmethod
-    def _release(session: _Session) -> None:
+    def _release(self, session: _Session) -> None:
+        """釋放這場的元件（呼叫端持有 `session.lock`），再離開共用模型。"""
         if session.metrics is not None:
             session.metrics.stop()
             session.metrics = None
         recorder, session.speed = session.speed, None
         if recorder is not None:
-            try:
-                recorder.save()
-            except Exception:
-                # 速度校正只是輔助：記 warning 後照常釋放（error 會在 A 端變成錯誤提醒）
-                logger.warning("saving the speed measurement failed", exc_info=True)
+            with self._lock:
+                overlapped = session.overlapped
+            if overlapped:
+                logger.info(
+                    "session %d ran alongside others; not recording its speed",
+                    session.id,
+                )
+            else:
+                try:
+                    recorder.save()
+                except Exception:
+                    # 速度校正只是輔助：記 warning 後照常釋放（error 會在 A 端變成錯誤提醒）
+                    logger.warning("saving the speed measurement failed", exc_info=True)
         components, session.components = session.components, None
         if components is not None:
             release_components(components)
+        # 這場的 ASR 副本已關閉；最後一場離開時共用模型才放回模型池
+        self._leave_group(session)
+
+
+def _total_busy(values: Iterable[float | None]) -> float | None:
+    """各場 `final_busy` 的加總（上限 1，與 metrics 事件同樣取到小數三位）；都沒有時 None。"""
+    known = [value for value in values if value is not None]
+    if not known:
+        return None
+    return round(min(sum(known), 1.0), 3)
 
 
 def _text(message: str | bytes) -> str:

@@ -180,7 +180,7 @@ class TranslationSettings:
     Attributes:
         allow_restricted: 使用者是否確認自己不在翻譯模型授權排除的地區（例如 HY-MT 的授權
             不適用於歐盟、英國、南韓）。預設 False：引擎不知道使用者身在何處，用語系猜地區
-            並不可靠。推薦組合目前只用沒有地區限制的 Qwen3.5（`RECOMMENDATION_TIERS`），
+            並不可靠。推薦組合目前只用沒有地區限制的模型（Qwen3.5；`RECOMMENDATION_TIERS`），
             所以實際只影響手動選用這些模型時的驗證警告，不阻止使用者手動選用。
         keep_warm_secs: session 執行中翻譯請求停了這麼多秒，就對本機翻譯伺服器送一次
             預熱請求，讓模型不被卸載（Ollama 預設閒置 5 分鐘就卸載；新版 Ollama 已由請求帶的
@@ -272,6 +272,9 @@ COMPUTE_MODES: tuple[str, ...] = ("local", "remote")
 COMPUTE_LISTEN_PORT_RANGE = (1024, 65534)
 COMPUTE_PORT_RANGE = COMPUTE_LISTEN_PORT_RANGE
 DEFAULT_COMPUTE_PORT = 47100
+COMPUTE_MAX_CLIENTS_RANGE = (1, 8)
+"""運算主機同時服務幾台電腦（ADR 0008）：共用一組辨識模型，台數多了每台都變慢。"""
+DEFAULT_MAX_CLIENTS = 4
 MAX_COMPUTE_HOST_CHARS = 253
 # 主機名稱或 IP（IPv4、IPv6、Tailscale 的 MagicDNS 名稱）：只有英數字、點、連字號、冒號；
 # 不接受協定、路徑、空白或帳密——只用來連線，不能變成 URL 注入或讀到別的東西。
@@ -293,6 +296,8 @@ class ComputeSettings:
             Tailscale 位址選一個。
         listen_port: 當運算主機時監聽的埠（配對用它＋1）。與 `port` 分開：這台既連別台、
             也被別台連時兩者可以不同。
+        max_clients: 當運算主機時最多同時服務幾台電腦（含斷線後保留、等待續接的），
+            1–8（docs/specs/remote-compute.md「一對多」）。降低時不斷開已連上的電腦，只擋新的。
 
     遠端運算用的模型一律是運算主機自己設定裡的；要換就從這台改運算主機的設定
     （`remote.host_set_models`，docs/specs/compute-capacity.md「七」）。
@@ -304,6 +309,7 @@ class ComputeSettings:
     server_enabled: bool = False
     listen_host: str = ""
     listen_port: int = DEFAULT_COMPUTE_PORT
+    max_clients: int = DEFAULT_MAX_CLIENTS
 
 
 def _default_media() -> ModeSettings:
@@ -416,6 +422,7 @@ class Settings:
                 "server_enabled": self.compute.server_enabled,
                 "listen_host": self.compute.listen_host,
                 "listen_port": self.compute.listen_port,
+                "max_clients": self.compute.max_clients,
             },
             "shortcuts": {"enabled": self.shortcuts.enabled},
             "subtitle": copy.deepcopy(self.subtitle),
@@ -969,6 +976,7 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
             "server_enabled",
             "listen_host",
             "listen_port",
+            "max_clients",
             *_RETIRED_COMPUTE_KEYS,
         ),
     )
@@ -1003,6 +1011,11 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
             section.get("listen_port", _legacy_listen_port(section, default)),
             "compute.listen_port",
             *COMPUTE_LISTEN_PORT_RANGE,
+        ),
+        max_clients=_integer(
+            section.get("max_clients", default.max_clients),
+            "compute.max_clients",
+            *COMPUTE_MAX_CLIENTS_RANGE,
         ),
     )
 

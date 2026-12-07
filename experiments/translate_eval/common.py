@@ -58,6 +58,21 @@ EVAL_SETS: dict[str, EvalSet] = {
 }
 
 
+# 沒有參考譯文、只能用無參考（QE）指標比較的資料集。不放進 EVAL_SETS：chrF／BLEU／COMET
+# 的計分與報表都假設有參考譯文。
+ASR_SET = "zh_asr"
+QE_SETS: dict[str, EvalSet] = {
+    ASR_SET: EvalSet(
+        ASR_SET,
+        "kikitori 辨識輸出 ja→zh（YODAS YouTube，large-v3 完整路徑）",
+        "zh-TW",
+        True,
+        "",
+    )
+}
+ALL_SETS: dict[str, EvalSet] = {**EVAL_SETS, **QE_SETS}
+
+
 @dataclass(frozen=True)
 class SystemConfig:
     """一組受測設定：模型＋溫度＋是否帶前文。
@@ -76,6 +91,8 @@ class SystemConfig:
             （`TranslationRequest.history`），與 pipeline 開啟 `translation.multi_turn` 時相同。
         prefill: T4（2026-12）：不走品質評測，而是由 `prefill.py` 模擬即時路徑（原文逐步變長、
             以已穩定的譯文前綴 prefill 或不 prefill）；輸出是原文完整時的那一則即時譯文。
+        background: 前文改用 Hy-MT3 官方的「背景信息」範本（`run.py` 的
+            `hy3_background_messages()`），而不是 HY-MT1.5 的前文範本。
     """
 
     key: str
@@ -89,6 +106,15 @@ class SystemConfig:
     guard: bool = False
     multi_turn: bool = False
     prefill: bool | None = None
+    background: bool = False
+
+
+# 2026-12-06 的新候選；不在正式的 PRESETS 內，使用方式定義在 run.py 的 EXTRA_PRESETS
+# （這個檔只用標準庫，不能 import kikitori）。
+GEMMA4_E4B = "gemma4:e4b-it-q4_K_M"
+HY_MT3_7B = "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M"
+# 1.8B 用本機重建的模型：Ollama 從 hf.co 自動轉出的範本是壞的（見 Modelfile.hy-mt3-1.8b）。
+HY_MT3_18B = "hy-mt3-1.8b:q4_K_M"
 
 
 SYSTEMS: list[SystemConfig] = [
@@ -186,6 +212,35 @@ SYSTEMS: list[SystemConfig] = [
         guard=True,
         prefill=True,
     ),
+    # 2026-12-06（報告「日文翻譯最佳模型組合」）：新候選對現行 Qwen3.5。這些模型不在正式的
+    # PRESETS 內，使用方式定義在 run.py 的 EXTRA_PRESETS。
+    SystemConfig(
+        "g4e-ctx",
+        GEMMA4_E4B,
+        None,
+        True,
+        "Gemma 4 E4B｜t=0、前文、前文保險",
+        guard=True,
+    ),
+    SystemConfig("g4e-noctx", GEMMA4_E4B, None, False, "Gemma 4 E4B｜t=0｜無前文"),
+    SystemConfig("hy3-7-t0", HY_MT3_7B, None, False, "Hy-MT3 7B｜t=0｜無前文"),
+    SystemConfig(
+        "hy3-7-bg",
+        HY_MT3_7B,
+        None,
+        True,
+        "Hy-MT3 7B｜t=0｜前文（官方背景信息範本）",
+        background=True,
+    ),
+    SystemConfig("hy3-18-t0", HY_MT3_18B, None, False, "Hy-MT3 1.8B｜t=0｜無前文"),
+    SystemConfig(
+        "hy3-18-bg",
+        HY_MT3_18B,
+        None,
+        True,
+        "Hy-MT3 1.8B｜t=0｜前文（官方背景信息範本）",
+        background=True,
+    ),
 ]
 SYSTEMS_BY_KEY: dict[str, SystemConfig] = {s.key: s for s in SYSTEMS}
 GLOSSARY_SUFFIX = "-gloss"
@@ -236,6 +291,17 @@ CONTRASTS: list[tuple[str, str]] = [
     ("q4-m16", "q4-t3"),
     ("q9-m16", "q9-t3"),
     ("q4-t4-off", "q4-t4-on"),
+    # 2026-12-06：新候選對現行設定（9B 級：q9-m16；4B 級：q4-t0-ctx）
+    ("q9-m16", "g4e-ctx"),
+    ("q9-m16", "hy3-7-t0"),
+    ("q9-m16", "hy3-7-bg"),
+    ("q9-m16", "sakura-preset"),
+    ("q4-t0-ctx", "hy3-18-t0"),
+    ("q4-t0-ctx", "hy3-18-bg"),
+    ("g4e-noctx", "g4e-ctx"),
+    ("hy3-7-t0", "hy3-7-bg"),
+    ("hy3-18-t0", "hy3-18-bg"),
+    ("hy7-t0", "hy3-7-t0"),
 ]
 
 

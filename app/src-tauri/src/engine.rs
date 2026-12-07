@@ -1247,7 +1247,15 @@ mod tests {
             );
             let detect = detect.unwrap();
             assert!(settings.unwrap()["settings"]["asr"].is_object());
-            assert!(devices.unwrap()["devices"].is_array());
+            let devices = devices.unwrap();
+            let devices = devices["devices"].as_array().expect("devices array");
+            // The interface reads `hands_free` to warn about Bluetooth call quality.
+            assert!(devices.iter().all(|d| d["hands_free"].is_boolean()));
+            assert!(
+                devices
+                    .iter()
+                    .all(|d| d["stereo_device_id"].is_null() || d["stereo_device_id"].is_string())
+            );
             let gpu = &detect["hardware"]["gpus"][0];
             assert!(gpu["memory_total_mb"].as_u64().unwrap() > 0);
             assert!(gpu.get("vram_bytes").is_none());

@@ -7,7 +7,7 @@
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from kikitori.languages import (
@@ -21,7 +21,7 @@ from kikitori.translate.glossary import Term
 from kikitori.translate.languages import SAKURA_PAIRS
 from kikitori.translate.types import TranslationRequest
 
-PromptStyle = Literal["generic", "hunyuan_mt", "sakura"]
+PromptStyle = Literal["generic", "hunyuan_mt", "hunyuan_mt3", "sakura"]
 Message = dict[str, str]
 
 # HY-MT1.5 model card 語言表（https://huggingface.co/tencent/HY-MT1.5-7B）只取語言清單
@@ -301,6 +301,8 @@ def build_messages(
     """
     if style == "hunyuan_mt":
         return _hunyuan(request, terms)
+    if style == "hunyuan_mt3":
+        return _hunyuan_mt3(request, terms)
     if style == "sakura":
         return _sakura(request, terms)
     if style == "generic":
@@ -318,7 +320,8 @@ def _hunyuan(request: TranslationRequest, terms: Sequence[Term]) -> list[Message
     if terms:
         # 官方術語干預範本（model card「Prompt Template for terminology intervention」，
         # 2026-11-06 查閱）只有中文版，所以任何組合都用它與中文語言名；範本一次一條，
-        # 多條時逐行列出。HY-MT 的預設組不帶前文，術語與前文不會同時出現。
+        # 多條時逐行列出。HY-MT1.5 的預設組不帶前文；Hy-MT3 有術語時由
+        # `_hunyuan_mt3()` 先拿掉前文，所以術語與前文不會同時到這裡。
         target = _HUNYUAN_CHINESE_NAMES[target_code]
         lines = "\n".join(f"{t.source} 翻译成 {t.target}" for t in terms)
         content = (
@@ -346,6 +349,27 @@ def _hunyuan(request: TranslationRequest, terms: Sequence[Term]) -> list[Message
             f"Translate the following segment into {target}, "
             "without additional explanation.\n\n" + request.text
         )
+    return [{"role": "user", "content": content}]
+
+
+def _hunyuan_mt3(request: TranslationRequest, terms: Sequence[Term]) -> list[Message]:
+    # Hy-MT3 model card（https://huggingface.co/tencent/Hy-MT3-7B-GGUF，2026-12-06 查閱）的
+    # 預設與術語範本的中文版和 HY-MT1.5 相同，語言表的中文名稱也相同，所以沒有前文時直接
+    # 沿用 `_hunyuan()`。帶前文時不同：Hy-MT3 沒有列出 HY-MT1.5 的「参考上面的信息」
+    # 範本，改用它自己的「Structured Data 2」（背景信息）範本——translate_eval 的 hy3-7-bg
+    # 量的就是這個組合。官方沒有同時帶術語與背景的範本；術語直接決定譯名，所以有術語時
+    # 走術語範本、不帶前文。
+    if terms or not request.context:
+        return _hunyuan(replace(request, context=()), terms)
+    target_code = request.target_language
+    if target_code not in _HUNYUAN_CHINESE_NAMES:
+        raise InvalidRequestError(f"Hy-MT3 does not support target {target_code!r}")
+    content = (
+        "【背景信息】\n"
+        + "\n".join(request.context)
+        + f"\n\n请结合背景信息将以下文本翻译为{_HUNYUAN_CHINESE_NAMES[target_code]}。"
+        "\n\n【待翻译文本】\n" + request.text
+    )
     return [{"role": "user", "content": content}]
 
 
