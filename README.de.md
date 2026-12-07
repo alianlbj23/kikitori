@@ -184,6 +184,60 @@ Modelle werden nicht mit dem Installer verteilt; wenn Sie sie herunterladen, gel
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Kommerzielle Nutzung verboten**; wird nie empfohlen, nur manuell wählbar |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | Zustimmung vor dem Download erforderlich |
 
+## Rechenhost auf einem Server ohne Desktop
+
+Ein Computer mit guter Grafikkarte kann Erkennung und Übersetzung für deine anderen Computer übernehmen (in der App: „Verarbeitung“ → „Von einem anderen Computer verarbeiten lassen“). Ist dieser Computer ein Linux-Server, den du nur per SSH erreichst, führe kikitori dort aus dem Quellcode aus und starte es mit `./server.sh`. Die Menüs auf dem Server sind auf Chinesisch; die Schritte unten nennen deshalb die Nummern der Einträge.
+
+**Was der Server braucht**
+
+- git und [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, damit es nach dem Trennen der Verbindung weiterläuft
+- den NVIDIA-Treiber; ohne ihn läuft die Erkennung auf der CPU und ist deutlich langsamer
+- [Ollama](https://ollama.com/download) zum Übersetzen (für reine Erkennung nicht nötig)
+
+**Unter Ubuntu oder Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**Beim ersten Mal, im Menü von `server.sh`**
+
+1. `6` installiert die Abhängigkeiten. Beim ersten Mal werden Python und die Pakete heruntergeladen.
+2. `5` prüft uv, die Grafikkarte, Ollama und tmux.
+3. `2` öffnet das Rechenhost-Menü im Hintergrund (in tmux).
+
+**Danach, im Rechenhost-Menü**
+
+1. `6` wählt die Adresse, auf der gelauscht wird (dein lokales Netzwerk oder Tailscale).
+2. `4` bereitet die Modelle vor: Es lädt die für die Hardware empfohlenen Erkennungsmodelle herunter; Übersetzungsmodelle werden mit Ollama geladen.
+3. `1` startet die Bereitstellung. Der Bildschirm zeigt Adresse und Port (standardmäßig 47100).
+
+**Deinen Computer koppeln (einmal pro Computer)**
+
+1. Drücke auf dem Server während der Bereitstellung `p`. Er wartet bis zu fünf Minuten auf einen Computer.
+2. Öffne kikitori auf deinem Computer und wähle unter „Verarbeitung“ die Option „Von einem anderen Computer verarbeiten lassen“. Trage auf der Seite „Einstellungen“ unter „Arbeit an einen anderen Computer abgeben“ die Adresse des Servers ein und drücke „Koppeln“. Es erscheinen sechs Ziffern.
+3. Gib die sechs Ziffern auf dem Server ein.
+
+Hat der Server eine Firewall, öffne die Ports 47100 und 47101 (47101 dient dem Koppeln).
+
+**Weiterlaufen lassen, zurückkehren, stoppen**
+
+- Drücke Strg+B, lass los und drücke dann D, um den Bildschirm zu verlassen. Der Rechenhost läuft weiter, und du kannst SSH schließen.
+- `./server.sh`, dann `3`, holt den Bildschirm zurück.
+- `./server.sh`, dann `4`, stoppt ihn. Es wird vorher gefragt; die Computer, die ihn nutzen, werden getrennt.
+- Während der Bereitstellung: `p` Computer koppeln, `l` Computer auflisten, `d` einen trennen, `s` aktuelle Auslastung, `q` Bereitstellung stoppen.
+
+**Gut zu wissen**
+
+- Er startet nicht beim Hochfahren. Führe nach einem Neustart `./server.sh` erneut aus, wähle `2` und dann `1` im Rechenhost-Menü.
+- Starte ihn nicht mit `nohup` oder `&`: Das Skript lehnt das ab, weil der Rechenhost zum Koppeln ein Terminal braucht.
+- Das Terminal muss Chinesisch anzeigen können. Über SSH funktioniert das; eine reine Textkonsole am Bildschirm zeigt unter Umständen nur Kästchen.
+
 ## Für Entwickler
 
 - Architektur: [docs/architecture.md](docs/architecture.md); Modulspezifikationen: [docs/specs/](docs/specs/); Lernleitfaden: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Python-Abhängigkeiten installiere
 uv run python -m unittest discover -s tests   Python-Tests
 uv run ruff check                             Lint
 uv run kikitori                               Interaktives Menü (Engine starten, Audiogeräte auflisten …)
-./server.sh                                   Rechenhost-Menü auf einem Linux-Server ohne Oberfläche (SSH; läuft in tmux weiter)
+./server.sh                                   Rechenhost-Menü auf einem Linux-Server ohne Oberfläche (siehe oben)
 cd app && npm ci && npm run menu              Entwicklermenü der Desktop-App (benötigt Node und Rust)
 cd app && npm test && npx tsc --noEmit        Frontend-Tests und Typprüfung
 ```

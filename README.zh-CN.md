@@ -184,6 +184,60 @@ kikitori 本身以 MIT 许可发布（[LICENSE](LICENSE)）。第三方组件的
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **禁止商业用途**；不会被推荐，只能手动选择 |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | 下载前需同意 |
 
+## 在没有桌面的服务器上当运算主机
+
+显卡比较好的电脑可以替其他电脑做识别与翻译（app 里的“运算位置”→“用另一台电脑处理”）。如果那台是只能用 SSH 连进去的 Linux 服务器，就在上面从源码运行 kikitori，用 `./server.sh` 启动。服务器上的菜单是繁体中文，以下步骤以菜单的编号说明。
+
+**服务器上要先有**
+
+- git 与 [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux：SSH 断开后要继续运行才需要
+- NVIDIA 驱动程序：没有的话识别会用 CPU，慢很多
+- [Ollama](https://ollama.com/download)：翻译用（只做识别不需要）
+
+**在 Ubuntu 或 Debian 上**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**第一次使用，在 `server.sh` 的菜单**
+
+1. `6` 安装依赖。第一次会下载 Python 与依赖包。
+2. `5` 检查 uv、显卡、Ollama 与 tmux。
+3. `2` 在后台（tmux 里）打开运算主机菜单。
+
+**接着在运算主机菜单**
+
+1. `6` 选择监听地址（局域网，或 Tailscale）。
+2. `4` 准备模型：下载按硬件建议的识别模型；翻译模型用 Ollama 下载。
+3. `1` 开始提供运算。屏幕会显示地址与端口（默认 47100）。
+
+**与你的电脑配对（每台电脑一次）**
+
+1. 在服务器上，提供运算时按 `p`。服务器最多等 5 分钟让电脑来配对。
+2. 在你的电脑上打开 kikitori，“运算位置”选“用另一台电脑处理”。到设置页的“这台交给别台处理”填入服务器地址，按“配对”，屏幕会出现 6 位数字。
+3. 在服务器上输入那 6 位数字。
+
+服务器有防火墙时，要开放 47100 与 47101 两个端口（47101 是配对用）。
+
+**离开、回来与停止**
+
+- 按 Ctrl+B，松开后再按 D 可以离开屏幕。运算主机会继续运行，可以关掉 SSH。
+- `./server.sh` 选 `3` 回到屏幕。
+- `./server.sh` 选 `4` 停止。会先询问；正在使用的电脑会断开。
+- 提供运算时：`p` 配对新电脑、`l` 列出电脑、`d` 断开某一台、`s` 当前负荷、`q` 停止提供运算。
+
+**注意事项**
+
+- 开机不会自动启动。重启后要再运行 `./server.sh` 选 `2`，然后在运算主机菜单选 `1`。
+- 不要用 `nohup` 或 `&` 启动：脚本会拒绝，因为运算主机需要终端才能配对。
+- 终端要能显示中文。用 SSH 没问题；直接接显示器的纯文字控制台可能显示成方块。
+
 ## 给开发者
 
 - 架构：[docs/architecture.md](docs/architecture.md)；各模块规格：[docs/specs/](docs/specs/)；学习指南：[docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       安装 Python 依赖
 uv run python -m unittest discover -s tests   Python 测试
 uv run ruff check                             Lint
 uv run kikitori                               交互菜单（启动引擎、列出音频设备…）
-./server.sh                                   在只有文字界面的 Linux 服务器上打开运算主机菜单（SSH；可放进 tmux 持续运行）
+./server.sh                                   在只有文字界面的 Linux 服务器上打开运算主机菜单（见上文）
 cd app && npm ci && npm run menu              桌面程序的开发菜单（需要 Node 与 Rust）
 cd app && npm test && npx tsc --noEmit        前端测试与类型检查
 ```

@@ -184,6 +184,60 @@ Os modelos não são distribuídos com o instalador; ao baixá-los, valem as lic
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Uso comercial proibido**; nunca é recomendado, só pode ser escolhido manualmente |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | É preciso aceitar antes de baixar |
 
+## Host de processamento em um servidor sem área de trabalho
+
+Um computador com uma boa placa de vídeo pode fazer o reconhecimento e a tradução para os seus outros computadores (no app: “Processamento” → “Processar em outro computador”). Se esse computador for um servidor Linux que você só acessa por SSH, execute o kikitori lá a partir do código-fonte e inicie-o com `./server.sh`. Os menus do servidor estão em chinês, por isso os passos abaixo indicam o número de cada item.
+
+**O que o servidor precisa ter**
+
+- git e [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, para continuar em execução depois que você se desconectar
+- o driver da NVIDIA; sem ele o reconhecimento roda na CPU e fica muito mais lento
+- [Ollama](https://ollama.com/download), para traduzir (não é necessário só para reconhecimento)
+
+**No Ubuntu ou Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**Na primeira vez, no menu do `server.sh`**
+
+1. `6` instala as dependências. Na primeira vez, o Python e os pacotes são baixados.
+2. `5` verifica o uv, a placa de vídeo, o Ollama e o tmux.
+3. `2` abre o menu do host de processamento em segundo plano (dentro do tmux).
+
+**Depois, no menu do host de processamento**
+
+1. `6` escolhe o endereço em que ele escuta (sua rede local ou o Tailscale).
+2. `4` prepara os modelos: baixa os modelos de reconhecimento recomendados para o hardware; os modelos de tradução são baixados com o Ollama.
+3. `1` começa a atender. A tela mostra o endereço e a porta (47100 por padrão).
+
+**Pareie o seu computador (uma vez para cada computador)**
+
+1. No servidor, pressione `p` enquanto ele está atendendo. Ele espera um computador por até cinco minutos.
+2. No seu computador, abra o kikitori e escolha “Processar em outro computador” em “Processamento”. Em “Passar o trabalho para outro computador”, na página Configurações, digite o endereço do servidor e pressione “Parear”. Aparecem seis dígitos.
+3. No servidor, digite os seis dígitos.
+
+Se o servidor tiver firewall, abra as portas 47100 e 47101 (a 47101 é usada no pareamento).
+
+**Deixar em execução, voltar e parar**
+
+- Pressione Ctrl+B, solte e depois pressione D para sair da tela. O host de processamento continua em execução e você pode fechar o SSH.
+- `./server.sh` e depois `3` traz a tela de volta.
+- `./server.sh` e depois `4` o interrompe. Ele pergunta antes; os computadores que o estiverem usando são desconectados.
+- Enquanto atende: `p` parear um computador, `l` listar computadores, `d` desconectar um, `s` carga atual, `q` parar de atender.
+
+**Bom saber**
+
+- Ele não inicia junto com o servidor. Depois de reiniciar, execute `./server.sh` de novo, escolha `2` e depois `1` no menu do host de processamento.
+- Não o inicie com `nohup` nem com `&`: o script se recusa, porque o host de processamento precisa de um terminal para parear.
+- O terminal precisa exibir chinês. Por SSH funciona; um console de texto ligado direto a um monitor pode mostrar quadrados.
+
 ## Para desenvolvedores
 
 - Arquitetura: [docs/architecture.md](docs/architecture.md); especificações dos módulos: [docs/specs/](docs/specs/); guia de estudo: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Instala as dependências Python
 uv run python -m unittest discover -s tests   Testes Python
 uv run ruff check                             Lint
 uv run kikitori                               Menu interativo (iniciar o mecanismo, listar dispositivos de áudio…)
-./server.sh                                   Menu do host de computação em um servidor Linux só de texto (SSH; continua no tmux)
+./server.sh                                   Menu do host de processamento em um servidor Linux só de texto (veja acima)
 cd app && npm ci && npm run menu              Menu de desenvolvimento do app desktop (requer Node e Rust)
 cd app && npm test && npx tsc --noEmit        Testes do frontend e verificação de tipos
 ```

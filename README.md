@@ -184,6 +184,60 @@ Models are not distributed with the installer; their own licenses apply when you
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **Commercial use prohibited**; never recommended, can only be chosen manually |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | Must be accepted before download |
 
+## Compute host on a server without a desktop
+
+A computer with a good graphics card can do the recognition and translation for your other computers (in the app: “Processing” → “Let another computer do the work”). If that computer is a Linux server you only reach over SSH, run kikitori from source there and start it with `./server.sh`. The menus on the server are in Chinese, so the steps below go by item number.
+
+**What the server needs**
+
+- git and [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux, to keep running after you disconnect
+- the NVIDIA driver; without it recognition runs on the CPU, which is much slower
+- [Ollama](https://ollama.com/download), to translate (not needed for recognition only)
+
+**On Ubuntu or Debian**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**First time, in the `server.sh` menu**
+
+1. `6` installs the dependencies. The first time it downloads Python and the packages.
+2. `5` checks uv, the graphics card, Ollama and tmux.
+3. `2` opens the compute host menu in the background (inside tmux).
+
+**Then, in the compute host menu**
+
+1. `6` chooses the address to listen on (your local network, or Tailscale).
+2. `4` prepares the models: it downloads the recognition models recommended for the hardware; translation models are downloaded with Ollama.
+3. `1` starts serving. The screen shows the address and the port (47100 by default).
+
+**Pair your computer (once for each computer)**
+
+1. On the server, press `p` while it is serving. It waits up to five minutes for a computer.
+2. On your computer, open kikitori and choose “Let another computer do the work” under “Processing”. In “Hand the work to another computer” on the Settings page, enter the server's address and press “Pair”. Six digits appear.
+3. On the server, type the six digits.
+
+If the server has a firewall, open ports 47100 and 47101 (47101 is used for pairing).
+
+**Leaving it running, coming back, stopping**
+
+- Press Ctrl+B, release, then press D to leave the screen. The compute host keeps running and you can close SSH.
+- `./server.sh`, then `3`, brings the screen back.
+- `./server.sh`, then `4`, stops it. It asks first; the computers using it are disconnected.
+- While serving: `p` pair a computer, `l` list computers, `d` disconnect one, `s` current load, `q` stop serving.
+
+**Good to know**
+
+- It does not start at boot. After a restart, run `./server.sh` again, choose `2`, then `1` in the compute host menu.
+- Do not start it with `nohup` or `&`: the script refuses, because the compute host needs a terminal to pair.
+- The terminal must be able to show Chinese. Over SSH this works; a bare text console may show boxes instead.
+
 ## For developers
 
 - Architecture: [docs/architecture.md](docs/architecture.md); module specs: [docs/specs/](docs/specs/); learning guide: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Install Python dependencies
 uv run python -m unittest discover -s tests   Python tests
 uv run ruff check                             Lint
 uv run kikitori                               Interactive menu (start the engine, list audio devices…)
-./server.sh                                   Compute host menu on a text-only Linux server (SSH; can keep running in tmux)
+./server.sh                                   Compute host menu on a text-only Linux server (see above)
 cd app && npm ci && npm run menu              Desktop app development menu (requires Node and Rust)
 cd app && npm test && npx tsc --noEmit        Frontend tests and type checking
 ```

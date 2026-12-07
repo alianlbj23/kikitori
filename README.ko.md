@@ -184,6 +184,60 @@ kikitori 자체는 MIT 라이선스로 배포합니다([LICENSE](LICENSE)). 서�
 | Sakura-GalTransl | CC BY-NC-SA 4.0 | **상업적 이용 금지**. 추천되지 않으며 직접 선택해야만 사용 가능 |
 | NVIDIA cuBLAS | NVIDIA CUDA EULA | 다운로드 전 동의 필요 |
 
+## 데스크톱이 없는 서버를 처리 호스트로 쓰기
+
+그래픽 카드가 좋은 컴퓨터가 다른 컴퓨터의 인식과 번역을 대신 처리할 수 있습니다(앱의 “처리 위치” → “다른 컴퓨터에서 처리”). 그 컴퓨터가 SSH로만 접속하는 Linux 서버라면, 서버에서 kikitori를 소스에서 실행하고 `./server.sh`로 시작합니다. 서버의 메뉴는 중국어이므로 아래 단계는 항목 번호로 설명합니다.
+
+**서버에 필요한 것**
+
+- git과 [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- tmux: SSH 연결을 끊은 뒤에도 계속 실행하려면 필요
+- NVIDIA 드라이버: 없으면 인식이 CPU에서 실행되어 훨씬 느립니다
+- [Ollama](https://ollama.com/download): 번역용(인식만 할 때는 필요 없음)
+
+**Ubuntu 또는 Debian에서**
+
+```text
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tmux
+git clone https://github.com/alianlbj23/kikitori.git
+cd kikitori
+./server.sh
+```
+
+**처음 사용할 때, `server.sh` 메뉴에서**
+
+1. `6`은 의존성을 설치합니다. 처음에는 Python과 패키지를 내려받습니다.
+2. `5`는 uv, 그래픽 카드, Ollama, tmux를 확인합니다.
+3. `2`는 처리 호스트 메뉴를 백그라운드(tmux 안)에서 엽니다.
+
+**이어서, 처리 호스트 메뉴에서**
+
+1. `6`은 수신할 주소를 고릅니다(로컬 네트워크 또는 Tailscale).
+2. `4`는 모델을 준비합니다. 하드웨어에 맞는 추천 인식 모델을 내려받고, 번역 모델은 Ollama로 내려받습니다.
+3. `1`은 처리 제공을 시작합니다. 화면에 주소와 포트(기본값 47100)가 표시됩니다.
+
+**내 컴퓨터와 페어링하기(컴퓨터마다 한 번)**
+
+1. 서버에서 처리 제공 중에 `p`를 누릅니다. 컴퓨터가 페어링하러 오기를 최대 5분 동안 기다립니다.
+2. 내 컴퓨터에서 kikitori를 열고 “처리 위치”에서 “다른 컴퓨터에서 처리”를 고릅니다. 설정 페이지의 “이 컴퓨터의 처리를 다른 컴퓨터에 맡기기”에 서버 주소를 입력하고 “페어링”을 누르면 6자리 숫자가 나타납니다.
+3. 서버에서 그 6자리 숫자를 입력합니다.
+
+서버에 방화벽이 있으면 포트 47100과 47101(47101은 페어링용)을 열어 주세요.
+
+**화면 떠나기, 돌아오기, 중지하기**
+
+- Ctrl+B를 눌렀다 떼고 D를 누르면 화면을 떠납니다. 처리 호스트는 계속 실행되므로 SSH를 닫아도 됩니다.
+- `./server.sh`에서 `3`을 고르면 화면으로 돌아옵니다.
+- `./server.sh`에서 `4`를 고르면 중지합니다. 먼저 확인을 묻고, 사용 중인 컴퓨터는 연결이 끊깁니다.
+- 처리 제공 중: `p` 컴퓨터 페어링, `l` 컴퓨터 목록, `d` 한 대 연결 끊기, `s` 현재 부하, `q` 제공 중지.
+
+**알아 둘 점**
+
+- 부팅할 때 자동으로 시작되지 않습니다. 다시 시작한 뒤에는 `./server.sh`를 다시 실행해 `2`를 고르고, 처리 호스트 메뉴에서 `1`을 고릅니다.
+- `nohup`이나 `&`로 시작하지 마세요. 처리 호스트는 페어링에 터미널이 필요하므로 스크립트가 거부합니다.
+- 터미널이 중국어를 표시할 수 있어야 합니다. SSH에서는 문제없지만, 모니터에 직접 연결한 텍스트 콘솔에서는 네모로 보일 수 있습니다.
+
 ## 개발자용
 
 - 아키텍처: [docs/architecture.md](docs/architecture.md), 모듈별 명세: [docs/specs/](docs/specs/), 학습 가이드: [docs/learning/](docs/learning/README.md)
@@ -194,7 +248,7 @@ uv sync                                       Python 의존성 설치
 uv run python -m unittest discover -s tests   Python 테스트
 uv run ruff check                             Lint
 uv run kikitori                               대화형 메뉴(엔진 시작, 오디오 장치 목록…)
-./server.sh                                   텍스트 화면만 있는 Linux 서버에서 연산 호스트 메뉴 열기(SSH, tmux에서 계속 실행 가능)
+./server.sh                                   텍스트 화면만 있는 Linux 서버에서 처리 호스트 메뉴 열기(위 설명 참고)
 cd app && npm ci && npm run menu              데스크톱 앱 개발 메뉴(Node와 Rust 필요)
 cd app && npm test && npx tsc --noEmit        프런트엔드 테스트와 타입 검사
 ```
