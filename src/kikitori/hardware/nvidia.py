@@ -12,11 +12,17 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
-from kikitori.hardware.types import CublasInfo, CublasSource, GpuInfo, OsName
+from kikitori.hardware.types import (
+    CublasInfo,
+    CublasSource,
+    GpuInfo,
+    MemoryInfo,
+    OsName,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +45,15 @@ MAX_USAGE_VRAM_MB = 1_048_576
 _NA_VALUES = frozenset(
     {"[N/A]", "N/A", "[Not Supported]", "[Insufficient Permissions]"}
 )
+
+UNIFIED_GPU_MEMORY_FRACTION = 0.65
+"""統一記憶體的 NVIDIA 晶片（DGX Spark／GB10）：系統記憶體中算給 GPU 的比例。
+
+GPU 與 CPU 共用同一塊記憶體，`nvidia-smi` 不回報 VRAM。剩下的留給作業系統、CPU 端的
+程式與檔案快取；比例與 Apple Silicon 的 `recommend.APPLE_GPU_MEMORY_FRACTION` 相同
+（同樣是估計值，沒有在多台機器上量過）。
+"""
+_MIB = 1024 * 1024
 
 WINDOWS_CUBLAS_FILES = ("cublas64_12.dll", "cublasLt64_12.dll")
 LINUX_CUBLAS_FILES = ("libcublas.so.12", "libcublasLt.so.12")
@@ -71,9 +86,39 @@ def cublas_platform_supported(name: OsName, machine: str) -> bool:
     """CTranslate2 4.8.5 的 PyPI wheel 只有 Windows／Linux x86-64 支援 CUDA。
 
     Linux aarch64 的 wheel 只有 CPU（官方安裝文件：Jetson 需自行編譯），macOS 沒有 CUDA。
+    自行編譯的情況由 `find_cublas()` 另外判斷。
     """
     arch = machine.lower()
     return name in ("windows", "linux") and arch in ("amd64", "x86_64")
+
+
+def unified_gpu_memory_mb(memory: MemoryInfo) -> int | None:
+    """統一記憶體的 GPU 可以用多少記憶體（MiB）；系統記憶體未知時回傳 None。"""
+    if not memory.total_bytes:
+        return None
+    return int(memory.total_bytes / _MIB * UNIFIED_GPU_MEMORY_FRACTION)
+
+
+def _supported_cuda_types(device: str) -> Collection[str]:
+    # 用到才載入：x86-64 與 macOS 不走這裡，偵測硬體不該為此載入 CTranslate2
+    import ctranslate2
+
+    return ctranslate2.get_supported_compute_types(device)
+
+
+def ctranslate2_has_cuda(
+    supported_types: Callable[[str], Collection[str]] = _supported_cuda_types,
+) -> bool:
+    """安裝的 CTranslate2 是否以 CUDA 編譯、而且現在找得到可用的 CUDA 裝置。
+
+    給官方 wheel 沒有 CUDA 的平台（Linux aarch64）：使用者自行編譯後才會是 True。
+    """
+    try:
+        return bool(supported_types("cuda"))
+    except (ValueError, RuntimeError, OSError, ImportError) as exc:
+        # 沒有以 CUDA 編譯時丟 ValueError；驅動或函式庫有問題時是 RuntimeError／OSError
+        logger.info("CTranslate2 cannot use CUDA here: %s", exc)
+        return False
 
 
 def cublas_file_names(name: OsName) -> tuple[str, ...]:
@@ -141,12 +186,19 @@ def _is_compute_cap(value: str) -> bool:
 
 
 def parse_nvidia_smi_csv(
-    text: str, with_compute_cap: bool = True
+    text: str, with_compute_cap: bool = True, unified_memory_mb: int | None = None
 ) -> tuple[list[GpuInfo], list[str]]:
     """解析 `--format=csv,noheader,nounits` 的輸出。
 
     每行一張 GPU；格式不對的行跳過並回報原因。名稱放在第一欄，用 `rsplit` 取後面的
     固定欄位，名稱中萬一有逗號也不會錯位。
+
+    Args:
+        text: `nvidia-smi` 的標準輸出。
+        with_compute_cap: 查詢的欄位是否包含 `compute_cap`。
+        unified_memory_mb: `memory.total` 不可用（`[N/A]`）的 GPU 改用這個值當記憶體
+            總量，並標成統一記憶體（見 `unified_gpu_memory_mb()`）；None 或不是正數時
+            這種行照舊視為無法解析。
 
     Returns:
         （GPU 清單, 被跳過的行的錯誤訊息）。
@@ -167,6 +219,10 @@ def parse_nvidia_smi_csv(
             if not name or len(name) > MAX_GPU_NAME_CHARS or not name.isprintable():
                 raise ValueError("invalid GPU name")
             total = _optional_int(parts[1], "memory.total")
+            # 統一記憶體的晶片（GB10）沒有 VRAM 可以回報：改用呼叫端估的量
+            unified = total is None and (unified_memory_mb or 0) > 0
+            if unified:
+                total = unified_memory_mb
             if total is None or total <= 0:
                 raise ValueError("memory.total is missing")
             used = _optional_int(parts[2], "memory.used")
@@ -180,6 +236,7 @@ def parse_nvidia_smi_csv(
                     compute_capability=_optional_text(parts[4], _is_compute_cap)
                     if with_compute_cap
                     else None,
+                    unified_memory=unified,
                 )
             )
         except ValueError as exc:
@@ -218,10 +275,12 @@ def query_nvidia_gpus(
     executable: Path,
     run: Runner = subprocess.run,
     timeout: float = NVIDIA_SMI_TIMEOUT_SECS,
+    unified_memory_mb: int | None = None,
 ) -> tuple[list[GpuInfo], list[str]]:
     """執行 `nvidia-smi` 查詢 GPU。
 
     舊驅動（< 510）不認得 `compute_cap` 欄位，此時改用不含它的欄位重查。
+    `unified_memory_mb` 見 `parse_nvidia_smi_csv()`。
 
     Returns:
         （GPU 清單, 被跳過的行的錯誤訊息）。
@@ -246,7 +305,9 @@ def query_nvidia_gpus(
         raise NvidiaSmiError(
             f"nvidia-smi exited with {result.returncode}: {detail or '(no output)'}"
         )
-    gpus, errors = parse_nvidia_smi_csv(stdout, with_compute_cap=with_cap)
+    gpus, errors = parse_nvidia_smi_csv(
+        stdout, with_compute_cap=with_cap, unified_memory_mb=unified_memory_mb
+    )
     if not gpus and stdout.strip():
         raise NvidiaSmiError("; ".join(errors) or "unrecognised nvidia-smi output")
     return gpus, errors
@@ -411,13 +472,20 @@ def find_cublas(
     env: Mapping[str, str] | None = None,
     is_file: Callable[[Path], bool] = Path.is_file,
     glob_dirs: Callable[[str], list[str]] = glob.glob,
+    built_with_cuda: Callable[[], bool] = ctranslate2_has_cuda,
 ) -> CublasInfo:
     """依序在設定目錄、kikitori GPU 執行環境、系統目錄中找 cuBLAS 12。
 
     每個必要檔案取第一個找到的位置（與 `asr.preload_cuda_libraries()` 相同的規則）。
+
+    官方 wheel 沒有 CUDA 的 Linux 架構（aarch64）改問安裝的 CTranslate2 本身
+    （`built_with_cuda`）：自行編譯的版本連結哪一版 cuBLAS 由它決定、由系統載入器去找，
+    所以不找檔案，`library_dirs` 是空的。
     """
     supported = cublas_platform_supported(name, machine)
     names = cublas_file_names(name)
+    if not supported and name == "linux" and built_with_cuda():
+        return CublasInfo(supported_platform=True, available=True, source="system")
     if not supported or not names:
         return CublasInfo(supported_platform=False, available=False)
     env = os.environ if env is None else env

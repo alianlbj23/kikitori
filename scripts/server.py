@@ -27,6 +27,11 @@ SESSION_TARGET = f"={SESSION}"
 PANE_TARGET = f"={SESSION}:"
 # --no-dev：運算主機不需要測試與 lint 工具。--locked：只用 uv.lock 記錄的版本。
 HOST_COMMAND = ("uv", "run", "--locked", "--no-dev", "kikitori", "host")
+# 自行編譯的套件（wheel）放這裡，啟動運算主機時用 --with 疊在鎖定的環境上。給官方沒有
+# 提供 GPU 版的平台：例如 Linux aarch64（DGX Spark／GB10）要自己編 CUDA 版的 CTranslate2。
+# 不改 uv.lock、也不裝進 .venv，所以「安裝或更新相依套件」不會把它換回 PyPI 的版本。
+# build/ 不進版本控制：這些檔案只對編出它的那台電腦有效。
+LOCAL_WHEELS_DIR = ("build", "host-wheels")
 SYNC_COMMAND = ("uv", "sync", "--locked", "--no-dev")
 # 等背景的運算主機自己收尾（斷開連線、停止監聽）的秒數，過了才強制關閉。
 STOP_WAIT_SECONDS = 10
@@ -197,6 +202,29 @@ class Launcher:
         if code:
             self.out(f"無法接回背景的運算主機（tmux 結束碼 {code}）。")
 
+    # ---------------------------------------------------------------- 自行編譯的套件
+
+    def local_wheels(self) -> list[Path]:
+        """`build/host-wheels/` 裡的 wheel 檔（依檔名排序）；資料夾不存在時是空的。"""
+        folder = self.root.joinpath(*LOCAL_WHEELS_DIR)
+        try:
+            return sorted(
+                p for p in folder.iterdir() if p.suffix == ".whl" and p.is_file()
+            )
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            self.out(f"無法讀取 {folder}：{exc}")
+            return []
+
+    def host_command(self) -> list[str]:
+        """啟動運算主機選單的指令，帶上自行編譯的套件。"""
+        wheels = self.local_wheels()
+        if wheels:
+            self.out("使用自行編譯的套件：" + "、".join(w.name for w in wheels))
+        extra = [arg for wheel in wheels for arg in ("--with", str(wheel))]
+        return [*HOST_COMMAND[:-2], *extra, *HOST_COMMAND[-2:]]
+
     # ---------------------------------------------------------------- 選單各項
 
     def foreground(self) -> None:
@@ -205,7 +233,7 @@ class Launcher:
             self.out("背景已經有一個運算主機在執行；同時開兩個會搶同一個埠。")
             self.out("請改用「接回背景的運算主機」。")
             return
-        code = self.run(HOST_COMMAND, cwd=self.root, env=self.env)
+        code = self.run(self.host_command(), cwd=self.root, env=self.env)
         if code:
             self.out(f"運算主機選單沒有正常結束（結束碼 {code}）。")
 
@@ -228,7 +256,7 @@ class Launcher:
                 "env",
                 f"PATH={self.env.get('PATH', '')}",
                 "PYTHONUTF8=1",
-                *HOST_COMMAND,
+                *self.host_command(),
             )
             if created:
                 self.out("無法建立 tmux 工作階段。")
@@ -316,6 +344,10 @@ class Launcher:
                 self.out(
                     f"Ollama：已安裝，但連不上服務（ollama serve 沒有在執行？）：{text}"
                 )
+
+        wheels = self.local_wheels()
+        names = "、".join(w.name for w in wheels) if wheels else "沒有"
+        self.out(f"自行編譯的套件：{names}")
 
         if self.platform == "win32":
             return  # Windows 沒有 tmux，列出來只會讓人以為少裝了東西

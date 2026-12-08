@@ -297,6 +297,7 @@ sequenceDiagram
   - **為什麼從 bash 改成 Python**：運算主機也會是 Windows 或 macOS 的電腦，bash 的選單在 Windows 上不能用。各平台只差在 tmux：macOS 與 Linux 相同（提示的安裝指令不同）；**Windows 沒有 tmux，2～4 只說明改用 1 並讓視窗開著**，不提供背景模式。
   - **`kikitori host` 子指令**：直接進「運算主機」選單（不必先在主選單選 4），只給啟動選單（`scripts/server.py`）呼叫；本身仍是互動選單，不收其他參數。
   - 背景已經有運算主機時，前景那一項拒絕執行（兩個會搶同一個埠）。
+  - **自行編譯的套件**（2026-12-08）：`build/host-wheels/*.whl`（只看這一層的檔案，依檔名排序）在啟動運算主機時各加一組 `--with <路徑>`，疊在鎖定的環境上；不改 `uv.lock`、不裝進 `.venv`，所以「安裝或更新相依套件」不會把它換回 PyPI 的版本。給官方沒有 GPU 版的平台（Linux aarch64 要自己編 CUDA 版的 CTranslate2，見 hardware.md）。`build/` 不進版本控制：這些檔案只對編出它的那台電腦有效。「檢查環境」會列出目前有哪些。
   - 進 tmux 的指令用 `env` 帶 `PATH` 與 `PYTHONUTF8=1`：tmux 伺服器已經在執行時，新工作階段拿到的是伺服器啟動當時的環境。
   - 開機自動啟動仍然不做（見「尚未決定」）：重開機後要再登入執行一次。
   - `.gitattributes` 把 `*.sh`、`*.command` 固定為 LF（CRLF 的 shebang 找不到直譯器），`*.cmd` 固定為 CRLF。測試：`tests/test_server_menu.py` 注入假的指令執行器，三個平台的行為在任何一台電腦上都測；`tests/test_server_sh.py` 檢查三個啟動檔，並在 Linux／macOS 以虛擬終端機從 `server.sh` 一路跑到選單（`uv`／`tmux` 換成假指令）；`tests/test_cli.py` 測 `host` 子指令。

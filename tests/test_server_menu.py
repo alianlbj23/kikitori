@@ -6,6 +6,7 @@ nvidia-smi、ollama）換成只記錄參數的假實作，三種平台的行為�
 
 import importlib.util
 import os
+import tempfile
 import unittest
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -34,7 +35,9 @@ class World:
         platform: str = "linux",
         env: Mapping[str, str] | None = None,
         terminal: bool = True,
+        root: Path = ROOT,
     ) -> None:
+        self.root = root
         self.answers = list(answers)
         self.tools = set(tools)
         self.session = session
@@ -115,7 +118,7 @@ class World:
             env=self.env,
             platform=self.platform,
             is_terminal=lambda: self.terminal,
-            root=ROOT,
+            root=self.root,
         )
 
     @property
@@ -318,6 +321,83 @@ class BackgroundTest(unittest.TestCase):
         world = World(["4", "7"])
         self.assertEqual(world.main(), 0)
         self.assertIn("背景沒有運算主機在執行", world.screen)
+
+
+class LocalPackagesTest(unittest.TestCase):
+    """`build/host-wheels/` 裡自行編譯的套件（例如 CUDA 版的 CTranslate2）。"""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.wheels = self.root / "build" / "host-wheels"
+
+    def add(self, name: str) -> Path:
+        self.wheels.mkdir(parents=True, exist_ok=True)
+        path = self.wheels / name
+        path.write_bytes(b"")
+        return path
+
+    def test_packages_are_layered_over_the_locked_environment(self) -> None:
+        # --with 疊在鎖定的環境上：uv sync 不會把自己編的版本換回 PyPI 的
+        b = self.add("b-1.0-py3-none-any.whl")
+        a = self.add("a-1.0-cp312-cp312-linux_aarch64.whl")
+        world = World(["1", "7"], root=self.root)
+        self.assertEqual(world.main(), 0)
+        self.assertIn(
+            [
+                "uv",
+                "run",
+                "--locked",
+                "--no-dev",
+                "--with",
+                str(a),
+                "--with",
+                str(b),
+                "kikitori",
+                "host",
+            ],
+            world.calls,
+        )
+        self.assertIn("a-1.0-cp312-cp312-linux_aarch64.whl", world.screen)
+
+    def test_background_host_gets_the_same_packages(self) -> None:
+        a = self.add("a-1.0-py3-none-any.whl")
+        world = World(["2", "7"], root=self.root)
+        self.assertEqual(world.main(), 0)
+        (created,) = world.tmux_calls("new-session")
+        self.assertEqual(
+            created[-8:],
+            ["uv", "run", "--locked", "--no-dev", "--with", str(a), "kikitori", "host"],
+        )
+
+    def test_only_wheel_files_directly_in_the_folder_count(self) -> None:
+        self.add("notes.txt")
+        self.add("a-1.0-py3-none-any.whl.part")
+        (self.wheels / "nested.whl").mkdir()
+        world = World(["1", "7"], root=self.root)
+        self.assertEqual(world.main(), 0)
+        self.assertIn(HOST_COMMAND, world.calls)
+
+    def test_no_folder_means_the_plain_command(self) -> None:
+        world = World(["1", "7"], root=self.root)
+        self.assertEqual(world.main(), 0)
+        self.assertIn(HOST_COMMAND, world.calls)
+        self.assertNotIn("自行編譯的套件", world.screen)
+
+    def test_environment_check_lists_them(self) -> None:
+        self.add("ctranslate2-4.9.1-cp312-cp312-linux_aarch64.whl")
+        world = World(["5", "7"], root=self.root)
+        self.assertEqual(world.main(), 0)
+        self.assertIn(
+            "自行編譯的套件：ctranslate2-4.9.1-cp312-cp312-linux_aarch64.whl",
+            world.screen,
+        )
+
+    def test_environment_check_says_when_there_are_none(self) -> None:
+        world = World(["5", "7"], root=self.root)
+        self.assertEqual(world.main(), 0)
+        self.assertIn("自行編譯的套件：沒有", world.screen)
 
 
 class EnvironmentTest(unittest.TestCase):
