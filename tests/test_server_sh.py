@@ -1,7 +1,9 @@
-"""`server.sh`（運算主機啟動器）的測試。
+"""運算主機啟動檔（`server.sh`、`server.command`、`server.cmd`）的測試。
 
-腳本是 bash 的互動選單，只在 Linux／macOS 上用：以虛擬終端機（pty）驅動，`uv` 與 `tmux`
-換成只記錄參數的假指令，不真的啟動運算主機。Windows 上只檢查檔案本身（換行與 shebang）。
+啟動檔只負責找到 uv 再執行 `scripts/server.py`（選單本身，單元測試在
+`test_server_menu.py`）。這裡在 Linux／macOS 上以虛擬終端機（pty）從 `server.sh` 一路跑到
+選單：`uv` 換成假指令（啟動選單時改用目前的 Python 執行，其餘只記錄參數），`tmux` 也是
+假的，不真的啟動運算主機。Windows 上只檢查檔案本身（換行、shebang、執行的指令）。
 """
 
 import os
@@ -9,6 +11,7 @@ import select
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -17,11 +20,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "server.sh"
 BASH = shutil.which("bash")
-TIMEOUT_SECONDS = 30.0
+TIMEOUT_SECONDS = 60.0
 # 腳本自己用到的外部指令（uv、tmux 另外以假指令提供）。
-TOOLS = ("dirname", "sleep")
+TOOLS = ("dirname",)
+MENU_COMMAND = "uv run --no-project --python 3.12 python -X utf8 scripts/server.py"
 
+# 啟動選單的那一次不記錄，改用執行測試的 Python 真的把選單跑起來；選單之後叫的 uv
+# （run kikitori host、sync、--version）才記錄。
 FAKE_UV = """#!/bin/sh
+if [ "uv $*" = "$FAKE_MENU_COMMAND" ]; then
+    exec "$FAKE_PYTHON" -X utf8 scripts/server.py
+fi
 echo "uv $*" >> "$FAKE_LOG"
 if [ "$1" = "--version" ]; then echo "uv 0.0.0 (fake)"; fi
 exit "${FAKE_UV_STATUS:-0}"
@@ -52,6 +61,34 @@ class FileTest(unittest.TestCase):
     def test_gitattributes_keeps_shell_scripts_lf(self) -> None:
         rules = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
         self.assertIn("*.sh text eol=lf", rules)
+
+    def test_macos_launcher_uses_unix_newlines(self) -> None:
+        # Finder 直接執行 .command：CRLF 的 shebang 找不到直譯器
+        data = (ROOT / "server.command").read_bytes()
+        self.assertTrue(data.startswith(b"#!/bin/sh\n"))
+        self.assertNotIn(b"\r", data)
+
+    def test_windows_launcher_uses_crlf(self) -> None:
+        # cmd 會把只有 LF 的批次檔讀錯行（標籤找不到）
+        data = (ROOT / "server.cmd").read_bytes()
+        self.assertIn(b"\r\n", data)
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
+    def test_every_launcher_runs_the_same_menu(self) -> None:
+        # --no-project：相依套件還沒安裝時選單也要能開
+        for name in ("server.sh", "server.command", "server.cmd"):
+            with self.subTest(name):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                self.assertIn(MENU_COMMAND, text)
+
+    def test_every_launcher_explains_a_missing_uv(self) -> None:
+        for name in ("server.sh", "server.command", "server.cmd"):
+            with self.subTest(name):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("找不到 uv", text)
+                self.assertIn(
+                    "https://docs.astral.sh/uv/getting-started/installation/", text
+                )
 
 
 @unittest.skipUnless(
@@ -84,6 +121,8 @@ class MenuTest(unittest.TestCase):
             "HOME": str(self.tmp),
             "PATH": str(self.bin),
             "FAKE_LOG": str(self.log),
+            "FAKE_MENU_COMMAND": MENU_COMMAND,
+            "FAKE_PYTHON": sys.executable,
             "TERM": "dumb",
             **extra,
         }
@@ -207,8 +246,8 @@ class MenuTest(unittest.TestCase):
         )
 
     def test_stop_interrupts_first_and_kills_what_does_not_quit(self) -> None:
+        # 假的工作階段送 Ctrl+C 也不會結束：選單等滿 10 秒才強制關閉
         self.fake("tmux", FAKE_TMUX)
-        self.fake("sleep", "#!/bin/sh\nexit 0\n")
         code, screen = self.run_menu("4\ny\n7\n", FAKE_TMUX_HAS="0")
         self.assertEqual(code, 0, screen)
         calls = self.calls()
@@ -252,7 +291,7 @@ class MenuTest(unittest.TestCase):
             timeout=TIMEOUT_SECONDS,
         )
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("要在終端機裡執行", proc.stderr.decode("utf-8"))
+        self.assertIn("要在終端機裡執行", proc.stdout.decode("utf-8"))
         self.assertEqual(self.calls(), [])
 
 

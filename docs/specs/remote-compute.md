@@ -283,7 +283,7 @@ sequenceDiagram
 
   與 GUI 共用同一個設定資料夾與 `compute/`。啟動時顯示本機 SPKI 指紋；**不預設 `0.0.0.0`**（威脅模型筆記 §190）：第一次啟動列出這台電腦的私有網段與 Tailscale 位址讓使用者選，存進 `compute.listen_host`。「準備模型」重用引擎既有的建議與下載邏輯，不另寫一份。不做 systemd（見「尚未決定」）。
 
-  **啟動器 `server.sh`**（2026-12-07）：給只有文字介面的主機，放在專案根目錄，`./server.sh` 開選單（bash `select`，沒有參數）：
+  **啟動器**（2026-12-07；2026-12-08 改成 Python，三個平台共用）：給只有文字介面的主機。選單在 `scripts/server.py`（只用標準庫，相依套件還沒安裝時也能開）；專案根目錄的啟動檔只負責找到 uv 再執行它（`uv run --no-project --python 3.12 python -X utf8 scripts/server.py`）：Linux／macOS 終端機用 `./server.sh`，macOS 雙擊 `server.command`，Windows 雙擊 `server.cmd`。沒有參數，一律用編號選單：
 
   1. 開啟運算主機選單（前景；等於 `uv run --locked --no-dev kikitori host`）
   2. 在背景開啟運算主機選單（tmux 工作階段 `kikitori-server`；SSH 斷線後繼續執行）
@@ -293,12 +293,13 @@ sequenceDiagram
   6. 安裝或更新相依套件（`uv sync --locked --no-dev`）
   7. 離開
 
-  - **為什麼是 tmux，不是 `nohup`／`&`**：提供運算是前景的互動程式（執行中按 `p` 配對、輸入 6 位數），輸入一結束（EOF）就停止，丟到背景會立刻結束。腳本因此在標準輸入／輸出不是終端機時直接拒絕執行並說明。
-  - **`kikitori host` 子指令**：直接進「運算主機」選單（不必先在主選單選 4），只給 `server.sh` 呼叫；本身仍是互動選單，不收其他參數。
+  - **為什麼是 tmux，不是 `nohup`／`&`**：提供運算是前景的互動程式（執行中按 `p` 配對、輸入 6 位數），輸入一結束（EOF）就停止，丟到背景會立刻結束。選單因此在標準輸入／輸出不是終端機時直接拒絕執行並說明。
+  - **為什麼從 bash 改成 Python**：運算主機也會是 Windows 或 macOS 的電腦，bash 的選單在 Windows 上不能用。各平台只差在 tmux：macOS 與 Linux 相同（提示的安裝指令不同）；**Windows 沒有 tmux，2～4 只說明改用 1 並讓視窗開著**，不提供背景模式。
+  - **`kikitori host` 子指令**：直接進「運算主機」選單（不必先在主選單選 4），只給啟動選單（`scripts/server.py`）呼叫；本身仍是互動選單，不收其他參數。
   - 背景已經有運算主機時，前景那一項拒絕執行（兩個會搶同一個埠）。
   - 進 tmux 的指令用 `env` 帶 `PATH` 與 `PYTHONUTF8=1`：tmux 伺服器已經在執行時，新工作階段拿到的是伺服器啟動當時的環境。
   - 開機自動啟動仍然不做（見「尚未決定」）：重開機後要再登入執行一次。
-  - `.gitattributes` 把 `*.sh` 固定為 LF（CRLF 的 shebang 在 Linux 上找不到直譯器）。測試：`tests/test_server_sh.py` 以虛擬終端機驅動選單，`uv`／`tmux` 換成假指令（Linux／macOS）；`tests/test_cli.py` 測 `host` 子指令。
+  - `.gitattributes` 把 `*.sh`、`*.command` 固定為 LF（CRLF 的 shebang 找不到直譯器），`*.cmd` 固定為 CRLF。測試：`tests/test_server_menu.py` 注入假的指令執行器，三個平台的行為在任何一台電腦上都測；`tests/test_server_sh.py` 檢查三個啟動檔，並在 Linux／macOS 以虛擬終端機從 `server.sh` 一路跑到選單（`uv`／`tmux` 換成假指令）；`tests/test_cli.py` 測 `host` 子指令。
 
 ### 引擎方法、Tauri 指令與事件（T13 契約，2026-11-20 定案）
 

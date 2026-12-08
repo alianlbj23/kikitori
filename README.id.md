@@ -236,6 +236,7 @@ Jika server memakai firewall, buka port 47100 dan 47101 (47101 dipakai untuk pem
 
 - Tidak dimulai saat server dinyalakan. Setelah dinyalakan ulang, jalankan lagi `./server.sh`, pilih `2`, lalu `1` di menu host komputasi.
 - Jangan memulainya dengan `nohup` atau `&`: skrip akan menolak, karena host komputasi memerlukan terminal untuk pemasangan.
+- Menu yang sama berjalan di Windows dan macOS: klik dua kali `server.cmd` (Windows) atau `server.command` (macOS). Pilihan `2` sampai `4` memerlukan tmux (macOS: `brew install tmux`). Windows tidak punya tmux: gunakan `1` dan biarkan jendelanya terbuka.
 - Terminal harus bisa menampilkan aksara Mandarin. Lewat SSH tidak masalah; konsol teks yang terhubung langsung ke monitor mungkin menampilkan kotak-kotak.
 
 ## Untuk pengembang

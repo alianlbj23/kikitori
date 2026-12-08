@@ -236,6 +236,7 @@ If the server has a firewall, open ports 47100 and 47101 (47101 is used for pair
 
 - It does not start at boot. After a restart, run `./server.sh` again, choose `2`, then `1` in the compute host menu.
 - Do not start it with `nohup` or `&`: the script refuses, because the compute host needs a terminal to pair.
+- The same menu runs on Windows and macOS: double-click `server.cmd` (Windows) or `server.command` (macOS). Items `2` to `4` need tmux (macOS: `brew install tmux`). Windows has no tmux, so use `1` and keep the window open.
 - The terminal must be able to show Chinese. Over SSH this works; a bare text console may show boxes instead.
 
 ## For developers
