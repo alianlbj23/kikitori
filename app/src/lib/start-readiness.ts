@@ -10,7 +10,7 @@
  */
 
 import { t, type StringKey } from "./i18n";
-import { computeRole, formatHostPort, type ComputeSettings } from "./remote";
+import { computeRole, hostDisplay, type ComputeSettings } from "./remote";
 import type { BridgePhase } from "./types";
 
 /** Why 開始 cannot be pressed (most urgent first, see `startReadiness`). */
@@ -108,7 +108,7 @@ export function startNoteView(
 ): { text: string; actionLabel: string | null } | null {
   if (!readiness.reason) return null;
   return {
-    text: t(REASON_TEXT[readiness.reason], { host: formatHostPort(compute.host, compute.port) }),
+    text: t(REASON_TEXT[readiness.reason], { host: hostDisplay(compute) }),
     actionLabel: readiness.action ? t(ACTION_TEXT[readiness.action]) : null,
   };
 }

@@ -151,6 +151,10 @@ describe("readyChecklist", () => {
     expect(remote("10.0.0.5", "remote_unreachable")[1]).toMatchObject({ state: "error", actions: ["refresh_host", "use_local"] });
     expect(remote("10.0.0.5")[1]).toMatchObject({ state: "done", text: "由運算主機 10.0.0.5 辨識" });
     expect(remote("10.0.0.5")[2]).toMatchObject({ state: "done", text: "由運算主機翻譯" });
+    const named = readyChecklist(
+      input({ settings: { ...settings, compute: { ...compute("10.0.0.5"), host_label: "家裡桌機" } }, asrModels: null }),
+    );
+    expect(named[1]).toMatchObject({ state: "done", text: "由運算主機 家裡桌機（10.0.0.5） 辨識" });
   });
 
   it("does not repeat the compute host's fix on the 開始 row", () => {

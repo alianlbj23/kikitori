@@ -5,6 +5,7 @@ import { setLocale, t } from "./i18n";
 import {
   DEFAULT_COMPUTE,
   DEFAULT_COMPUTE_PORT,
+  MAX_HOST_LABEL_CHARS,
   MAX_HOST_MODELS,
   MAX_HOST_TRANSLATION_MODELS,
   PAIRING_FAILURES,
@@ -19,6 +20,7 @@ import {
   formatDigits,
   formatFingerprint,
   formatHostPort,
+  hostDisplay,
   hostInfoActions,
   hostInfoErrorText,
   hostInfoShortError,
@@ -64,6 +66,7 @@ import {
   serverPeerText,
   serverStateText,
   shortGpuName,
+  tidyHostLabel,
   validateRemoteForm,
   withServerEvent,
   type ComputeSettings,
@@ -121,6 +124,7 @@ describe("settings.compute", () => {
       {
         mode: "remote",
         host: "gpu-box.tail1234.ts.net",
+        host_label: "實驗室 GX10",
         port: 47200,
         server_enabled: true,
         listen_host: "fd7a::1",
@@ -137,6 +141,7 @@ describe("settings.compute", () => {
     expect(c).toEqual({
       mode: "remote",
       host: "gpu-box.tail1234.ts.net",
+      host_label: "實驗室 GX10",
       port: 47200,
       server_enabled: true,
       listen_host: "fd7a::1",
@@ -183,6 +188,7 @@ describe("settings.compute", () => {
       {
         mode: "cloud",
         host: "http://x/y",
+        host_label: "名".repeat(MAX_HOST_LABEL_CHARS + 1),
         port: 80,
         server_enabled: "yes",
         listen_host: "0.0.0.0; rm",
@@ -195,6 +201,7 @@ describe("settings.compute", () => {
     expect(warnings).toEqual([
       "compute.mode",
       "compute.host",
+      "compute.host_label",
       "compute.port",
       "compute.server_enabled",
       "compute.listen_host",
@@ -238,31 +245,63 @@ describe("compute host form", () => {
   });
 
   it("validates: an empty host is fine to save but not to pair", () => {
-    expect(validateRemoteForm({ host: "", port: "47100" }, false)).toEqual({});
-    expect(validateRemoteForm({ host: " ", port: "47100" }, true)).toEqual({ host: t("validation.remoteHostEmpty") });
-    expect(validateRemoteForm({ host: "10.0.0.2", port: "47100" }, true)).toEqual({});
-    const errors = validateRemoteForm({ host: "http://10.0.0.2", port: "80" }, true);
+    expect(validateRemoteForm({ host: "", label: "", port: "47100" }, false)).toEqual({});
+    expect(validateRemoteForm({ host: " ", label: "", port: "47100" }, true)).toEqual({ host: t("validation.remoteHostEmpty") });
+    expect(validateRemoteForm({ host: "10.0.0.2", label: "", port: "47100" }, true)).toEqual({});
+    const errors = validateRemoteForm({ host: "http://10.0.0.2", label: "", port: "80" }, true);
     expect(errors.host).toBe(t("validation.remoteHost", { max: 253 }));
     expect(errors.port).toBe(t("validation.remotePort", { min: 1024, max: 65534 }));
     // S13: the compute host's port and the one typed here have one range (pairing uses the next port).
-    expect(validateRemoteForm({ host: "10.0.0.2", port: "65535" }, true).port).toBe(portRangeError());
-    expect(validateRemoteForm({ host: "10.0.0.2", port: "65534" }, true)).toEqual({});
+    expect(validateRemoteForm({ host: "10.0.0.2", label: "", port: "65535" }, true).port).toBe(portRangeError());
+    expect(validateRemoteForm({ host: "10.0.0.2", label: "", port: "65534" }, true)).toEqual({});
   });
 
   it("round-trips the settings and only reports real changes", () => {
-    const saved = remote({ host: "10.0.0.2", port: 47200 });
+    const saved = remote({ host: "10.0.0.2", host_label: "實驗室 GX10", port: 47200 });
     const form = remoteFormFromSettings(saved);
-    expect(form).toEqual({ host: "10.0.0.2", port: "47200" });
+    expect(form).toEqual({ host: "10.0.0.2", label: "實驗室 GX10", port: "47200" });
     expect(remoteFormDiffers(form, saved)).toBe(false);
-    expect(remoteFormDiffers({ host: " 10.0.0.2 ", port: "47200" }, saved)).toBe(false);
-    expect(remoteFormDiffers({ host: "10.0.0.3", port: "47200" }, saved)).toBe(true);
-    expect(remoteFormPatch({ host: " 10.0.0.3 ", port: "47300" })).toEqual({ compute: { host: "10.0.0.3", port: 47300 } });
+    expect(remoteFormDiffers({ host: " 10.0.0.2 ", label: " 實驗室  GX10 ", port: "47200" }, saved)).toBe(false);
+    expect(remoteFormDiffers({ host: "10.0.0.3", label: "實驗室 GX10", port: "47200" }, saved)).toBe(true);
+    // Renaming alone is a change too (saved with 連線, like the address).
+    expect(remoteFormDiffers({ host: "10.0.0.2", label: "家裡桌機", port: "47200" }, saved)).toBe(true);
+    expect(remoteFormPatch({ host: " 10.0.0.3 ", label: " 家裡\t桌機 ", port: "47300" })).toEqual({
+      compute: { host: "10.0.0.3", host_label: "家裡 桌機", port: 47300 },
+    });
+  });
+
+  it("names the compute host: optional, tidied like the engine, at most 40 characters", () => {
+    expect(MAX_HOST_LABEL_CHARS).toBe(40);
+    expect(tidyHostLabel("  實驗室\tGX10 \n")).toBe("實驗室 GX10");
+    expect(tidyHostLabel("a\u0000b")).toBe("a b");
+    expect(tidyHostLabel("   ")).toBe("");
+    // Emoji (one character each to the engine, two UTF-16 units here) are counted as the engine counts them.
+    expect(tidyHostLabel("家裡 🖥️")).toBe("家裡 🖥️");
+    const ok = { host: "10.0.0.2", port: "47100" };
+    expect(validateRemoteForm({ ...ok, label: "" }, true)).toEqual({});
+    expect(validateRemoteForm({ ...ok, label: "🖥".repeat(40) }, true)).toEqual({});
+    expect(validateRemoteForm({ ...ok, label: "名".repeat(41) }, true)).toEqual({
+      label: t("validation.remoteHostLabel", { max: 40 }),
+    });
   });
 
   it("maps engine rejections back to the field", () => {
     expect(remoteFieldForEnginePath("compute.host: expected an IP address or host name")).toBe("host");
     expect(remoteFieldForEnginePath("compute.port: out of range")).toBe("port");
+    expect(remoteFieldForEnginePath("compute.host_label: at most 40 characters, got 41")).toBe("label");
     expect(remoteFieldForEnginePath("compute.mode: bad")).toBeNull();
+  });
+
+  it("shows the name beside the address when the user gave one", () => {
+    expect(hostDisplay(remote({ host: "100.112.132.126" }))).toBe("100.112.132.126");
+    expect(hostDisplay(remote({ host: "100.112.132.126", host_label: "實驗室 GX10" }))).toBe(
+      t("common.parenthetical", { text: "實驗室 GX10", note: "100.112.132.126" }),
+    );
+    expect(hostDisplay(remote({ host: "10.0.0.2", host_label: "家裡", port: 47200 }))).toBe(
+      t("common.parenthetical", { text: "家裡", note: "10.0.0.2:47200" }),
+    );
+    // No address yet: a name alone says nothing about where to connect.
+    expect(hostDisplay(remote({ host_label: "家裡" }))).toBe("");
   });
 
   it("shows the port only when it is not the default, bracketing IPv6", () => {
