@@ -35,7 +35,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from websockets.exceptions import ConnectionClosed
@@ -93,6 +93,12 @@ SEND_QUEUE = 256
 TAKEOVER_TIMEOUT = 10.0
 """同一台電腦重連時，最多等舊連線收拾（停止 pipeline、釋放模型）多久。"""
 MAX_PENDING_SAMPLES = 30 * rp.SAMPLE_RATE
+"""B 還沒處理的音訊上限。載入中超過時丟掉最舊的（冷啟動可能更久），執行中超過則 session 失敗。"""
+SKIP_MESSAGE = (
+    "this computer is still loading its models; "
+    "only the last {secs} s of audio from before it was ready will be subtitled"
+)
+"""載入中丟掉開頭音訊時給 A 的 `log`（A 的使用者才知道開頭為什麼沒有字幕）。"""
 ACK_EVERY_SAMPLES = rp.SAMPLE_RATE
 STOP_TIMEOUT = 5.0
 RETAIN_SECS = 45.0
@@ -176,6 +182,8 @@ class _Session:
         """B 這台的被動速度校正（hardware.md「速度校正」）；釋放時存檔。"""
         self.next_seq = 0
         self.audio_ended = False
+        self.skip_reported = False
+        """已告訴 A 載入中丟掉了開頭的音訊（只說一次；只在連線執行緒上讀寫）。"""
         self.acked = 0
         self.ended = threading.Event()
         self.lock = threading.Lock()
@@ -232,7 +240,18 @@ class _Session:
             out.send(text)
 
     def send_subtitle(self, update: SubtitleUpdate) -> None:
-        """字幕；完整字幕另外留在環狀緩衝（斷線前剛送出的那幾則可能沒到）。"""
+        """字幕；完整字幕另外留在環狀緩衝（斷線前剛送出的那幾則可能沒到）。
+
+        pipeline 的樣本位置從它讀到的第一個樣本起算；載入中丟掉的開頭加回去，A 看到的仍是
+        自己的時間軸。
+        """
+        skipped = self.source.dropped_samples
+        if skipped:
+            update = replace(
+                update,
+                start_sample=update.start_sample + skipped,
+                end_sample=update.end_sample + skipped,
+            )
         text = rp.event("subtitle", subtitle_event(update, self.id))
         with self._out_lock:
             if update.is_final:
@@ -1365,6 +1384,12 @@ class RemoteServer:
         except RuntimeError as exc:
             # 另一條執行緒剛結束這一場（斷開、過期、停止）：PushSource 已關閉
             raise rp.ProtocolViolation("the session has ended") from exc
+        if not session.skip_reported and session.source.dropped_samples:
+            # 只說一次：之後載入中每個訊框都會再丟一點
+            session.skip_reported = True
+            message = SKIP_MESSAGE.format(secs=MAX_PENDING_SAMPLES // rp.SAMPLE_RATE)
+            logger.warning("remote session %d: %s", session.id, message)
+            session.send(rp.event("log", {"level": "warning", "message": message}))
         received = session.source.received_samples
         if received - session.acked >= ACK_EVERY_SAMPLES:
             session.acked = received

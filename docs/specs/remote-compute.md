@@ -64,7 +64,8 @@
 - **B 只認得固定幾種訊息**（`remote/protocol.py`：hello、session.start／stop、set_translation、ping、音訊）。B 端**不能**沿用 stdio 引擎的指令分派表——那裡有 `models.pull_translation`、`models.delete`、`settings.set` 等。
 - **`session.start` 設定白名單**：語言、翻譯開關、術語表、原文校正、本場資訊、說話者標籤、切句時間；翻譯伺服器網址、模型、金鑰環境變數、ASR、遠端設定一律拒絕（否則能讓 B 把 API 金鑰送到別處或載入任意模型）。合併後照本機設定規則再驗證一次。
 - **WebSocket（`websockets` 17.4）**：關掉 permessage-deflate（壓縮炸彈）、不送 `Server` 版本標頭、**只接受沒有 `Origin` 標頭的連線**（瀏覽器一定帶 Origin，跨站 WebSocket 劫持因此被擋）、檢查 `Host`、單則訊息上限（文字 512 KiB、音訊 1 秒）、握手逾時 5 秒、閒置逾時、不用 `recv_streaming()`；A 端不走系統 proxy。
-- **音訊訊框先驗再處理**：長度大於 0 且為偶數、`seq` 遞增、`start_sample` 與已收到的樣本數連續；B 的音訊緩衝有上限，滿了讓 session 失敗而不是悄悄丟資料。
+- **音訊訊框先驗再處理**：長度大於 0 且為偶數、`seq` 遞增、`start_sample` 與已收到的樣本數連續；B 的音訊緩衝有上限（30 秒），執行中滿了讓 session 失敗而不是悄悄丟資料。
+- **載入中緩衝滿了丟最舊的音訊，不讓 session 失敗**（2026-12-09，GX10 實測）：B 載入模型時 pipeline 還沒開始讀，A 照常送音訊；冷啟動（Ollama 從磁碟載入模型約 60 秒）超過 30 秒時，舊做法一律斷線（`this computer cannot keep up`）。現在 `PushSource.start()` 之前只留最新 30 秒，丟掉的樣本數加回字幕的 `start_sample`／`end_sample`（時間軸仍是 A 的），`ack` 照收到的樣本數送（A 的未確認緩衝不會滿），並送一則 `log` warning 告訴 A 開頭的音訊沒有字幕。這和本機的行為一致：本機載入完才開始擷取，載入期間說的話本來就沒有字幕。pipeline 開始讀之後滿了才代表 B 真的跟不上，照舊讓 session 失敗。
 - **只用 JSON 與固定格式的二進位**：不用 pickle、`eval`，不用字串去查要呼叫的方法。
 - **A 把 B 的回傳當不可信輸入**：先驗證格式再轉成現有的 `subtitle` 事件（Rust 與 TS 端原本的驗證照舊）；介面維持不用 `innerHTML`；B 不能觸發 A 的任何指令（Open WebUI CVE-2025-64496 的教訓）。
 - **log 不記**音訊、字幕文字、術語表、配對數字、金鑰。
@@ -264,7 +265,7 @@ sequenceDiagram
 - **B 的 session 移到 `RemoteServer` 層**（審查第 3 點，T11 的第一步）：擁有者 SPKI、可替換的輸出端（新連線接手）、保留計時器；現在 `_Session` 綁在 `_handle` 的區域變數與連線閉包上。
 - **同一個 SPKI 的新連線取代舊連線**（審查第 1 點）：否則 A 10 秒就重連，B 卻要等舊連線逾時才放開 GPU，自己把自己擋成 `busy`；「停止後立刻再開始」也是同一個情況。不同 SPKI 才回 `busy`。
 - B 只接受**同一個 SPKI**、在保留期間內、`session_id` 相符的 `session.resume`，否則回 `resume_failed`，A 改成 `error remote_lost`。斷線期間 pipeline 進入 error／idle 時記下最終狀態，續接時送出。
-- 補送限速約 8 倍即時：`PushSource` 上限 30 秒，一口氣補送會溢位讓 session 失敗。
+- 補送限速約 8 倍即時：`PushSource` 上限 30 秒，執行中一口氣補送會溢位讓 session 失敗（載入中則會丟掉最舊的音訊）。
 - 時間：A 從最後收到訊息起 10 秒判定斷線、30 秒放棄；B 從最後收到訊息起保留 45 秒（必須比 A 長）。驗收的「拔網路 40 秒」預期結果是 `remote_lost`＋一鍵改用本機。
 - 斷線與保留期間 B 照樣持有 GPU 使用權；保留中的 session 也算在 `max_clients` 裡（一對多一節）。
 

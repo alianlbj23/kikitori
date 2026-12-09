@@ -66,6 +66,39 @@ class PushSourceTest(unittest.TestCase):
             s.push(tone(30))
         self.assertEqual(len(s.read(0.1)), 80)
 
+    def test_before_start_the_oldest_audio_makes_room(self) -> None:
+        # 運算主機還在載入模型（冷啟動可能超過緩衝上限）：沒人在讀不代表卡住，
+        # 只留最新的音訊，不讓這場失敗
+        s = PushSource(max_samples=100)
+        s.push(tone(60, 1))
+        s.push(tone(60, 2))
+        s.push(tone(30, 3))
+        self.assertEqual(s.received_samples, 150)  # A 的時間軸照算
+        self.assertEqual(s.dropped_samples, 50)
+        s.start()
+        chunk = s.read(0.1)
+        self.assertEqual(len(chunk), 100)
+        # 留下的是最後 100 個樣本：第一段只剩結尾 10 個
+        self.assertTrue(np.all(chunk[:10] == 1))
+        self.assertTrue(np.all(chunk[10:70] == 2) and np.all(chunk[70:] == 3))
+
+    def test_a_push_longer_than_the_limit_keeps_its_tail(self) -> None:
+        s = PushSource(max_samples=100)
+        s.push(np.arange(130, dtype=np.int16))
+        self.assertEqual(s.dropped_samples, 30)
+        s.start()
+        self.assertEqual(s.read(0.1).tolist(), list(range(30, 130)))
+
+    def test_after_start_nothing_is_dropped(self) -> None:
+        # 開始讀之後緩衝滿了才是真的跟不上：照舊讓 session 失敗，丟掉的樣本數不再變
+        s = PushSource(max_samples=100)
+        s.push(tone(120))
+        s.start()
+        s.push(tone(0))  # 空的不算
+        with self.assertRaises(PushSourceOverflow):
+            s.push(tone(1))
+        self.assertEqual(s.dropped_samples, 20)
+
     def test_rejects_bad_audio(self) -> None:
         s = PushSource(max_samples=100)
         s.start()
