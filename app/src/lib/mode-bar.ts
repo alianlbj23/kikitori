@@ -11,7 +11,7 @@
  */
 
 import { t, type StringKey } from "./i18n";
-import { computeRole, formatHostPort, hostSummary, type ComputeSettings, type HostInfo } from "./remote";
+import { computeRole, hostDisplay, hostSummary, type ComputeSettings, type HostInfo } from "./remote";
 import type { EngineState } from "./types";
 
 /** The role as the bar shows it: this computer only, using a compute host, or being one. */
@@ -92,7 +92,10 @@ export function modeBarView(input: ModeBarInput): ModeBarView {
       let detail: string;
       if (c.host === "") detail = t("modeBar.clientNoHost");
       else {
-        detail = input.host ? hostSummary(input.host) : formatHostPort(c.host, c.port);
+        // The name the user gave it first: the card alone does not say which machine it is.
+        if (!input.host) detail = hostDisplay(c);
+        else if (c.host_label === "") detail = hostSummary(input.host);
+        else detail = t("modeBar.join", { a: c.host_label, b: hostSummary(input.host) });
         if (link === "connected" && input.rttMs !== null) {
           detail = t("modeBar.join", { a: detail, b: t("compute.rtt", { ms: Math.round(input.rttMs) }) });
         }

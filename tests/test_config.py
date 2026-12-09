@@ -25,6 +25,7 @@ from kikitori.config import (
     write_json_atomic,
 )
 from kikitori.config import store as store_module
+from kikitori.config.settings import MAX_COMPUTE_HOST_LABEL_CHARS
 from kikitori.translate.glossary import GlossaryEntry
 
 
@@ -396,6 +397,7 @@ class ValidationTest(unittest.TestCase):
             {
                 "mode": "local",
                 "host": "",
+                "host_label": "",
                 "port": 47100,
                 "server_enabled": False,
                 "listen_host": "",
@@ -423,6 +425,40 @@ class ValidationTest(unittest.TestCase):
             Settings.from_dict(_with("compute", {"host": "  gpu-box "})).compute.host,
             "gpu-box",
         )
+
+    def test_compute_host_label_names_the_host_for_the_user(self) -> None:
+        # 使用者替運算主機取的名稱（例如「實驗室 GX10」），只顯示在 IP 旁邊，不用來連線
+        s = Settings.from_dict(
+            _with("compute", {"host": "100.112.132.126", "host_label": "實驗室 GX10"})
+        )
+        self.assertEqual(s.compute.host_label, "實驗室 GX10")
+        self.assertEqual(Settings.from_dict(s.to_dict()), s)
+        # 舊設定檔沒有這個欄位：沒有名稱
+        self.assertEqual(
+            Settings.from_dict(_with("compute", {"port": 50000})).compute.host_label, ""
+        )
+        # 貼上的控制字元與多餘空白整理掉（同配對名稱）；全形字、表情符號照留
+        for raw, clean in (
+            ("  實驗室\tGX10 \n", "實驗室 GX10"),
+            ("a\x00b", "a b"),
+            ("   ", ""),
+            ("家裡 🖥️", "家裡 🖥️"),
+        ):
+            with self.subTest(raw=raw):
+                got = Settings.from_dict(_with("compute", {"host_label": raw}))
+                self.assertEqual(got.compute.host_label, clean)
+        self.assertEqual(
+            Settings.from_dict(
+                _with("compute", {"host_label": "名" * MAX_COMPUTE_HOST_LABEL_CHARS})
+            ).compute.host_label,
+            "名" * MAX_COMPUTE_HOST_LABEL_CHARS,
+        )
+        # 太長不悄悄截斷：回報錯誤，介面在欄位旁說明
+        for value in ("名" * (MAX_COMPUTE_HOST_LABEL_CHARS + 1), 3, None, ["x"]):
+            with self.subTest(value=value):
+                with self.assertRaises(SettingsError) as ctx:
+                    Settings.from_dict(_with("compute", {"host_label": value}))
+                self.assertIn("compute.host_label", str(ctx.exception))
 
     def test_compute_listen_host_is_an_ip_address(self) -> None:
         # 運算主機的監聽位址：使用者從這台電腦的私有網段／Tailscale 位址選一個（不預設 0.0.0.0）

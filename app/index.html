@@ -939,6 +939,13 @@
                   <p class="field-help" data-i18n="remote.hostHelp"></p>
                   <p class="field-error" data-error-for="host"></p>
                 </div>
+                <!-- The user's own name for the compute host, shown beside its address (compute.host_label). -->
+                <div class="field">
+                  <label for="f-remote-host-label" data-i18n="remote.hostLabel"></label>
+                  <input id="f-remote-host-label" name="label" maxlength="80" autocomplete="off" />
+                  <p class="field-help" data-i18n="remote.hostLabelHelp"></p>
+                  <p class="field-error" data-error-for="label"></p>
+                </div>
                 <details class="advanced" id="remote-advanced">
                   <summary data-i18n="settings.advanced"></summary>
                   <div class="field">

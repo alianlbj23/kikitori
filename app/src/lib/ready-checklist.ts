@@ -15,7 +15,7 @@ import { formatBytes, percent } from "./format";
 import { joinList, t } from "./i18n";
 import { modeNoteText, type LanguageSettings } from "./rail";
 import { missingModels } from "./recommend";
-import { DEFAULT_COMPUTE, computeRole, formatHostPort, type ComputeSettings } from "./remote";
+import { DEFAULT_COMPUTE, computeRole, hostDisplay, type ComputeSettings } from "./remote";
 import { startNoteView, type StartNoteAction, type StartReadiness } from "./start-readiness";
 import type { AsrModel, DownloadProgressEvent, Mode, Settings, TranslationModel } from "./types";
 
@@ -87,7 +87,7 @@ function languagesRow(input: ChecklistInput): ChecklistRow {
 }
 
 function hostLabel(c: ComputeSettings): string {
-  return formatHostPort(c.host, c.port);
+  return hostDisplay(c);
 }
 
 function modelsRow(input: ChecklistInput): ChecklistRow {

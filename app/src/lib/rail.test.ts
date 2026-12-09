@@ -56,6 +56,11 @@ describe("railSummary", () => {
     expect(
       railSummary({ mode: "interpret", settings: ja, deviceName: "Mic", compute: remote, rttMs: 1, reconnecting: true })[2],
     ).toBe("運算：由 192.168.1.5 處理・重新連線中");
+    // The name the user gave the compute host goes in front of its address.
+    const named: ComputeSettings = { ...remote, host_label: "實驗室 GX10" };
+    expect(railSummary({ mode: "interpret", settings: ja, deviceName: "Mic", compute: named, rttMs: 12.4 })[2]).toBe(
+      "運算：由 實驗室 GX10（192.168.1.5） 處理・延遲 12 ms",
+    );
   });
 
   it("follows the interface language", () => {

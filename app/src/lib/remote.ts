@@ -35,6 +35,11 @@ export interface ComputeSettings {
   mode: ComputeMode;
   /** The compute host (IP or host name); "" = not set yet. */
   host: string;
+  /**
+   * The name the user gave the compute host ("實驗室 GX10"), shown beside its
+   * address so they know which machine it is; "" = none. Never used to connect.
+   */
+  host_label: string;
   /** The compute host's main port (A: where this computer connects). */
   port: number;
   /** This computer accepts other computers (B). */
@@ -59,6 +64,8 @@ export const LISTEN_PORT_RANGE: readonly [number, number] = [1024, 65534];
  */
 export const COMPUTE_PORT_RANGE: readonly [number, number] = LISTEN_PORT_RANGE;
 export const MAX_HOST_CHARS = 253;
+/** `compute.host_label`: the engine's `MAX_COMPUTE_HOST_LABEL_CHARS` (characters, not UTF-16 units). */
+export const MAX_HOST_LABEL_CHARS = 40;
 /** `compute.max_clients`: the engine's `COMPUTE_MAX_CLIENTS_RANGE` and default. */
 export const MAX_CLIENTS_RANGE: readonly [number, number] = [1, 8];
 export const DEFAULT_MAX_CLIENTS = 4;
@@ -70,6 +77,7 @@ const LISTEN_HOST_PATTERN = /^[0-9A-Fa-f.:]{2,45}$/;
 export const DEFAULT_COMPUTE: ComputeSettings = {
   mode: "local",
   host: "",
+  host_label: "",
   port: DEFAULT_COMPUTE_PORT,
   server_enabled: false,
   listen_host: "",
@@ -122,6 +130,10 @@ export function computeFromSettings(v: unknown, warn: (field: string) => void): 
   let host = d.host;
   if (typeof o.host === "string" && (o.host === "" || isValidHost(o.host))) host = o.host;
   else if (o.host !== undefined) warn("compute.host");
+  // An engine from before host labels sends none: no name, not a warning.
+  let hostLabel = d.host_label;
+  if (typeof o.host_label === "string" && hostLabelFits(tidyHostLabel(o.host_label))) hostLabel = tidyHostLabel(o.host_label);
+  else if (o.host_label !== undefined) warn("compute.host_label");
   let port = d.port;
   if (isValidPort(o.port)) port = o.port;
   else if (o.port !== undefined) warn("compute.port");
@@ -143,6 +155,7 @@ export function computeFromSettings(v: unknown, warn: (field: string) => void): 
   return {
     mode,
     host,
+    host_label: hostLabel,
     port,
     server_enabled: serverEnabled,
     listen_host: listenHost,
@@ -229,13 +242,33 @@ export function computeModePatch(mode: ComputeMode): Record<string, unknown> {
 /** Raw values of the "遠端運算" form (strings straight from the inputs). */
 export interface RemoteForm {
   host: string;
+  /** The name for the compute host (`compute.host_label`); may be blank. */
+  label: string;
   port: string;
 }
 
 export type RemoteFormErrors = Partial<Record<keyof RemoteForm, string>>;
 
 export function remoteFormFromSettings(c: ComputeSettings): RemoteForm {
-  return { host: c.host, port: String(c.port) };
+  return { host: c.host, label: c.host_label, port: String(c.port) };
+}
+
+/**
+ * A typed name as the engine stores it (`_host_label`): control characters
+ * become spaces, runs of spaces one, no spaces at either end. The zero-width
+ * joiner stays: emoji such as 👨‍💻 are built with it.
+ */
+export function tidyHostLabel(raw: string): string {
+  return raw
+    .replace(/(?!\u200d)\p{C}/gu, " ")
+    .split(/\s+/u)
+    .filter((part) => part !== "")
+    .join(" ");
+}
+
+/** Counted in characters like the engine (an emoji is one, not two UTF-16 units). */
+function hostLabelFits(label: string): boolean {
+  return [...label].length <= MAX_HOST_LABEL_CHARS;
 }
 
 /** The port typed into a form, or null when it is not an integer in range. */
@@ -265,6 +298,9 @@ export function validateRemoteForm(form: RemoteForm, requireHost: boolean): Remo
   } else if (!isValidHost(host)) {
     errors.host = t("validation.remoteHost", { max: MAX_HOST_CHARS });
   }
+  if (!hostLabelFits(tidyHostLabel(form.label))) {
+    errors.label = t("validation.remoteHostLabel", { max: MAX_HOST_LABEL_CHARS });
+  }
   if (parseListenPort(form.port) === null) errors.port = portRangeError();
   return errors;
 }
@@ -276,18 +312,25 @@ export function portRangeError(): string {
 
 /** Patch for `settings.set`; call only after `validateRemoteForm` passed. */
 export function remoteFormPatch(form: RemoteForm): Record<string, unknown> {
-  return { compute: { host: form.host.trim(), port: parseListenPort(form.port) ?? DEFAULT_COMPUTE_PORT } };
+  return {
+    compute: {
+      host: form.host.trim(),
+      host_label: tidyHostLabel(form.label),
+      port: parseListenPort(form.port) ?? DEFAULT_COMPUTE_PORT,
+    },
+  };
 }
 
 /** The form holds something other than the saved settings. */
 export function remoteFormDiffers(form: RemoteForm, c: ComputeSettings): boolean {
-  return form.host.trim() !== c.host || parsePort(form.port) !== c.port;
+  return form.host.trim() !== c.host || tidyHostLabel(form.label) !== c.host_label || parsePort(form.port) !== c.port;
 }
 
 /** Maps the engine's `"compute.host: …"` rejection back to the form field. */
 export function remoteFieldForEnginePath(message: string): keyof RemoteForm | null {
   const path = message.split(":", 1)[0]?.trim() ?? "";
   if (path === "compute.host") return "host";
+  if (path === "compute.host_label") return "label";
   if (path === "compute.port") return "port";
   return null;
 }
@@ -296,6 +339,16 @@ export function remoteFieldForEnginePath(message: string): keyof RemoteForm | nu
 export function formatHostPort(host: string, port: number): string {
   if (port === DEFAULT_COMPUTE_PORT) return host;
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+/**
+ * The compute host as the user knows it: 「實驗室 GX10（100.112.132.126）」 when
+ * they named it, else the address (`formatHostPort`). "" while no address is set.
+ */
+export function hostDisplay(c: ComputeSettings): string {
+  if (c.host === "") return "";
+  const address = formatHostPort(c.host, c.port);
+  return c.host_label === "" ? address : t("common.parenthetical", { text: c.host_label, note: address });
 }
 
 // ---------------------------------------------------------------- pairing digits and fingerprints
@@ -1145,7 +1198,7 @@ export function computeRailView(c: ComputeSettings, rttMs: number | null, status
   if (role === "remote") {
     if (c.host === "") return { hint: t("compute.hintNoHost"), error: false, rtt: null, action: "settings" };
     return {
-      hint: t("compute.hintRemote", { host: formatHostPort(c.host, c.port) }),
+      hint: t("compute.hintRemote", { host: hostDisplay(c) }),
       error: false,
       rtt: rttMs === null ? null : t("compute.rtt", { ms: Math.round(rttMs) }),
       action: null,

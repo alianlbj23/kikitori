@@ -97,6 +97,15 @@ describe("mode bar", () => {
     expect(modeBarView(input({ mode: "remote" })).text).toBe("使用運算主機：還沒設定");
   });
 
+  it("puts the name the user gave the compute host first", () => {
+    const named = { mode: "remote" as const, host: "10.0.0.2", host_label: "實驗室 GX10" };
+    expect(modeBarView(input(named, { host, rttMs: 3.4, session: "running" })).text).toBe(
+      "使用運算主機：實驗室 GX10・GTX 1080 Ti・11 GB・延遲 3 ms",
+    );
+    // Without the card's report: the name with the address it stands for.
+    expect(modeBarView(input(named)).text).toBe("使用運算主機：實驗室 GX10（10.0.0.2）");
+  });
+
   it("shows the link state (R7): standby, connecting while loading, connected once running", () => {
     expect(linkState("idle", false)).toBe("standby");
     expect(linkState("error", false)).toBe("standby");

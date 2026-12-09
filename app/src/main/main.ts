@@ -1000,6 +1000,7 @@ const el = {
   remoteForm: byId<HTMLFormElement>("remote-form"),
   remoteBlock: byId("remote-block"),
   remoteHost: byId<HTMLInputElement>("f-remote-host"),
+  remoteHostLabel: byId<HTMLInputElement>("f-remote-host-label"),
   remotePort: byId<HTMLInputElement>("f-remote-port"),
   remoteSave: byId<HTMLButtonElement>("remote-save"),
   remotePair: byId<HTMLButtonElement>("remote-pair"),
@@ -6118,19 +6119,19 @@ async function unpair(spki: string, role: UnpairRole): Promise<void> {
   }
 }
 
-// ----- A: the compute host form (address and port go with 配對 or 連線, never on their own)
+// ----- A: the compute host form (address, name and port go with 配對 or 連線, never on their own)
 
 function readRemoteForm(): RemoteForm {
-  return { host: el.remoteHost.value, port: el.remotePort.value };
+  return { host: el.remoteHost.value, label: el.remoteHostLabel.value, port: el.remotePort.value };
 }
 
 function showRemoteErrors(errors: RemoteFormErrors): void {
-  showFieldErrors(el.remoteForm, ["host", "port"] as const, errors);
+  showFieldErrors(el.remoteForm, ["host", "label", "port"] as const, errors);
 }
 
 /** S2: the first field with a mistake gets focus (the port sits under 進階, which opens). */
 function focusRemoteError(errors: RemoteFormErrors): void {
-  const field = errors.host ? el.remoteHost : errors.port ? el.remotePort : null;
+  const field = errors.host ? el.remoteHost : errors.label ? el.remoteHostLabel : errors.port ? el.remotePort : null;
   if (!field) return;
   revealInPage(field.closest<HTMLElement>(".field") ?? field);
   field.focus({ preventScroll: true });
@@ -6141,6 +6142,7 @@ function fillRemoteForm(settings: Settings, force = false): void {
   if (state.remoteDirty && !force) return;
   const form = remoteFormFromSettings(settings.compute);
   el.remoteHost.value = form.host;
+  el.remoteHostLabel.value = form.label;
   el.remotePort.value = form.port;
   state.remoteDirty = false;
   syncCloseGuard();
@@ -6170,7 +6172,13 @@ async function saveRemoteForm(form: RemoteForm, requireHost: boolean): Promise<b
     state.hostDownloads = new Map();
     void refreshHostInfo();
     // Typed more while saving: keep the newer text (it is still unsaved).
-    if (el.remoteHost.value === form.host && el.remotePort.value === form.port) state.remoteDirty = false;
+    if (
+      el.remoteHost.value === form.host &&
+      el.remoteHostLabel.value === form.label &&
+      el.remotePort.value === form.port
+    ) {
+      state.remoteDirty = false;
+    }
     syncCloseGuard();
     renderComputeRail();
     return true;

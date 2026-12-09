@@ -11,7 +11,7 @@
 
 import { languageName, t } from "./i18n";
 import { AUTO_LANGUAGE } from "./languages";
-import { computeRole, formatHostPort, type ComputeSettings } from "./remote";
+import { computeRole, hostDisplay, type ComputeSettings } from "./remote";
 import type { Platform } from "./shortcuts";
 import type { DeviceInfo, Mode, Settings } from "./types";
 
@@ -61,7 +61,7 @@ export function railSummary(input: RailSummaryInput): string[] {
   const c = input.compute;
   const role = computeRole(c);
   if (role === "remote" && c.host !== "") {
-    const where = t("compute.hintRemote", { host: formatHostPort(c.host, c.port) });
+    const where = t("compute.hintRemote", { host: hostDisplay(c) });
     lines.push(
       input.reconnecting
         ? t("rail.summaryComputeRtt", { compute: where, rtt: t("modeBar.linkReconnecting") })

@@ -95,6 +95,9 @@ describe("startNoteView", () => {
     const view = startNoteView(startReadiness(input({ compute, hostInfoCode: "remote_not_paired" })), compute);
     expect(view?.text).toContain("192.168.8.236");
     expect(view?.actionLabel).toBe(t("start.action.pair"));
+    const named = { ...compute, host_label: "實驗室 GX10" };
+    const namedView = startNoteView(startReadiness(input({ compute: named, hostInfoCode: "remote_not_paired" })), named);
+    expect(namedView?.text).toContain("實驗室 GX10（192.168.8.236:7860）");
   });
 
   it("gives every reason a sentence in every tested language", () => {
