@@ -268,7 +268,11 @@ class MenuTest(unittest.TestCase):
         code, screen = self.run_menu("5\n7\n")
         self.assertEqual(code, 0, screen)
         self.assertIn("uv：uv 0.0.0 (fake)", screen)
-        self.assertIn("找不到 nvidia-smi", screen)
+        # 選單在真的平台上跑：macOS 不找 nvidia-smi（Mac 沒有 NVIDIA 驅動程式）
+        if sys.platform == "darwin":
+            self.assertIn("macOS 沒有 NVIDIA 驅動程式", screen)
+        else:
+            self.assertIn("找不到 nvidia-smi", screen)
         self.assertIn("Ollama：找不到", screen)
         self.assertIn("tmux：找不到", screen)
 
