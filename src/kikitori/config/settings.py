@@ -276,6 +276,8 @@ COMPUTE_MAX_CLIENTS_RANGE = (1, 8)
 """運算主機同時服務幾台電腦（ADR 0008）：共用一組辨識模型，台數多了每台都變慢。"""
 DEFAULT_MAX_CLIENTS = 4
 MAX_COMPUTE_HOST_CHARS = 253
+MAX_COMPUTE_HOST_LABEL_CHARS = 40
+"""使用者替運算主機取的名稱最多幾個字：只顯示在位址旁與窄的左欄、橫幅裡，不必長。"""
 # 主機名稱或 IP（IPv4、IPv6、Tailscale 的 MagicDNS 名稱）：只有英數字、點、連字號、冒號；
 # 不接受協定、路徑、空白或帳密——只用來連線，不能變成 URL 注入或讀到別的東西。
 _COMPUTE_HOST = re.compile(r"^[A-Za-z0-9.:-]+$")
@@ -289,6 +291,8 @@ class ComputeSettings:
         mode: "local" 在這台電腦；"remote" 送到 `host:port` 的運算主機（要先配對）。
         host: 運算主機的 IP 或主機名稱（例如 Tailscale 的 `gpu-box.tail1234.ts.net`）；
             空字串表示還沒設定。
+        host_label: 使用者替 `host` 取的名稱（例如「實驗室 GX10」），只顯示在位址旁讓人認得
+            是哪台；不用來連線。空字串表示沒取名。換位址時不會自動清掉，和位址一起在表單上改。
         port: 要連的運算主機的埠（這台當 A 時用）。
         server_enabled: 這台電腦是否接受其他電腦連線、替它們運算（預設關閉）。
         listen_host: 當運算主機時監聽的位址（IP）；空字串表示還沒選。刻意不預設
@@ -305,6 +309,7 @@ class ComputeSettings:
 
     mode: Literal["local", "remote"] = "local"
     host: str = ""
+    host_label: str = ""
     port: int = DEFAULT_COMPUTE_PORT
     server_enabled: bool = False
     listen_host: str = ""
@@ -418,6 +423,7 @@ class Settings:
             "compute": {
                 "mode": self.compute.mode,
                 "host": self.compute.host,
+                "host_label": self.compute.host_label,
                 "port": self.compute.port,
                 "server_enabled": self.compute.server_enabled,
                 "listen_host": self.compute.listen_host,
@@ -972,6 +978,7 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
         (
             "mode",
             "host",
+            "host_label",
             "port",
             "server_enabled",
             "listen_host",
@@ -997,6 +1004,7 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
             _choice(section.get("mode", default.mode), "compute.mode", COMPUTE_MODES),
         ),
         host=host,
+        host_label=_host_label(section.get("host_label", default.host_label)),
         port=_integer(
             _legacy_port(section.get("port", default.port), default),
             "compute.port",
@@ -1018,6 +1026,28 @@ def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
             *COMPUTE_MAX_CLIENTS_RANGE,
         ),
     )
+
+
+def _host_label(value: object) -> str:
+    """`compute.host_label`：整理成一行（控制字元換成空白、空白合併），太長是錯誤。
+
+    和配對名稱的整理方式相同；不截斷，介面才能在欄位旁說明太長。
+    """
+    if not isinstance(value, str):
+        raise SettingsError(
+            f"compute.host_label: expected a string, got {type(value).__name__}"
+        )
+    text = "".join(
+        " " if unicodedata.category(ch).startswith("C") and ch != "‍" else ch
+        for ch in value
+    )
+    label = " ".join(text.split())
+    if len(label) > MAX_COMPUTE_HOST_LABEL_CHARS:
+        raise SettingsError(
+            f"compute.host_label: at most {MAX_COMPUTE_HOST_LABEL_CHARS} characters, "
+            f"got {len(label)}"
+        )
+    return label
 
 
 _RETIRED_COMPUTE_KEYS = ("remote_fast_model", "remote_final_model")
