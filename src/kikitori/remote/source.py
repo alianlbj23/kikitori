@@ -4,9 +4,14 @@
 連續音訊，所以只需要一個「別人推進來、pipeline 自己讀」的來源。網路執行緒呼叫 `push()`，
 pipeline 的 capture 執行緒呼叫 `read()`。
 
-緩衝有上限：pipeline 的 capture 迴圈只做切句，正常時遠比即時快；緩衝滿了代表 B 卡住了。
-這時丟掉音訊會讓樣本計數（字幕時間軸）錯位，所以丟出 `PushSourceOverflow` 讓 session 失敗、
-告訴 A，而不是悄悄丟資料。
+緩衝有上限，滿了怎麼辦分兩段：
+
+- `start()` 之前（B 還在載入模型）：沒人在讀是正常的，冷啟動卻可能比緩衝上限久（GX10 實測
+  Ollama 冷啟動約 60 秒）。這時丟掉最舊的音訊、只留最新的，`dropped_samples` 記下丟了多少，
+  B 把它加回字幕的樣本位置，時間軸仍是 A 的。
+- `start()` 之後：pipeline 的 capture 迴圈只做切句，正常時遠比即時快；緩衝滿了代表 B 真的
+  卡住了。這時丟掉音訊會讓樣本計數（字幕時間軸）錯位，所以丟出 `PushSourceOverflow` 讓 session
+  失敗、告訴 A，而不是悄悄丟資料。
 """
 
 import threading
@@ -39,14 +44,25 @@ class PushSource:
         self._chunks: deque[AudioChunk] = deque()
         self._pending = 0
         self._received = 0
+        self._dropped = 0
+        self._started = False
         self._closed = False
         self._cond = threading.Condition()
 
     @property
     def received_samples(self) -> int:
-        """目前為止收到的樣本總數（A 的時間軸；斷線續傳時用來對齊）。"""
+        """目前為止收到的樣本總數（A 的時間軸，含丟掉的；斷線續傳時用來對齊）。"""
         with self._cond:
             return self._received
+
+    @property
+    def dropped_samples(self) -> int:
+        """`start()` 之前為了騰出空間丟掉的開頭樣本數；之後不再變。
+
+        讀到的第 0 個樣本是 A 的第 `dropped_samples` 個樣本。
+        """
+        with self._cond:
+            return self._dropped
 
     @property
     def exhausted(self) -> bool:
@@ -55,15 +71,19 @@ class PushSource:
             return self._closed and self._pending == 0
 
     def start(self) -> None:
-        """`AudioSource` 介面：沒有裝置要開。"""
+        """`AudioSource` 介面：pipeline 開始讀了；之後緩衝滿了就是跟不上。"""
+        with self._cond:
+            self._started = True
 
     def push(self, audio: AudioChunk) -> None:
         """加入一段音訊（網路執行緒）。
 
+        `start()` 之前緩衝滿了會丟掉最舊的音訊（必要時連這段的開頭），不會失敗。
+
         Raises:
             ValueError: 不是一維 int16。
             RuntimeError: 已關閉。
-            PushSourceOverflow: 緩衝已滿（這段不會加入）。
+            PushSourceOverflow: `start()` 之後緩衝已滿（這段不會加入）。
         """
         if audio.ndim != 1 or audio.dtype != np.int16:
             raise ValueError(
@@ -74,14 +94,29 @@ class PushSource:
         with self._cond:
             if self._closed:
                 raise RuntimeError("the source is closed")
-            if self._pending + len(audio) > self._max:
+            if self._started and self._pending + len(audio) > self._max:
                 raise PushSourceOverflow(
                     f"{self._pending + len(audio)} samples would be pending, limit {self._max}"
                 )
             self._chunks.append(audio.copy())
             self._pending += len(audio)
             self._received += len(audio)
+            self._drop_oldest()
             self._cond.notify_all()
+
+    def _drop_oldest(self) -> None:
+        """丟掉開頭超出上限的樣本（呼叫端持有鎖；只在 `start()` 之前會超出）。"""
+        while self._pending > self._max:
+            head = self._chunks[0]
+            over = self._pending - self._max
+            if len(head) <= over:
+                self._chunks.popleft()
+                cut = len(head)
+            else:
+                self._chunks[0] = head[over:]
+                cut = over
+            self._pending -= cut
+            self._dropped += cut
 
     def read(self, timeout: float) -> AudioChunk:
         """等最多 `timeout` 秒，回傳目前累積的全部音訊；逾時或已讀完回空陣列。"""

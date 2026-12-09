@@ -503,6 +503,74 @@ class SessionTest(RemoteServerCase):
                         break
         self.assertEqual(states[-1], "idle")
 
+    def test_a_slow_cold_start_skips_the_oldest_audio_instead_of_failing(self) -> None:
+        # gx10 實測：Ollama 冷啟動約 60 秒，載入期間 A 照常送音訊，超過緩衝上限就斷線。
+        # 載入中只留最新的音訊；字幕時間仍是 A 的時間軸（加回丟掉的樣本數）
+        audio = _speech_track()
+        silence = np.zeros(len(audio), dtype=np.int16)
+        stream = np.concatenate((silence, audio))
+        limit = mock.patch.object(server_module, "MAX_PENDING_SAMPLES", len(audio))
+        limit.start()
+        self.addCleanup(limit.stop)
+        release = threading.Event()
+        self.components.gate = release
+        self.addCleanup(release.set)
+        messages: list[dict[str, Any]] = []
+        with self.connect() as ws:
+            self.hello(ws)
+            ws.send(rp.client_session_start("media", Settings()))
+            self.assertTrue(self.components.loading.wait(WAIT))
+            chunk = 1600
+            for seq, start in enumerate(range(0, len(stream), chunk)):
+                ws.send(rp.encode_audio(seq, start, stream[start : start + chunk]))
+            # B 依序處理訊息：回了 pong 就表示音訊全部收到了，這時才讓載入完成
+            ws.send(json.dumps({"type": "ping", "nonce": 1}))
+            while True:
+                m = rp.parse_server(ws.recv(timeout=WAIT))
+                messages.append(m)
+                if m["type"] == "pong":
+                    break
+            release.set()
+            stopped = False
+            while True:
+                m = rp.parse_server(ws.recv(timeout=WAIT))
+                messages.append(m)
+                if m["type"] == "status" and m["state"] in ("idle", "error"):
+                    break
+                final = (
+                    m["type"] == "event"
+                    and m["name"] == "subtitle"
+                    and m["data"]["is_final"]
+                    and m["data"]["original"]
+                )
+                if final and not stopped:
+                    ws.send(json.dumps({"type": "session.stop"}))
+                    stopped = True
+        states = [m["state"] for m in messages if m["type"] == "status"]
+        self.assertIn("running", states)
+        self.assertEqual(states[-1], "idle")
+        finals = [
+            m["data"]
+            for m in messages
+            if m["type"] == "event"
+            and m["name"] == "subtitle"
+            and m["data"]["is_final"]
+            and m["data"]["original"]
+        ]
+        self.assertTrue(finals, "no final subtitle came back")
+        # 前面的靜音被丟掉：字幕落在後半段（A 送出的語音）裡，而不是從 0 重新起算
+        for data in finals:
+            self.assertGreaterEqual(data["start_sample"], len(silence))
+            self.assertLessEqual(data["end_sample"], len(stream))
+        # A 的使用者看得到開頭的音訊被略過
+        logs = [
+            m["data"]["message"]
+            for m in messages
+            if m["type"] == "event" and m["name"] == "log"
+        ]
+        self.assertTrue(any("still loading" in text for text in logs), logs)
+        self.assertTrue(self.wait_gpu_released())
+
     def test_audio_out_of_order_closes_the_connection(self) -> None:
         with self.connect() as ws:
             self.hello(ws)
