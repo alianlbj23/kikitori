@@ -236,6 +236,7 @@ Se o servidor tiver firewall, abra as portas 47100 e 47101 (a 47101 é usada no 
 
 - Ele não inicia junto com o servidor. Depois de reiniciar, execute `./server.sh` de novo, escolha `2` e depois `1` no menu do host de processamento.
 - Não o inicie com `nohup` nem com `&`: o script se recusa, porque o host de processamento precisa de um terminal para parear.
+- O mesmo menu funciona no Windows e no macOS: dê um duplo clique em `server.cmd` (Windows) ou `server.command` (macOS). As opções `2` a `4` precisam do tmux (macOS: `brew install tmux`). O Windows não tem tmux: use `1` e deixe a janela aberta.
 - O terminal precisa exibir chinês. Por SSH funciona; um console de texto ligado direto a um monitor pode mostrar quadrados.
 
 ## Para desenvolvedores

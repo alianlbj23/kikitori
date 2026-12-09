@@ -57,10 +57,13 @@ class GpuInfo:
     Attributes:
         index: `nvidia-smi` 的順序（PCI bus 順序，不一定等於 CUDA 裝置順序）。
         name: 型號，例如 "NVIDIA GeForce RTX 5070"。
-        memory_total_mb: VRAM 總量（MiB）。
+        memory_total_mb: VRAM 總量（MiB）。統一記憶體的晶片沒有自己的 VRAM，這裡是系統
+            記憶體中估計可以給 GPU 用的量（`nvidia.unified_gpu_memory_mb()`）。
         memory_used_mb: 偵測當下已用的 VRAM（MiB）；含其他程式與已載入的 Ollama 模型。
         driver_version: 驅動版本，例如 "621.01"。
         compute_capability: 例如 "12.0"；舊驅動不支援查詢時為 None。
+        unified_memory: GPU 與 CPU 共用系統記憶體（DGX Spark／GB10 這類 SoC）：
+            `nvidia-smi` 不回報 VRAM。只在引擎內部使用，不放進 `to_dict()`。
     """
 
     index: int
@@ -69,6 +72,7 @@ class GpuInfo:
     memory_used_mb: int | None
     driver_version: str | None
     compute_capability: str | None
+    unified_memory: bool = False
 
     @property
     def compute_capability_tuple(self) -> tuple[int, int] | None:
@@ -94,10 +98,11 @@ class CublasInfo:
     """cuBLAS 12 是否找得到（只檢查檔案存在，不實際載入）。
 
     Attributes:
-        supported_platform: 此平台的 CTranslate2 wheel 是否支援 CUDA
-            （只有 Windows x86-64 與 Linux x86-64）。
+        supported_platform: 這台電腦的 CTranslate2 是否支援 CUDA：官方 wheel 只有
+            Windows x86-64 與 Linux x86-64；Linux 的其他架構要自行編譯，編了才算。
         available: 兩個必要的函式庫都找到了。
         library_dirs: 找到函式庫的目錄；傳給 `load_transcriber(cuda_library_dirs=...)`。
+            自行編譯的 CTranslate2 連結哪一版 cuBLAS 由它自己決定，這裡是空的。
         source: 第一個找到的位置類型："configured"（設定指定）、"runtime"
             （kikitori 下載的 GPU 執行環境）、"system"（CUDA Toolkit、PATH 等）。
     """

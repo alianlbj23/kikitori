@@ -236,6 +236,7 @@ Si le serveur a un pare-feu, ouvrez les ports 47100 et 47101 (le 47101 sert à l
 
 - Il ne démarre pas au démarrage du serveur. Après un redémarrage, relancez `./server.sh`, choisissez `2`, puis `1` dans le menu de l’hôte de calcul.
 - Ne le lancez pas avec `nohup` ou `&` : le script refuse, car l’hôte de calcul a besoin d’un terminal pour l’association.
+- Le même menu fonctionne sous Windows et macOS : double-cliquez sur `server.cmd` (Windows) ou `server.command` (macOS). Les choix `2` à `4` ont besoin de tmux (macOS : `brew install tmux`). Windows n’a pas tmux : utilisez `1` et laissez la fenêtre ouverte.
 - Le terminal doit pouvoir afficher le chinois. Par SSH, cela fonctionne ; une console texte branchée directement sur un écran peut afficher des carrés.
 
 ## Pour les développeurs

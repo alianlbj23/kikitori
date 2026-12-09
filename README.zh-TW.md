@@ -234,6 +234,7 @@ cd kikitori
 
 - 開機不會自動啟動。重新開機後要再執行 `./server.sh` 選 `2`，然後在運算主機選單選 `1`。
 - 不要用 `nohup` 或 `&` 啟動：腳本會拒絕，因為運算主機需要終端機才能配對。
+- 同一個選單在 Windows 和 macOS 上也能用：雙擊 `server.cmd`（Windows）或 `server.command`（macOS）。`2` 到 `4` 需要 tmux（macOS：`brew install tmux`）。Windows 沒有 tmux：請用 `1`，並讓視窗保持開啟。
 - 終端機要能顯示中文。用 SSH 沒問題；直接接螢幕的純文字主控台可能顯示成方塊。
 
 ## 給開發者

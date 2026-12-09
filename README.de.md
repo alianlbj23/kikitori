@@ -236,6 +236,7 @@ Hat der Server eine Firewall, öffne die Ports 47100 und 47101 (47101 dient dem 
 
 - Er startet nicht beim Hochfahren. Führe nach einem Neustart `./server.sh` erneut aus, wähle `2` und dann `1` im Rechenhost-Menü.
 - Starte ihn nicht mit `nohup` oder `&`: Das Skript lehnt das ab, weil der Rechenhost zum Koppeln ein Terminal braucht.
+- Dasselbe Menü läuft unter Windows und macOS: Doppelklick auf `server.cmd` (Windows) oder `server.command` (macOS). Die Punkte `2` bis `4` brauchen tmux (macOS: `brew install tmux`). Unter Windows gibt es kein tmux: Nimm `1` und lass das Fenster offen.
 - Das Terminal muss Chinesisch anzeigen können. Über SSH funktioniert das; eine reine Textkonsole am Bildschirm zeigt unter Umständen nur Kästchen.
 
 ## Für Entwickler

@@ -236,6 +236,7 @@ Nếu máy chủ có tường lửa, hãy mở cổng 47100 và 47101 (47101 dù
 
 - Máy xử lý không tự khởi động cùng máy chủ. Sau khi khởi động lại, hãy chạy lại `./server.sh`, chọn `2`, rồi chọn `1` trong menu máy xử lý.
 - Đừng khởi động bằng `nohup` hay `&`: script sẽ từ chối, vì máy xử lý cần một terminal để ghép nối.
+- Menu này cũng chạy trên Windows và macOS: nhấp đúp `server.cmd` (Windows) hoặc `server.command` (macOS). Các mục `2` đến `4` cần tmux (macOS: `brew install tmux`). Windows không có tmux: hãy dùng `1` và để cửa sổ mở.
 - Terminal phải hiển thị được tiếng Trung. Qua SSH thì không sao; bảng điều khiển văn bản nối thẳng với màn hình có thể hiện ô vuông.
 
 ## Dành cho nhà phát triển

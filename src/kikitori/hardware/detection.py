@@ -20,19 +20,22 @@ from kikitori.hardware.nvidia import (
     find_cublas,
     find_nvidia_smi,
     query_nvidia_gpus,
+    unified_gpu_memory_mb,
 )
 from kikitori.hardware.recommend import cpu_threads_per_model
 from kikitori.hardware.translation_server import (
     PROBE_TIMEOUT_SECS,
     probe_translation_server,
 )
-from kikitori.hardware.types import GpuInfo, HardwareInfo, OsName
+from kikitori.hardware.types import GpuInfo, HardwareInfo, MemoryInfo, OsName
 from kikitori.translate import DEFAULT_API_KEY_ENV, DEFAULT_BASE_URL
 
 logger = logging.getLogger(__name__)
 
 
-def _detect_gpus(name: OsName, timeout: float) -> tuple[list[GpuInfo], list[str]]:
+def _detect_gpus(
+    name: OsName, timeout: float, memory: MemoryInfo
+) -> tuple[list[GpuInfo], list[str]]:
     if name not in ("windows", "linux"):
         # macOS 沒有 NVIDIA 驅動；其他平台 CTranslate2 也沒有 CUDA wheel
         return [], []
@@ -41,7 +44,12 @@ def _detect_gpus(name: OsName, timeout: float) -> tuple[list[GpuInfo], list[str]
         logger.info("nvidia-smi not found; assuming no NVIDIA GPU")
         return [], []
     try:
-        gpus, problems = query_nvidia_gpus(executable, timeout=timeout)
+        # 統一記憶體的晶片（GB10）不回報 VRAM：給它系統記憶體的一部分
+        gpus, problems = query_nvidia_gpus(
+            executable,
+            timeout=timeout,
+            unified_memory_mb=unified_gpu_memory_mb(memory),
+        )
     except NvidiaSmiError as exc:
         logger.warning("NVIDIA GPU detection failed: %s", exc)
         return [], [f"gpu: {exc}"]
@@ -89,7 +97,7 @@ def detect(
 
     cpu, cpu_errors = system.detect_cpu(name, machine)
     memory, memory_errors = system.detect_memory(name)
-    gpus, gpu_errors = _detect_gpus(name, nvidia_smi_timeout)
+    gpus, gpu_errors = _detect_gpus(name, nvidia_smi_timeout, memory)
     errors += cpu_errors + memory_errors + gpu_errors
 
     try:

@@ -90,13 +90,13 @@ class MainTest(unittest.TestCase):
         run.assert_called_once()
 
     def test_host_subcommand_opens_the_compute_host_menu(self) -> None:
-        # server.sh 直接進「運算主機」選單，不必先在主選單選 4
+        # 啟動選單（scripts/server.py）直接進「運算主機」選單，不必先在主選單選 4
         with mock.patch("kikitori.remote.host.host_menu", return_value=0) as host:
             self.assertEqual(cli.main(["host"]), 0)
         host.assert_called_once()
 
     def test_host_subcommand_returns_the_menu_exit_code(self) -> None:
-        # 身分檔讀不出來又不重建時 host_menu 回 1：server.sh 靠結束碼知道沒有成功
+        # 身分檔讀不出來又不重建時 host_menu 回 1：啟動選單靠結束碼知道沒有成功
         with mock.patch("kikitori.remote.host.host_menu", return_value=1):
             self.assertEqual(cli.main(["host"]), 1)
 

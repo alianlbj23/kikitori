@@ -236,6 +236,7 @@ Si el servidor tiene cortafuegos, abre los puertos 47100 y 47101 (el 47101 se us
 
 - No se inicia al arrancar. Tras reiniciar, ejecuta de nuevo `./server.sh`, elige `2` y luego `1` en el menú del host de cómputo.
 - No lo inicies con `nohup` ni con `&`: el script se niega, porque el host de cómputo necesita un terminal para emparejar.
+- El mismo menú funciona en Windows y macOS: haz doble clic en `server.cmd` (Windows) o `server.command` (macOS). Las opciones `2` a `4` necesitan tmux (macOS: `brew install tmux`). Windows no tiene tmux: usa `1` y deja la ventana abierta.
 - El terminal debe poder mostrar chino. Por SSH funciona; una consola de texto conectada directamente a un monitor puede mostrar cuadrados.
 
 ## Para desarrolladores
