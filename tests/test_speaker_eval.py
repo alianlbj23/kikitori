@@ -1,0 +1,241 @@
+"""說話者標籤評測工具的純邏輯測試（場景排程、時間軸、指標）；不需要模型與音訊。
+
+`experiments/` 不是套件，依檔案路徑載入。
+"""
+
+import importlib.util
+import itertools
+import random
+import sys
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+EXPERIMENT_DIR = Path(__file__).resolve().parent.parent / "experiments" / "speaker_eval"
+
+
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        f"speaker_eval_{name}", EXPERIMENT_DIR / f"{name}.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # dataclass 在解析延後的型別標註時會查 sys.modules，所以先登記再執行
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+scenes = load("scenes")
+metrics = load("metrics")
+
+
+class SplitVideosTest(unittest.TestCase):
+    def test_tuning_and_report_sets_share_no_video(self) -> None:
+        videos = [f"v{i:03d}" for i in range(109)]
+        tune, report = scenes.split_videos(videos, seed=1)
+        self.assertFalse(set(tune) & set(report))
+        self.assertEqual(sorted(tune + report), videos)
+        self.assertLessEqual(abs(len(tune) - len(report)), 1)
+
+    def test_the_split_depends_only_on_the_seed_not_the_input_order(self) -> None:
+        videos = [f"v{i:03d}" for i in range(20)]
+        shuffled = list(reversed(videos))
+        self.assertEqual(
+            scenes.split_videos(videos, seed=7), scenes.split_videos(shuffled, seed=7)
+        )
+        self.assertNotEqual(
+            scenes.split_videos(videos, seed=7), scenes.split_videos(videos, seed=8)
+        )
+
+
+class ScheduleTest(unittest.TestCase):
+    def turns(self, speakers: int, seed: int = 3, count: int = 600) -> list:
+        return scenes.schedule(random.Random(seed), speakers, count)
+
+    def test_same_seed_same_schedule(self) -> None:
+        self.assertEqual(self.turns(4, seed=5), self.turns(4, seed=5))
+
+    def test_every_speaker_has_enough_full_sentences_to_be_found(self) -> None:
+        for speakers in (2, 3, 4, 5, 6):
+            for seed in range(20):
+                turns = scenes.schedule(random.Random(seed), speakers, 45)
+                for who in range(speakers):
+                    full = [
+                        t for t in turns if t.speaker == who and t.short_secs is None
+                    ]
+                    self.assertGreaterEqual(
+                        len(full), scenes.MIN_FULL_TURNS, (speakers, seed, who)
+                    )
+
+    def test_the_host_talks_more_than_anyone_else(self) -> None:
+        turns = self.turns(5)
+        share = [sum(t.speaker == who for t in turns) / len(turns) for who in range(5)]
+        self.assertAlmostEqual(share[0], scenes.HOST_SHARE, delta=0.08)
+        self.assertGreater(share[0], max(share[1:]))
+
+    def test_people_often_say_several_sentences_in_a_row(self) -> None:
+        turns = self.turns(4)
+        repeats = sum(a.speaker == b.speaker for a, b in itertools.pairwise(turns))
+        self.assertGreater(repeats / len(turns), 0.2)
+
+    def test_about_a_fifth_are_short_reactions(self) -> None:
+        turns = self.turns(4)
+        short = [t.short_secs for t in turns if t.short_secs is not None]
+        self.assertAlmostEqual(len(short) / len(turns), scenes.SHORT_SHARE, delta=0.05)
+        lo, hi = scenes.SHORT_SECS
+        self.assertTrue(all(lo <= s <= hi for s in short))
+
+    def test_some_turns_overlap_the_previous_one_only_when_the_speaker_changes(
+        self,
+    ) -> None:
+        turns = self.turns(4)
+        overlapping = [
+            (prev, t) for prev, t in itertools.pairwise(turns) if t.gap_secs < 0
+        ]
+        self.assertAlmostEqual(
+            len(overlapping) / len(turns), scenes.OVERLAP_SHARE, delta=0.05
+        )
+        self.assertTrue(all(prev.speaker != t.speaker for prev, t in overlapping))
+        lo, hi = scenes.OVERLAP_SECS
+        self.assertTrue(all(lo <= -t.gap_secs <= hi for _, t in overlapping))
+        gaps = [t.gap_secs for t in turns if t.gap_secs >= 0]
+        lo, hi = scenes.GAP_SECS
+        self.assertTrue(all(lo <= g <= hi for g in gaps))
+
+    def test_rejects_unsupported_speaker_counts(self) -> None:
+        with self.assertRaises(ValueError):
+            scenes.schedule(random.Random(0), 1, 40)
+        with self.assertRaises(ValueError):
+            scenes.schedule(random.Random(0), 7, 40)
+
+
+class PlaceTest(unittest.TestCase):
+    Turn = scenes.Turn
+
+    def test_gaps_and_overlaps_become_sample_positions(self) -> None:
+        turns = [
+            self.Turn(speaker=0, short_secs=None, gap_secs=0.5),
+            self.Turn(speaker=1, short_secs=None, gap_secs=-0.25),
+        ]
+        truth, total = scenes.place(turns, [16_000, 8_000], lead=1_000)
+        self.assertEqual(truth, [(1_000, 17_000, 0), (13_000, 21_000, 1)])
+        self.assertEqual(total, 21_000)
+
+    def test_an_overlap_never_covers_more_than_half_of_the_previous_turn(self) -> None:
+        turns = [
+            self.Turn(speaker=0, short_secs=0.5, gap_secs=0.3),
+            self.Turn(speaker=1, short_secs=None, gap_secs=-1.0),
+        ]
+        truth, _ = scenes.place(turns, [8_000, 32_000], lead=0)
+        self.assertEqual(truth[1][0], 4_000)
+
+    def test_lengths_must_match_turns(self) -> None:
+        with self.assertRaises(ValueError):
+            scenes.place([self.Turn(0, None, 0.3)], [], lead=0)
+
+
+class BestMappingTest(unittest.TestCase):
+    def test_one_to_one_mapping_that_maximises_agreement(self) -> None:
+        pairs = [(7, 0)] * 5 + [(7, 1)] * 3 + [(9, 1)] * 2
+        self.assertEqual(metrics.best_mapping(pairs), {7: 0, 9: 1})
+
+    def test_extra_predicted_speakers_stay_unmapped(self) -> None:
+        pairs = [(1, 0)] * 4 + [(2, 0)] * 1 + [(3, 1)] * 4
+        self.assertEqual(metrics.best_mapping(pairs), {1: 0, 3: 1})
+
+
+class ScoreTest(unittest.TestCase):
+    O = metrics.Outcome
+
+    def test_first_and_final_accuracy_with_revisions(self) -> None:
+        outcomes = [
+            self.O(truth=0, secs=3.0, history=(1,), opened=True),
+            self.O(truth=1, secs=3.0, history=(2,), opened=True),
+            self.O(truth=0, secs=3.0, history=(2, 1), opened=False),  # 錯改對
+            self.O(truth=1, secs=3.0, history=(2, 1), opened=False),  # 對改錯
+            self.O(truth=0, secs=3.0, history=(1,), opened=False),
+        ]
+        s = metrics.score(outcomes, true_speakers=2)
+        self.assertAlmostEqual(s["first_accuracy"], 4 / 5)
+        self.assertAlmostEqual(s["final_accuracy"], 4 / 5)
+        self.assertAlmostEqual(s["revisions_per_100"], 2 / 5 * 100)
+        self.assertAlmostEqual(s["harmful_share"], 1 / 2)
+
+    def test_unlabelled_sentences_are_reported_not_counted_as_right_or_wrong(
+        self,
+    ) -> None:
+        outcomes = [
+            self.O(truth=0, secs=3.0, history=(1,), opened=True),
+            self.O(truth=1, secs=3.0, history=(2,), opened=True),
+            self.O(truth=1, secs=0.6, history=(None,), opened=False),
+            self.O(
+                truth=None, secs=2.0, history=(1,), opened=False
+            ),  # 沒有真值：不計分
+        ]
+        s = metrics.score(outcomes, true_speakers=2)
+        self.assertEqual(s["utterances"], 3)
+        self.assertAlmostEqual(s["final_accuracy"], 1.0)
+        self.assertAlmostEqual(s["unlabelled"], 1 / 3)
+        self.assertIsNone(s["harmful_share"])
+
+    def test_count_error_and_short_sentences_that_opened_a_speaker(self) -> None:
+        outcomes = [
+            self.O(truth=0, secs=3.0, history=(1,), opened=True),
+            self.O(truth=1, secs=3.0, history=(2,), opened=True),
+            self.O(truth=1, secs=0.8, history=(3,), opened=True),
+        ]
+        s = metrics.score(outcomes, true_speakers=2, short_secs=1.5)
+        self.assertEqual(s["found"], 3)
+        self.assertEqual(s["count_error"], 1)
+        self.assertEqual(s["short_opened"], 1)
+
+    def test_accuracy_by_sentence_length(self) -> None:
+        outcomes = [
+            self.O(truth=0, secs=0.5, history=(2,), opened=False),
+            self.O(truth=0, secs=1.5, history=(1,), opened=True),
+            self.O(truth=1, secs=3.0, history=(2,), opened=True),
+            self.O(truth=1, secs=6.0, history=(2,), opened=False),
+        ]
+        by = metrics.score(outcomes, true_speakers=2)["by_length"]
+        self.assertEqual(by["<1s"], {"n": 1, "final_accuracy": 0.0})
+        self.assertEqual(by["1-2s"], {"n": 1, "final_accuracy": 1.0})
+        self.assertEqual(by["2-4s"], {"n": 1, "final_accuracy": 1.0})
+        self.assertEqual(by[">4s"], {"n": 1, "final_accuracy": 1.0})
+
+    def test_nothing_labelled_gives_no_accuracy(self) -> None:
+        s = metrics.score(
+            [self.O(truth=0, secs=0.5, history=(None,), opened=False)], true_speakers=1
+        )
+        self.assertIsNone(s["final_accuracy"])
+        self.assertEqual(s["found"], 0)
+
+
+class PercentileTest(unittest.TestCase):
+    def test_p50_and_p95(self) -> None:
+        values = [float(v) for v in range(1, 101)]
+        self.assertEqual(metrics.latency(values), {"p50": 50.5, "p95": 95.05})
+
+    def test_empty(self) -> None:
+        self.assertEqual(metrics.latency([]), {"p50": None, "p95": None})
+
+
+class AggregateTest(unittest.TestCase):
+    def test_median_per_group_skipping_missing_values(self) -> None:
+        rows = [
+            {"speakers": 2, "condition": "clean", "acc": 0.9},
+            {"speakers": 2, "condition": "clean", "acc": 0.7},
+            {"speakers": 2, "condition": "clean", "acc": None},
+            {"speakers": 3, "condition": "clean", "acc": 0.5},
+        ]
+        self.assertEqual(
+            metrics.aggregate(rows, ("speakers", "condition"), ("acc",)),
+            {
+                (2, "clean"): {"acc": 0.8, "scenes": 3},
+                (3, "clean"): {"acc": 0.5, "scenes": 1},
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
