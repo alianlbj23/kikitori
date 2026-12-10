@@ -1,0 +1,4 @@
+data/
+# 每次評測與調參的結果只留在本機；基準（baseline.json）進版控，作為回歸比較的依據
+results/*
+!results/baseline.json

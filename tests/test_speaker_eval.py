@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
+
 EXPERIMENT_DIR = Path(__file__).resolve().parent.parent / "experiments" / "speaker_eval"
 
 
@@ -28,6 +30,8 @@ def load(name: str) -> ModuleType:
 
 scenes = load("scenes")
 metrics = load("metrics")
+audio = load("audio")
+runner = load("runner")
 
 
 class SplitVideosTest(unittest.TestCase):
@@ -235,6 +239,102 @@ class AggregateTest(unittest.TestCase):
                 (3, "clean"): {"acc": 0.5, "scenes": 1},
             },
         )
+
+
+class TruthOfTest(unittest.TestCase):
+    truth = ((0, 16_000, 0), (12_000, 30_000, 1))
+
+    def test_the_speaker_covering_most_of_the_sentence(self) -> None:
+        self.assertEqual(scenes.truth_of(0, 14_000, self.truth), 0)
+        self.assertEqual(scenes.truth_of(13_000, 30_000, self.truth), 1)
+
+    def test_no_truth_when_nobody_covers_half(self) -> None:
+        self.assertIsNone(scenes.truth_of(40_000, 50_000, self.truth))
+        self.assertIsNone(scenes.truth_of(25_000, 45_000, self.truth))
+
+
+class CropShortTest(unittest.TestCase):
+    def test_keeps_the_loudest_window_of_the_requested_length(self) -> None:
+        clip = np.zeros(32_000, dtype=np.int16)
+        clip[20_000:28_000] = 8_000
+        short = audio.crop_short(clip, 0.5)
+        self.assertEqual(len(short), 8_000)
+        self.assertGreater(int(np.abs(short[4_000])), 7_000)
+
+    def test_edges_fade_to_avoid_clicks(self) -> None:
+        clip = np.full(32_000, 8_000, dtype=np.int16)
+        short = audio.crop_short(clip, 0.5)
+        self.assertEqual(int(short[0]), 0)
+        self.assertLess(abs(int(short[-1])), 100)
+
+    def test_a_clip_shorter_than_requested_is_kept_whole(self) -> None:
+        clip = np.full(4_000, 100, dtype=np.int16)
+        self.assertEqual(len(audio.crop_short(clip, 0.5)), 4_000)
+
+
+class MixTest(unittest.TestCase):
+    def test_overlapping_turns_add_up_and_clip_instead_of_wrapping(self) -> None:
+        parts = [np.full(4, 30_000, dtype=np.int16), np.full(4, 10_000, dtype=np.int16)]
+        mixed = audio.mix(parts, [(1, 5, 0), (3, 7, 1)], total=8)
+        self.assertEqual(
+            mixed.tolist(), [0, 30_000, 30_000, 32_767, 32_767, 10_000, 10_000, 0]
+        )
+
+
+class FakeLabeler:
+    """依序回傳預先排好的 (標籤, 修正)。"""
+
+    def __init__(self, script: list) -> None:
+        self.script = list(script)
+        self.seen: list[tuple[int, float]] = []
+
+    def label(self, utterance_id: int, embedding: object, secs: float) -> tuple:
+        self.seen.append((utterance_id, secs))
+        return self.script.pop(0)
+
+
+class ReplayTest(unittest.TestCase):
+    def test_labels_and_revisions_become_each_sentences_history(self) -> None:
+        R = runner.Revision
+        labeler = FakeLabeler(
+            [
+                (1, None),
+                (2, None),
+                (3, None),
+                (2, R(merged=((3, 1),), changes=())),  # 3 併入 1
+                (None, R(merged=(), changes=((2, 1), (4, None)))),
+            ]
+        )
+        outcomes, timings = runner.replay(
+            labeler,
+            embeddings=[np.zeros(2)] * 5,
+            secs=[3.0, 3.0, 3.0, 0.5, 0.6],
+            truths=[0, 1, 0, 1, None],
+        )
+        self.assertEqual(
+            [o.history for o in outcomes],
+            [(1,), (2, 1), (3, 1), (2, None), (None,)],
+        )
+        self.assertEqual([o.opened for o in outcomes], [True, True, True, False, False])
+        self.assertEqual(labeler.seen[0], (1, 3.0))
+        self.assertEqual(len(timings), 5)
+
+    def test_a_reused_number_after_a_merge_counts_as_a_new_speaker(self) -> None:
+        R = runner.Revision
+        labeler = FakeLabeler(
+            [(1, None), (2, R(merged=((2, 1),), changes=())), (2, None)]
+        )
+        outcomes, _ = runner.replay(
+            labeler, embeddings=[np.zeros(2)] * 3, secs=[3.0] * 3, truths=[0, 0, 1]
+        )
+        self.assertEqual([o.opened for o in outcomes], [True, True, True])
+        self.assertEqual([o.history for o in outcomes], [(1,), (2, 1), (2,)])
+
+    def test_changes_for_unknown_sentences_are_an_error(self) -> None:
+        R = runner.Revision
+        labeler = FakeLabeler([(1, R(merged=(), changes=((9, 1),)))])
+        with self.assertRaises(ValueError):
+            runner.replay(labeler, embeddings=[np.zeros(2)], secs=[3.0], truths=[0])
 
 
 if __name__ == "__main__":

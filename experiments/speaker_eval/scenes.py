@@ -140,3 +140,16 @@ def place(
         truth.append((start, start + length, turn.speaker))
         cursor = max(cursor, start + length)
     return truth, cursor
+
+
+def truth_of(start: int, end: int, truth: Sequence[Sequence[int]]) -> int | None:
+    """這一句的主要說話者：蓋住超過一半句長的人；沒有人超過一半時 None（不計分）。"""
+    covered: dict[int, int] = {}
+    for a, b, speaker in truth:
+        overlap = min(end, b) - max(start, a)
+        if overlap > 0:
+            covered[speaker] = covered.get(speaker, 0) + overlap
+    if not covered:
+        return None
+    speaker, amount = max(covered.items(), key=lambda kv: kv[1])
+    return speaker if amount * 2 > end - start else None
