@@ -98,6 +98,7 @@ class SpeakerTracker:
         hysteresis: float = DEFAULT_HYSTERESIS,
         max_revisions: int = DEFAULT_MAX_REVISIONS,
         recluster: bool = True,
+        fill: bool = True,
     ) -> None:
         """
         Args:
@@ -112,7 +113,8 @@ class SpeakerTracker:
             window: 回頭修正只改最近這麼多句。
             hysteresis: 新的人要比原本的人相似度高出這麼多，才改標籤（防閃爍）。
             max_revisions: 每句最多被改幾次（不含合併）。
-            recluster: 回頭修正時是否重新分群（評測比較用；產品一律開）。
+            recluster: 回頭修正時是否重新分群。
+            fill: 回頭修正時是否替當初沒標的句子補上標籤。
 
         Raises:
             ValueError: 參數超出範圍。
@@ -151,6 +153,7 @@ class SpeakerTracker:
         self._hysteresis = hysteresis
         self._max_revisions = max_revisions
         self._recluster = recluster
+        self._fill = fill
         self._speakers: list[_Speaker] = []
         self._opened = 0
         self._dims: int | None = None
@@ -351,6 +354,8 @@ class SpeakerTracker:
         numbers = [s.number for s in self._speakers]
         for recent in self._recent:
             if recent.revisions >= self._max_revisions:
+                continue
+            if recent.label is None and not self._fill:
                 continue
             sims = self._similarities(recent.vector)
             index, _ = self._choose(sims, recent.secs)

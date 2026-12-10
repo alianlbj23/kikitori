@@ -218,6 +218,23 @@ class ReviseTest(unittest.TestCase):
         self.assertEqual(len(changes_of_x(2)), 2)  # 這個情境確實會來回改
         self.assertEqual(len(changes_of_x(1)), 1)
 
+    def test_unlabelled_sentences_can_be_filled_in_later_unless_turned_off(
+        self,
+    ) -> None:
+        def changes(fill: bool) -> list:
+            tracker = SpeakerTracker(recluster_every=1, margin=0.1, fill=fill)
+            f = Feeder(tracker)
+            f.say(A)
+            f.say(B)
+            f.say(unit((0, 1.0), (1, 0.95), (7, 0.9)), SHORT)  # 當下分不出來：不標
+            x_id = f.next_id - 1
+            for _ in range(6):
+                f.say(unit((0, 1.0), (7, 0.9)))
+            return [c for r in f.revisions for c in r.changes if c[0] == x_id]
+
+        self.assertEqual(changes(True), [(3, 1)])
+        self.assertEqual(changes(False), [])
+
     def test_revisions_happen_only_every_few_sentences(self) -> None:
         tracker = SpeakerTracker(recluster_every=3)
         f = Feeder(tracker)
