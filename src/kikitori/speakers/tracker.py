@@ -2,7 +2,8 @@
 
 位於 speakers 模組的決策層，不碰音訊與模型：輸入是說話者向量與句長，輸出是 1 起算的說話者
 編號，以及事後的修正（`VoiceRevision`）。取代 v0.3 的 `OnlineSpeakers`，規則見
-`docs/specs/speaker-labels-v2.md`：
+`docs/specs/speaker-labels-v2.md`。app 只用第一次標籤（`assign`），不呼叫 `revise`：評測上事後修正
+沒有提高正確率（檢查點 B 的決定）；`revise` 留給評測重現那次比較。
 
 - 中心是「可信句子」（夠長、而且明顯只像一個人）向量的平均；不可信的句子只拿標籤。
 - 短句不開新的人；沒把握時不標，因為標錯比不標更糟（觀眾會以為換人了）。

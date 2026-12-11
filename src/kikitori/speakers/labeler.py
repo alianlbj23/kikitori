@@ -2,6 +2,9 @@
 
 位於 speakers 模組的對外層：factory 在 session 開始時建立 `VoiceLabeler`（模型與分群狀態都屬於
 這個 session），pipeline 的完整路徑 worker 每句呼叫一次 `label()`。只在單一 worker 執行緒上用。
+
+分群用 `SpeakerTracker` 的第一次標籤，不做事後修正：評測上事後修正沒有提高正確率，
+卻要改協定與字幕（決定見 `docs/adr/` 的說話者標籤 v2 一則）。
 """
 
 from collections.abc import Callable
@@ -10,13 +13,13 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from kikitori.speakers.clustering import OnlineSpeakers
 from kikitori.speakers.embedding import SpeakerEmbedder, create_session
 from kikitori.speakers.model import (
     CAMPPLUS_ZH_EN,
     SpeakerModelSpec,
     read_verified_model,
 )
+from kikitori.speakers.tracker import SpeakerTracker
 
 SAMPLE_RATE = 16_000
 
@@ -27,26 +30,30 @@ class VoiceLabeler:
     def __init__(
         self,
         embed: Callable[[npt.NDArray[np.int16]], npt.NDArray[np.float32]],
-        speakers: OnlineSpeakers,
+        tracker: SpeakerTracker,
     ) -> None:
         """
         Args:
-            embed: 一句音訊 → 正規化的說話者向量（`SpeakerEmbedder.embed`）。
-            speakers: 這個 session 的分群狀態。
+            embed: 一句音訊 → 說話者向量（`SpeakerEmbedder.embed`）。
+            tracker: 這個 session 的分群狀態。
         """
         self._embed = embed
-        self._speakers = speakers
+        self._tracker = tracker
+        self._next_id = 1
 
     def label(self, audio: npt.NDArray[np.int16]) -> int | None:
-        """這句是誰（1 起算）；短句且沒有夠像的人時 None。
+        """這句是誰（1 起算）；沒把握時 None（例如短句且不明顯像某個已知的人）。
 
         Raises:
-            ValueError: 音訊或模型輸出不合法（見 `SpeakerEmbedder.embed`）。
+            ValueError: 音訊或模型輸出不合法（見 `SpeakerEmbedder.embed`、`SpeakerTracker.assign`）。
             Exception: onnxruntime 推論失敗。
         """
         if len(audio) == 0:
             return None
-        return self._speakers.assign(self._embed(audio), len(audio) / SAMPLE_RATE)
+        vector = self._embed(audio)
+        utterance_id = self._next_id
+        self._next_id += 1
+        return self._tracker.assign(utterance_id, vector, len(audio) / SAMPLE_RATE)
 
 
 def load_labeler(
@@ -67,6 +74,6 @@ def load_labeler(
         ModelIntegrityError: 模型檔的雜湊不符。
         ValueError: `count` 超出範圍或模型格式不符。
     """
-    speakers = OnlineSpeakers(count)
+    tracker = SpeakerTracker(count)
     session = create_session(read_verified_model(root, spec))
-    return VoiceLabeler(SpeakerEmbedder(session, spec.dims).embed, speakers)
+    return VoiceLabeler(SpeakerEmbedder(session, spec.dims).embed, tracker)

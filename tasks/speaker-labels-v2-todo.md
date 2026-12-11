@@ -70,7 +70,7 @@
   - 驗收：調參組上重現 0.818；報告組結果逐項對照基準（正確率、未標比例、短句開人、耗時）；若報告組平均比 v1 差就停下來回報。
   - 檔案：`src/kikitori/speakers/tracker.py`、`experiments/speaker_eval/{runner.py,README.md}`
   - 結果：調參組重現 0.818；報告組乾淨＋BGM 10 dB 0.789（v1 0.774），三個條件 0.768（v1 0.764），沒標 6.5%（v1 3.2%），短句開人 0，見 README。
-- [ ] 15. `VoiceLabeler` 改用 `SpeakerTracker`（只呼叫 `assign`，不呼叫 `revise`）
+- [x] 15. `VoiceLabeler` 改用 `SpeakerTracker`（只呼叫 `assign`，不呼叫 `revise`）
   - 驗收：短句（< 1.5 秒）不開新的人；1.5 秒以上的新聲音開新的人；指定人數時不超過 N；介面（`label(audio) -> int | None`）不變。
   - 檔案：`src/kikitori/speakers/{labeler.py,__init__.py}`、`tests/test_speakers_labeler.py`
 - [ ] 16. 文件：規格、ADR、README；CDP GUI 檢查（取代任務 10）
