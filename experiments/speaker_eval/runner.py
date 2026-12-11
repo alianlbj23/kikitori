@@ -151,7 +151,25 @@ class V2:
         return label, Revision(revision.merged, revision.changes)
 
 
-ALGORITHMS: dict[str, Callable[..., Labeler]] = {"v1": V1, "v2": V2}
+class V2First:
+    """app 的做法：`SpeakerTracker` 只給第一次標籤，從不呼叫 `revise()`（檢查點 B 的決定）。"""
+
+    def __init__(self, count: int | None, **params: Any) -> None:
+        from kikitori.speakers.tracker import SpeakerTracker
+
+        self._tracker = SpeakerTracker(count, **params)
+
+    def label(
+        self, utterance_id: int, embedding: npt.NDArray[np.float32], secs: float
+    ) -> tuple[int | None, Revision | None]:
+        return self._tracker.assign(utterance_id, embedding, secs), None
+
+
+ALGORITHMS: dict[str, Callable[..., Labeler]] = {
+    "v1": V1,
+    "v2": V2,
+    "v2-first": V2First,
+}
 
 
 # --------------------------------------------------------------------------- 評測

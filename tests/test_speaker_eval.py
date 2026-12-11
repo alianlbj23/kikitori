@@ -337,8 +337,34 @@ class ReplayTest(unittest.TestCase):
             runner.replay(labeler, embeddings=[np.zeros(2)], secs=[3.0], truths=[0])
 
 
-if __name__ == "__main__":
-    unittest.main()
+class AppAlgorithmTest(unittest.TestCase):
+    def test_app_defaults_label_like_the_tuned_first_label_setting(self) -> None:
+        # app 用 `SpeakerTracker` 的預設值、不回頭修正；評測的數字來自 `V2_FIRST_ONLY`。兩者必須一致
+        rng = np.random.default_rng(7)
+        voices = rng.normal(size=(4, 16))
+        truths = [int(t) for t in rng.integers(0, 4, size=200)]
+        embeddings = [
+            (voices[t] + rng.normal(scale=0.6, size=16)).astype(np.float32)
+            for t in truths
+        ]
+        secs = [float(s) for s in rng.choice([0.6, 1.2, 1.8, 2.5, 3.5, 5.0], 200)]
+        for count in (None, 3):
+            with self.subTest(count=count):
+                app, _ = runner.replay(
+                    runner.V2First(count),
+                    embeddings=embeddings,
+                    secs=secs,
+                    truths=truths,
+                )
+                tuned, _ = runner.replay(
+                    runner.V2(count, **runner.V2_FIRST_ONLY),
+                    embeddings=embeddings,
+                    secs=secs,
+                    truths=truths,
+                )
+                self.assertEqual([o.history for o in app], [o.history for o in tuned])
+                self.assertTrue(all(len(o.history) == 1 for o in app))
+                self.assertGreater(len({o.history[0] for o in app}), 2)
 
 
 class EerTest(unittest.TestCase):
@@ -408,3 +434,7 @@ class ModelComparisonTest(unittest.TestCase):
         over = {"final": 0.9, "unlabelled": 0.08}
         self.assertEqual(runner._model_objective(fine, reference), 0.9)
         self.assertAlmostEqual(runner._model_objective(over, reference), 0.6)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -30,7 +30,7 @@
     - 有防閃爍機制，每句最多被改 2 次；視窗外的句子不改，合併除外。
     - 指定人數時重新分群會得到恰好 N 群。
   - 檔案：同上
-- [ ] 6. 調參與報告
+- [x] 6. 調參與報告（由任務 14 完成）
   - 驗收：
     - 常數只用調參組決定。
     - 報告組的結果與成功條件逐項對照，寫進 README；p95 耗時已量測。
@@ -62,3 +62,16 @@
   - 結果（2026-12-11）：沒有模型達到採用條件，調參組上最多 +1 個百分點，報告組沒有再跑（見 README）。
 
 ### 檢查點 B2：回報模型比較結果，使用者決定接線範圍
+
+決定（2026-12-11，使用者確認）：保留 CAM++，只把 v2 的第一次標籤規則接進 app；不做事後修正、不改協定。
+任務 6 與 10 縮小成下面三項：
+
+- [x] 14. 調好的常數設成 `SpeakerTracker` 的預設值；評測加上和 app 相同的「只做第一次標籤」演算法，在報告組上和 v1 基準比較，寫進 README（取代任務 6）
+  - 驗收：調參組上重現 0.818；報告組結果逐項對照基準（正確率、未標比例、短句開人、耗時）；若報告組平均比 v1 差就停下來回報。
+  - 檔案：`src/kikitori/speakers/tracker.py`、`experiments/speaker_eval/{runner.py,README.md}`
+  - 結果：調參組重現 0.818；報告組乾淨＋BGM 10 dB 0.789（v1 0.774），三個條件 0.768（v1 0.764），沒標 6.5%（v1 3.2%），短句開人 0，見 README。
+- [ ] 15. `VoiceLabeler` 改用 `SpeakerTracker`（只呼叫 `assign`，不呼叫 `revise`）
+  - 驗收：短句（< 1.5 秒）不開新的人；1.5 秒以上的新聲音開新的人；指定人數時不超過 N；介面（`label(audio) -> int | None`）不變。
+  - 檔案：`src/kikitori/speakers/{labeler.py,__init__.py}`、`tests/test_speakers_labeler.py`
+- [ ] 16. 文件：規格、ADR、README；CDP GUI 檢查（取代任務 10）
+  - 檔案：`docs/specs/speaker-labels-v2.md`、`docs/adr/`、README

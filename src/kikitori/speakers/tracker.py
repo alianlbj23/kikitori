@@ -24,10 +24,12 @@ from kikitori.speakers.hungarian import min_cost_matching
 MAX_SPEAKERS = 6
 """指定人數的上限；自動判斷時也最多開到這麼多人。"""
 
+# 第一次標籤的常數：只用評測的調參組決定（`experiments/speaker_eval`，「v2 調參」一節）
 DEFAULT_THRESHOLD = 0.4
-DEFAULT_MARGIN = 0.05
-DEFAULT_TRUST_SECS = 2.0
+DEFAULT_MARGIN = 0.0
+DEFAULT_TRUST_SECS = 3.0
 DEFAULT_NEW_SECS = 1.5
+# 回頭修正的常數：app 不做回頭修正（檢查點 B 的決定），只有評測用到
 DEFAULT_MERGE_SIM = 0.8
 DEFAULT_MAX_MEMBERS = 40
 DEFAULT_RECLUSTER_EVERY = 5
