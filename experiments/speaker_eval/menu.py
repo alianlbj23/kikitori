@@ -6,6 +6,11 @@
   uv run python -I -X utf8 experiments/speaker_eval/menu.py
   uv run python -I -X utf8 experiments/speaker_eval/menu.py --batch prepare
   uv run python -I -X utf8 experiments/speaker_eval/menu.py --batch eval v1 report
+比較向量模型（需要 sherpa-onnx，不是專案依賴）：
+  uv run --with sherpa-onnx==2.0.0 python -I -X utf8 experiments/speaker_eval/menu.py
+  uv run --with sherpa-onnx==2.0.0 python -I -X utf8 experiments/speaker_eval/menu.py \
+      --batch model-cache eres2netv2-zh tune
+  uv run python -I -X utf8 experiments/speaker_eval/menu.py --batch models tune
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ for path in (HERE, ROOT / "src"):
         sys.path.insert(0, str(path))
 
 import audio
+import models
 import runner
 
 
@@ -104,6 +110,47 @@ def run_sweep() -> None:
     print(f"saved {path.relative_to(ROOT)}")
 
 
+def model_conditions(split: str) -> tuple[str, ...]:
+    """調參組只用掃描的兩個條件（省時間）；報告組三個條件都跑。"""
+    return runner.SWEEP_CONDITIONS if split == "tune" else audio.CONDITIONS
+
+
+def model_cache(key: str, split: str) -> None:
+    """用一個候選模型重算某一組的向量（沿用產品快取的切句）。"""
+    embed, sha = models.load(key)
+    specs = load_specs(split)
+    print(f"{key}: caching {split} ({len(specs)} scenes)", flush=True)
+    audio.build_model_cache(specs, key, embed, sha, model_conditions(split))
+
+
+def run_models(split: str, keys: list[str] | None = None) -> None:
+    """比較已建好快取的模型：只看向量的 EER，以及各自掃門檻後的分群結果。"""
+    keys = keys or [m.key for m in models.CANDIDATES]
+    specs = load_specs(split)
+    ready = [
+        k
+        for k in keys
+        if all(
+            audio.model_cache_path(k, s, c).exists()
+            for s in specs
+            for c in model_conditions(split)
+        )
+    ]
+    missing = sorted(set(keys) - set(ready))
+    if missing:
+        print(f"skipping models without a complete {split} cache: {missing}")
+    result = runner.compare_models(
+        specs,
+        {k: audio.model_loader(k) for k in ready},
+        model_conditions(split),
+        fixed=runner.load_model_choice() if split == "report" else None,
+    )
+    path = runner.RESULTS / f"models-{split}.json"
+    runner.save(result, path)
+    print("\n".join(runner.models_table(result)))
+    print(f"\nsaved {path.relative_to(ROOT)}")
+
+
 def batch(args: list[str]) -> int:
     what = args[0] if args else "prepare"
     if what == "prepare":
@@ -114,6 +161,10 @@ def batch(args: list[str]) -> int:
         run_sweep()
     elif what == "compare":
         return 1 if run_compare(args[1], args[2]) else 0
+    elif what == "model-cache":
+        model_cache(args[1], args[2])
+    elif what == "models":
+        run_models(args[1], args[2:] or None)
     else:
         raise SystemExit(f"unknown batch command {what!r}")
     return 0
@@ -134,6 +185,8 @@ def main() -> None:
                 "把 v1 報告組的結果存成基準",
                 "調參（只用調參組）",
                 "匯出一個場景的音訊（試聽）",
+                "比較向量模型：建立某個模型的向量快取",
+                "比較向量模型：EER 與各自掃門檻（調參組選門檻，報告組驗證）",
             ],
         )
         if pick is None:
@@ -153,8 +206,18 @@ def main() -> None:
             save_baseline()
         elif pick == 4:
             run_sweep()
-        else:
+        elif pick == 5:
             export_scene()
+        elif pick == 6:
+            keys = [m.key for m in models.CANDIDATES]
+            m = choose("模型：", keys)
+            s = choose("哪一組：", list(audio.SPLITS))
+            if m is not None and s is not None:
+                model_cache(keys[m], audio.SPLITS[s])
+        else:
+            s = choose("哪一組：", list(audio.SPLITS))
+            if s is not None:
+                run_models(audio.SPLITS[s])
 
 
 if __name__ == "__main__":

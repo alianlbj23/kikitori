@@ -403,3 +403,65 @@ def load_specs(split: str) -> list[dict[str, Any]]:
             f"{path.name} was built with another clip pool: rebuild the scenes"
         )
     return stored["scenes"]
+
+
+# --------------------------------------------------------------------------- 其他向量模型
+
+
+def model_cache_path(model: str, spec: dict[str, Any], condition: str) -> Path:
+    """模型的向量快取；產品模型就是上面的快取（切句的來源）。"""
+    from models import PRODUCT
+
+    if model == PRODUCT:
+        return cache_path(spec, condition)
+    return CACHE / "models" / model / spec["split"] / f"{spec['name']}-{condition}.npz"
+
+
+def build_model_cache(
+    specs: Sequence[dict[str, Any]],
+    model: str,
+    embed: Embed,
+    model_sha: str,
+    conditions: Sequence[str],
+) -> None:
+    """沿用產品快取的切句邊界（同樣的句子），只換向量模型重算。產品快取要先建好。"""
+    for spec in specs:
+        for condition in conditions:
+            with np.load(cache_path(spec, condition)) as source:
+                spans = source["spans"]
+                key = f"{model_sha[:16]}|{source['key']}"
+            path = model_cache_path(model, spec, condition)
+            if path.exists():
+                with np.load(path) as old:
+                    if str(old["key"]) == key:
+                        continue
+            audio = render(spec, condition)
+            vectors = []
+            embed_ms = []
+            for a, b in spans:
+                started = time.perf_counter()
+                vectors.append(embed(audio[a:b]))
+                embed_ms.append((time.perf_counter() - started) * 1000)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(
+                path,
+                key=np.array(key),
+                spans=spans,
+                embeddings=(
+                    np.stack(vectors).astype(np.float32)
+                    if vectors
+                    else np.zeros((0, 0), dtype=np.float32)
+                ),
+                embed_ms=np.array(embed_ms, dtype=np.float64),
+            )
+        print(f"  {model}: cached {spec['name']}", flush=True)
+
+
+def model_loader(model: str) -> Callable[[dict[str, Any], str], dict[str, Any]]:
+    """`runner.evaluate` 用的讀取函式。"""
+
+    def load(spec: dict[str, Any], condition: str) -> dict[str, Any]:
+        with np.load(model_cache_path(model, spec, condition)) as data:
+            return {k: data[k] for k in ("spans", "embeddings", "embed_ms")}
+
+    return load

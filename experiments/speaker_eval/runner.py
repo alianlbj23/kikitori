@@ -117,10 +117,10 @@ def replay(
 class V1:
     """v0.3 的 `OnlineSpeakers`（基準）。"""
 
-    def __init__(self, count: int | None) -> None:
+    def __init__(self, count: int | None, **params: Any) -> None:
         from kikitori.speakers.clustering import OnlineSpeakers
 
-        self._speakers = OnlineSpeakers(count)
+        self._speakers = OnlineSpeakers(count, **params)
 
     def label(
         self, utterance_id: int, embedding: npt.NDArray[np.float32], secs: float
@@ -413,3 +413,217 @@ def sweep(
                 if score > best_score:
                     best, best_score = candidate, score
     return {"v1": reference, "best": best, "objective": best_score, "trials": trials}
+
+
+# --------------------------------------------------------------------------- 比較向量模型
+
+V2_FIRST_ONLY: dict[str, Any] = {
+    "threshold": 0.4,
+    "margin": 0.0,
+    "trust_secs": 3.0,
+    "merge_sim": 1.0,
+    "recluster": False,
+    "max_revisions": 0,
+}
+"""調參組上最好的「不做事後修正」設定（只有第一次標籤的規則：短句不開新的人、可信句子才更新中心）。"""
+MODEL_THRESHOLDS = tuple(round(0.15 + 0.05 * i, 2) for i in range(13))
+"""0.15–0.75：不同模型的 cosine 分布不同，每個模型都要從頭掃門檻。"""
+MODEL_ALGORITHMS = ("v1", "v2")
+GROUP_DROP_LIMIT = 0.03
+"""採用條件：沒有任何一組（場景類型×人數×條件×模式）比 CAM++ 差超過 3 個百分點。"""
+
+
+def _algorithm_params(algorithm: str, threshold: float) -> dict[str, Any]:
+    if algorithm == "v1":
+        return {"threshold": threshold}
+    return {**V2_FIRST_ONLY, "threshold": threshold}
+
+
+def embedding_eer(
+    specs: Sequence[dict[str, Any]],
+    load: Callable[[dict[str, Any], str], dict[str, Any]],
+    conditions: Sequence[str],
+) -> dict[str, dict[str, float | None]]:
+    """只看向量：同場景句對的 EER，依條件與句長（較短那句）分層；"all" 是不分句長。"""
+    out: dict[str, dict[str, float | None]] = {}
+    for condition in conditions:
+        pooled: dict[str, tuple[list[float], list[float]]] = {}
+        for spec in specs:
+            cached = load(spec, condition)
+            spans = [tuple(int(x) for x in s) for s in cached["spans"]]
+            truths = [scenes.truth_of(a, b, spec["truth"]) for a, b in spans]
+            secs = [(b - a) / 16_000 for a, b in spans]
+            for bucket, (same, diff) in metrics.pair_scores(
+                cached["embeddings"], truths, secs
+            ).items():
+                for name in (bucket, "all"):
+                    a, b = pooled.setdefault(name, ([], []))
+                    a.extend(same)
+                    b.extend(diff)
+        out[condition] = {
+            name: (round(metrics.eer(a, b), 4) if a and b else None)
+            for name, (a, b) in pooled.items()
+        }
+    return out
+
+
+def _model_objective(means: dict[str, float], reference: dict[str, float]) -> float:
+    """最終正確率；未標的句子比 CAM++ 多太多就扣分（同調參的限制，避免靠少標衝分數）。"""
+    over = means["unlabelled"] - reference["unlabelled"] - UNLABELLED_SLACK
+    return means["final"] - max(0.0, over) * 10
+
+
+def worst_group(
+    rows: list[dict[str, Any]], reference_rows: list[dict[str, Any]]
+) -> tuple[float, tuple[Any, ...] | None]:
+    """最終正確率（場景中位數）比對照差最多的一組：(差距, 組)；沒有共同的組時 (0, None)。"""
+    now = metrics.aggregate(rows, GROUP, ("final_accuracy",))
+    base = metrics.aggregate(reference_rows, GROUP, ("final_accuracy",))
+    worst: tuple[float, tuple[Any, ...] | None] = (0.0, None)
+    for key in sorted(set(now) & set(base)):
+        a, b = now[key]["final_accuracy"], base[key]["final_accuracy"]
+        if a is not None and b is not None and a - b < worst[0]:
+            worst = (round(a - b, 4), key)
+    return worst
+
+
+def compare_models(
+    specs: Sequence[dict[str, Any]],
+    loaders: dict[str, Callable[[dict[str, Any], str], dict[str, Any]]],
+    conditions: Sequence[str],
+    fixed: dict[str, dict[str, float]] | None = None,
+) -> dict[str, Any]:
+    """每個模型：EER、耗時，以及 v1 與 v2（只有第一次標籤）各自的門檻。
+
+    `fixed` 為 None 時掃 `MODEL_THRESHOLDS` 挑最好的（只該用調參組）；報告組傳入調參組挑好的門檻。
+    產品的 CAM++ 在場時當對照：未標比例的上限與「最差的一組」都和它比。
+    """
+    from models import PRODUCT
+
+    cache: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def cached(key: str) -> Callable[[dict[str, Any], str], dict[str, Any]]:
+        def load(spec: dict[str, Any], condition: str) -> dict[str, Any]:
+            k = (key, spec["name"], condition)
+            if k not in cache:
+                cache[k] = loaders[key](spec, condition)
+            return cache[k]
+
+        return load
+
+    reference: dict[str, dict[str, float]] = {}
+    if PRODUCT in loaders:
+        for algorithm in MODEL_ALGORITHMS:
+            reference[algorithm] = _means(
+                evaluate(
+                    specs,
+                    algorithm,
+                    cached(PRODUCT),
+                    conditions,
+                    _algorithm_params(algorithm, 0.4),
+                )
+            )
+    out: dict[str, Any] = {}
+    for key in loaders:
+        load = cached(key)
+        entry: dict[str, Any] = {"eer": embedding_eer(specs, load, conditions)}
+        for algorithm in MODEL_ALGORITHMS:
+            thresholds = (
+                (fixed[key][algorithm],) if fixed is not None else MODEL_THRESHOLDS
+            )
+            ref = reference.get(algorithm, {"unlabelled": 1.0})
+            trials = []
+            for threshold in thresholds:
+                result = evaluate(
+                    specs,
+                    algorithm,
+                    load,
+                    conditions,
+                    _algorithm_params(algorithm, threshold),
+                )
+                means = _means(result)
+                trials.append(
+                    {
+                        "threshold": threshold,
+                        "means": means,
+                        "objective": _model_objective(means, ref),
+                        "result": result,
+                    }
+                )
+            best = max(trials, key=lambda t: t["objective"])
+            entry[algorithm] = {
+                "threshold": best["threshold"],
+                "means": best["means"],
+                "objective": best["objective"],
+                "embed_ms": best["result"]["meta"]["embed_ms"],
+                "rows": best["result"]["rows"],
+                "curve": {t["threshold"]: t["means"]["final"] for t in trials},
+            }
+        out[key] = entry
+        print(f"  {key} done", flush=True)
+    if PRODUCT in out:
+        for key, entry in out.items():
+            for algorithm in MODEL_ALGORITHMS:
+                drop, group = worst_group(
+                    entry[algorithm]["rows"], out[PRODUCT][algorithm]["rows"]
+                )
+                entry[algorithm]["worst_group"] = {"drop": drop, "group": group}
+    return {
+        "meta": {
+            "split": specs[0]["split"] if specs else None,
+            "conditions": list(conditions),
+            "commit": _commit(),
+            "date": datetime.now().isoformat(timespec="seconds"),
+            "fixed_thresholds": fixed is not None,
+        },
+        "models": out,
+    }
+
+
+def load_model_choice() -> dict[str, dict[str, float]]:
+    """調參組挑好的門檻：{模型: {演算法: 門檻}}。"""
+    path = RESULTS / "models-tune.json"
+    if not path.exists():
+        raise FileNotFoundError("run the model comparison on the tune split first")
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        key: {a: entry[a]["threshold"] for a in MODEL_ALGORITHMS}
+        for key, entry in stored["models"].items()
+    }
+
+
+def models_table(result: dict[str, Any]) -> list[str]:
+    """一個模型一列：EER（各條件平均）、兩種演算法的門檻與正確率、耗時。"""
+    lines = [
+        (
+            "| 模型 | EER 全部 | EER <1s | EER 1-2s | v1 門檻 | v1 正確率 | v1 一般 | "
+            "v1 相近 | v1 未標 | v2 門檻 | v2 正確率 | v2 一般 | v2 相近 | v2 未標 | "
+            "v2 最差一組 | 每句 p50／p95 ms |"
+        ),
+        "|" + "---|" * 16,
+    ]
+    for key, entry in result["models"].items():
+
+        def eer(bucket: str, entry: dict[str, Any] = entry) -> str:
+            values = [v[bucket] for v in entry["eer"].values() if v.get(bucket)]
+            return f"{sum(values) / len(values):.3f}" if values else "—"
+
+        cells = [key, eer("all"), eer("<1s"), eer("1-2s")]
+        for algorithm in MODEL_ALGORITHMS:
+            a = entry[algorithm]
+            m = a["means"]
+            cells += [
+                f"{a['threshold']:.2f}",
+                f"{m['final']:.3f}",
+                f"{m['final_normal']:.3f}",
+                f"{m['final_similar']:.3f}",
+                f"{m['unlabelled']:.3f}",
+            ]
+        worst = entry["v2"].get("worst_group") or {}
+        cells.append(
+            f"{worst['drop']:+.3f} {worst['group']}" if worst.get("group") else "—"
+        )
+        ms = entry["v2"]["embed_ms"]
+        cells.append(f"{ms['p50']:.0f}／{ms['p95']:.0f}")
+        lines.append("| " + " | ".join(cells) + " |")
+    return lines

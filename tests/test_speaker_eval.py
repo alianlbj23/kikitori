@@ -339,3 +339,72 @@ class ReplayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EerTest(unittest.TestCase):
+    def test_perfectly_separated_scores_have_no_errors(self) -> None:
+        self.assertEqual(metrics.eer([0.9, 0.8], [0.1, 0.2]), 0.0)
+
+    def test_reversed_scores_are_always_wrong(self) -> None:
+        self.assertEqual(metrics.eer([0.1, 0.2], [0.8, 0.9]), 1.0)
+
+    def test_the_rate_where_misses_equal_false_alarms(self) -> None:
+        # 門檻在 0.3–0.5 之間：同一人漏掉 1/3（0.3），不同人誤認 1/3（0.5）
+        self.assertAlmostEqual(
+            metrics.eer([0.9, 0.8, 0.3], [0.5, 0.1, 0.2]), 1 / 3, places=6
+        )
+
+    def test_needs_both_kinds_of_pairs(self) -> None:
+        with self.assertRaises(ValueError):
+            metrics.eer([], [0.1])
+        with self.assertRaises(ValueError):
+            metrics.eer([0.1], [])
+
+
+class PairScoresTest(unittest.TestCase):
+    def test_pairs_go_to_the_bucket_of_the_shorter_sentence(self) -> None:
+        a = np.array([1.0, 0.0], dtype=np.float32)
+        b = np.array([0.5, 0.75**0.5], dtype=np.float32)
+        out = metrics.pair_scores(
+            np.stack([a, a, b, b]),
+            truths=[0, 0, 1, None],
+            secs=[3.0, 0.5, 1.5, 5.0],
+        )
+        # (0,1) 同一人、較短 0.5 s；(0,2) 不同人、較短 1.5 s；(1,2) 不同人、較短 0.5 s；
+        # 第 4 句沒有真實說話者，不成對
+        self.assertEqual(out["<1s"], ([1.0], [0.5]))
+        self.assertEqual(out["1-2s"], ([], [0.5]))
+        self.assertEqual(out["2-4s"], ([], []))
+        self.assertEqual(out[">4s"], ([], []))
+
+
+class ModelComparisonTest(unittest.TestCase):
+    @staticmethod
+    def row(speakers: int, accuracy: float) -> dict:
+        return {
+            "kind": "normal",
+            "speakers": speakers,
+            "condition": "clean",
+            "mode": "auto",
+            "final_accuracy": accuracy,
+        }
+
+    def test_worst_group_is_the_largest_drop_against_the_reference(self) -> None:
+        rows = [self.row(2, 0.9), self.row(3, 0.7), self.row(4, 0.95)]
+        reference = [self.row(2, 0.95), self.row(3, 0.8), self.row(4, 0.9)]
+        self.assertEqual(
+            runner.worst_group(rows, reference),
+            (-0.1, ("normal", 3, "clean", "auto")),
+        )
+
+    def test_no_drop_when_every_group_is_at_least_as_good(self) -> None:
+        self.assertEqual(
+            runner.worst_group([self.row(2, 0.9)], [self.row(2, 0.8)]), (0.0, None)
+        )
+
+    def test_labelling_less_than_allowed_is_penalised(self) -> None:
+        reference = {"unlabelled": 0.03}
+        fine = {"final": 0.9, "unlabelled": 0.05}
+        over = {"final": 0.9, "unlabelled": 0.08}
+        self.assertEqual(runner._model_objective(fine, reference), 0.9)
+        self.assertAlmostEqual(runner._model_objective(over, reference), 0.6)

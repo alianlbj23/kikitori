@@ -14,6 +14,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
 LENGTH_BUCKETS: tuple[tuple[str, float, float], ...] = (
     ("<1s", 0.0, 1.0),
     ("1-2s", 1.0, 2.0),
@@ -162,4 +164,43 @@ def aggregate(
             summary[field] = round(statistics.median(values), 4) if values else None
         summary["scenes"] = len(members)
         out[key] = summary
+    return out
+
+
+# --------------------------------------------------------------------------- 只看向量
+
+
+def eer(same: Sequence[float], different: Sequence[float]) -> float:
+    """等錯誤率：門檻掃過所有分數，取「同一人被判成不同人」與「不同人被判成同一人」最接近處的平均。
+
+    Raises:
+        ValueError: 任一邊沒有分數。
+    """
+    if not same or not different:
+        raise ValueError("eer needs both same-speaker and different-speaker scores")
+    # 句對多達十萬組：排序後用 searchsorted，不逐一比較
+    s = np.sort(np.asarray(same, dtype=np.float64))
+    d = np.sort(np.asarray(different, dtype=np.float64))
+    thresholds = np.append(np.unique(np.concatenate([s, d])), np.inf)
+    miss = np.searchsorted(s, thresholds, side="left") / len(s)
+    false_alarm = 1.0 - np.searchsorted(d, thresholds, side="left") / len(d)
+    best = int(np.argmin(np.abs(miss - false_alarm)))
+    return float((miss[best] + false_alarm[best]) / 2)
+
+
+def pair_scores(
+    embeddings: Any, truths: Sequence[int | None], secs: Sequence[float]
+) -> dict[str, tuple[list[float], list[float]]]:
+    """同一場景內每對句子的 cosine（向量已正規化），依較短那句的長度分層：
+    {分層: (同一人的分數, 不同人的分數)}。沒有真實說話者的句子不成對。"""
+    out: dict[str, tuple[list[float], list[float]]] = {
+        name: ([], []) for name, _, _ in LENGTH_BUCKETS
+    }
+    for i, j in itertools.combinations(range(len(truths)), 2):
+        if truths[i] is None or truths[j] is None:
+            continue
+        shorter = min(secs[i], secs[j])
+        name = next(n for n, lo, hi in LENGTH_BUCKETS if lo <= shorter < hi)
+        score = float(embeddings[i] @ embeddings[j])
+        out[name][0 if truths[i] == truths[j] else 1].append(score)
     return out
