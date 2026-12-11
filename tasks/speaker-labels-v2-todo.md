@@ -38,7 +38,7 @@
 - ~~7. labeler、pipeline 與 engine：`voices` 事件~~（2026-12-11 取消，見下）
 - ~~8. 遠端：依版本轉送、驗證、續接快照~~（取消）
 - ~~9. Rust 與 TS：驗證與套用修正、名稱合併、浮動字幕~~（取消）
-- [ ] 10. 文件：規格、ADR、README，以及 CDP GUI 檢查
+- [x] 10. 文件：規格、ADR、README，以及 CDP GUI 檢查（由任務 16 完成）
 
 ## 檢查點 B 的決定（2026-12-11，使用者確認）
 
@@ -73,5 +73,6 @@
 - [x] 15. `VoiceLabeler` 改用 `SpeakerTracker`（只呼叫 `assign`，不呼叫 `revise`）
   - 驗收：短句（< 1.5 秒）不開新的人；1.5 秒以上的新聲音開新的人；指定人數時不超過 N；介面（`label(audio) -> int | None`）不變。
   - 檔案：`src/kikitori/speakers/{labeler.py,__init__.py}`、`tests/test_speakers_labeler.py`
-- [ ] 16. 文件：規格、ADR、README；CDP GUI 檢查（取代任務 10）
+- [x] 16. 文件：規格、ADR、README；CDP GUI 檢查（取代任務 10）
   - 檔案：`docs/specs/speaker-labels-v2.md`、`docs/adr/`、README
+  - 結果：規格加上「結果與範圍」、ADR-0010、README 的正確率改用新評測的數字。協定與介面沒變，所以不做 CDP GUI 檢查，改成用真的模型走 `load_labeler()`：報告組 2 個場景 × 2 條件 × 2 模式共 426 句，標籤和評測的 `v2-first` 完全一致。
