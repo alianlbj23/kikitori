@@ -50,12 +50,15 @@ class EvalModel:
         file: 檔名、大小、SHA-256。
         license: 授權。
         data: 訓練資料（決定它對日語、直播聲線可能的表現）。
+        frontend: "sherpa"（sherpa-onnx 依 metadata 做前處理）或 "fbank-cmn"（產品的 fbank
+            減掉整句平均後直接餵 ONNX）。
     """
 
     key: str
     file: ModelFile
     license: str
     data: str
+    frontend: str = "sherpa"
 
     @property
     def url(self) -> str:
@@ -68,6 +71,10 @@ class EvalModel:
 
 _3D = "Apache-2.0（3D-Speaker，ModelScope）"
 _WE = "CC BY 4.0（WeSpeaker 預訓練模型沿用 VoxCeleb 的授權）"
+# WeSpeaker 的 ONNX 檔沒有 `feature_normalize_type` metadata，sherpa-onnx 2.0.0 因此不做 CMN，
+# 但 WeSpeaker 訓練與推論都減掉整句平均。實測（調參組 1/5 場景、乾淨）：ResNet34-LM 的 EER
+# sherpa 0.312 → fbank+CMN 0.211，CAM++-LM 0.463 → 0.218。所以這三個模型改走 fbank-cmn。
+# 差異：產品的 fbank 用 povey 窗，WeSpeaker 訓練用 hamming 窗（影響應該很小，未量測）。
 
 CANDIDATES: tuple[EvalModel, ...] = (
     EvalModel(
@@ -129,6 +136,7 @@ CANDIDATES: tuple[EvalModel, ...] = (
         ),
         _WE,
         "VoxCeleb2（YouTube 名人訪談，多語、英語為主）",
+        "fbank-cmn",
     ),
     EvalModel(
         "wespeaker-r34-lm",
@@ -139,6 +147,7 @@ CANDIDATES: tuple[EvalModel, ...] = (
         ),
         _WE,
         "VoxCeleb2",
+        "fbank-cmn",
     ),
     EvalModel(
         "wespeaker-r293-lm",
@@ -149,6 +158,7 @@ CANDIDATES: tuple[EvalModel, ...] = (
         ),
         _WE,
         "VoxCeleb2",
+        "fbank-cmn",
     ),
     EvalModel(
         "titanet-large",
@@ -177,7 +187,10 @@ def download(model: EvalModel) -> Path:
 
 
 def load(key: str) -> tuple[Embed, str]:
-    """回傳 (embed, 模型 SHA-256)。產品模型需先在 app 下載；其他模型先跑 `download()`。"""
+    """回傳 (embed, 快取用的識別：模型 SHA-256 的前 16 碼，非 sherpa 前處理再加上前處理名稱)。
+
+    產品模型需先在 app 下載；其他模型會先下載並驗證。
+    """
     if key == PRODUCT:
         from kikitori.speakers.embedding import SpeakerEmbedder, create_session
         from kikitori.speakers.model import CAMPPLUS_ZH_EN, read_verified_model
@@ -186,7 +199,36 @@ def load(key: str) -> tuple[Embed, str]:
         session = create_session(read_verified_model(None, spec))
         return SpeakerEmbedder(session, spec.dims).embed, spec.file.sha256
     model = BY_KEY[key]
-    return sherpa_embedder(download(model)), model.file.sha256
+    if model.frontend == "fbank-cmn":
+        return cmn_embedder(download(model)), f"{model.file.sha256[:16]}|fbank-cmn"
+    return sherpa_embedder(download(model)), model.file.sha256[:16]
+
+
+def cmn_embedder(path: Path) -> Embed:
+    """產品的 fbank 減掉整句平均，直接餵 ONNX（輸入 [1, T, 80]）。輸出 L2 正規化。"""
+    import onnxruntime
+
+    from kikitori.speakers.features import fbank
+
+    options = onnxruntime.SessionOptions()
+    options.inter_op_num_threads = 1
+    options.intra_op_num_threads = SHERPA_THREADS
+    session = onnxruntime.InferenceSession(
+        str(path), sess_options=options, providers=["CPUExecutionProvider"]
+    )
+    name = session.get_inputs()[0].name
+
+    def embed(audio: npt.NDArray[np.int16]) -> npt.NDArray[np.float32]:
+        features = fbank(audio.astype(np.float32) / 32768.0)
+        features -= features.mean(axis=0, keepdims=True)
+        output = session.run(None, {name: features[None, :, :]})[0]
+        vector = np.asarray(output, dtype=np.float32).reshape(-1)
+        norm = float(np.linalg.norm(vector))
+        if not np.isfinite(norm) or norm == 0.0:
+            raise ValueError(f"{path.name} returned an invalid embedding")
+        return vector / norm
+
+    return embed
 
 
 def sherpa_embedder(path: Path) -> Embed:

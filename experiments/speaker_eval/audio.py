@@ -421,15 +421,18 @@ def build_model_cache(
     specs: Sequence[dict[str, Any]],
     model: str,
     embed: Embed,
-    model_sha: str,
+    model_id: str,
     conditions: Sequence[str],
 ) -> None:
-    """沿用產品快取的切句邊界（同樣的句子），只換向量模型重算。產品快取要先建好。"""
+    """沿用產品快取的切句邊界（同樣的句子），只換向量模型重算。產品快取要先建好。
+
+    `model_id` 是 `models.load()` 回傳的識別（模型雜湊＋前處理），整串放進快取的鍵。
+    """
     for spec in specs:
         for condition in conditions:
             with np.load(cache_path(spec, condition)) as source:
                 spans = source["spans"]
-                key = f"{model_sha[:16]}|{source['key']}"
+                key = f"{model_id}|{source['key']}"
             path = model_cache_path(model, spec, condition)
             if path.exists():
                 with np.load(path) as old:

@@ -117,6 +117,10 @@ def model_conditions(split: str) -> tuple[str, ...]:
 
 def model_cache(key: str, split: str) -> None:
     """用一個候選模型重算某一組的向量（沿用產品快取的切句）。"""
+    if key == models.PRODUCT:
+        # 產品模型的快取就是切句的來源，由「產生場景與向量快取」建立；在這裡重寫會改掉它的鍵
+        print(f"{key} is cached by “產生場景與向量快取”")
+        return
     embed, sha = models.load(key)
     specs = load_specs(split)
     print(f"{key}: caching {split} ({len(specs)} scenes)", flush=True)
