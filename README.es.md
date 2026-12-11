@@ -12,7 +12,7 @@ También funciona cualquier otra combinación entre los 20 idiomas.
 
 - Plataformas: Windows 10/11 x64 (plataforma principal de pruebas), Linux x64, macOS 14 o posterior en Apple Silicon (Preview: aún no verificado en un Mac real; los Mac con Intel no son compatibles)
 - Licencia: MIT (los modelos tienen sus propias licencias, ver «Licencia»)
-- Versión actual: 0.7.1 ([novedades](docs/release-notes/v0.7.1.md))
+- Versión actual: 0.8.0 ([novedades](docs/release-notes/v0.8.0.md))
 
 ## Funciones
 
@@ -159,7 +159,7 @@ Resumen (los detalles completos y las notas de actualización están en [docs/re
 - **Solo se ha probado por completo en Windows (RTX 5070)**. No se han medido la captura en equipos reales con macOS y Linux ni la velocidad de traducción en Apple Silicon y en CPU; Linux solo se ha validado en un contenedor Docker.
 - **La nueva combinación recomendada solo se ha medido de extremo a extremo en una RTX 5070 (12 GB)**: con turbo + large-v3 (int8_float16) y qwen3.5:9b ejecutándose a la vez, la tarjeta completa llega como máximo a 10,8 GB, la latencia de los subtítulos en tiempo real es de unos 0,31 segundos y del final del habla al subtítulo definitivo pasan unos 0,92 segundos (medianas, ver [`tasks/acceptance-report-v0.2.0.md`](tasks/acceptance-report-v0.2.0.md)).
 - **El material de evaluación de la precisión del reconocimiento no es de VTubers**: es habla coloquial general de YouTube (YODAS), lectura en voz alta y audio de televisión, con BGM mezclada; no hay datos de directos de canto, gritos ni colaboraciones de varias personas. El canto atraviesa la detección de voz y puede producir subtítulos extraños.
-- **Las etiquetas de hablante solo se han medido con fragmentos de YouTube empalmados** (alrededor del 92–100 % bien etiquetado con 2 personas y del 80–85 % con 3–4): no hay datos de personas que se pisan al hablar, interjecciones de menos de 1 segundo ni de una misma persona que cambia de voz, así que en colaboraciones reales el resultado puede ser peor; las etiquetas no se escriben en el archivo de texto para OBS.
+- **Las etiquetas de hablante solo se han medido con fragmentos de YouTube empalmados** (audio limpio y número de hablantes detectado automáticamente: alrededor del 97 % bien etiquetado con 2 personas y del 82–89 % con 3–6; alrededor del 66–73 % con voces parecidas y menos con música de fondo; cerca del 4–11 % de las líneas quedan sin etiqueta): no hay datos de personas que se pisan al hablar, interjecciones de menos de 1 segundo ni de una misma persona que cambia de voz, así que en colaboraciones reales el resultado puede ser peor; las etiquetas no se escriben en el archivo de texto para OBS.
 - Los idiomas distintos del inglés solo cuentan con pruebas de referencia públicas y pruebas de alucinaciones sin voz, sin mediciones con habla real; la lista de frases de alucinación no ha sido revisada por hablantes nativos.
 - Algunas fórmulas de despedida (p. ej. 「チャンネル登録よろしくお願いします」) se filtran como alucinaciones de Whisper y se elimina la frase entera, aunque el streamer la haya dicho de verdad.
 - Para traducir hay que instalar Ollama aparte; con servidores compatibles con OpenAI distintos de Ollama, tienes que instalar los modelos tú mismo.

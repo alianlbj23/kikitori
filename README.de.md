@@ -12,7 +12,7 @@ Beliebige andere Kombinationen der 20 Sprachen funktionieren ebenfalls.
 
 - Plattformen: Windows 10/11 x64 (wichtigste getestete Plattform), Linux x64, macOS 14 oder neuer auf Apple Silicon (Preview: noch nicht auf einem echten Mac geprüft; Intel-Macs werden nicht unterstützt)
 - Lizenz: MIT (für die Modelle gelten eigene Lizenzen, siehe „Lizenzen“)
-- Aktuelle Version: 0.7.1 ([Änderungen](docs/release-notes/v0.7.1.md))
+- Aktuelle Version: 0.8.0 ([Änderungen](docs/release-notes/v0.8.0.md))
 
 ## Funktionen
 
@@ -159,7 +159,7 @@ Zusammenfassung (vollständige Beschreibung und Hinweise zum Upgrade in [docs/re
 - **Vollständig getestet nur unter Windows (RTX 5070)**. Echte Audioaufnahme unter macOS und Linux sowie die Übersetzungsgeschwindigkeit auf Apple Silicon und CPU wurden nicht gemessen; Linux wurde nur in einem Docker-Container abgenommen.
 - **Die neuen empfohlenen Kombinationen wurden nur auf der RTX 5070 (12 GB) Ende-zu-Ende gemessen**: Laufen turbo + large-v3 (int8_float16) und qwen3.5:9b gleichzeitig, belegt die gesamte Karte höchstens 10.8 GB, die Latenz der Live-Untertitel liegt bei ca. 0.31 Sekunden, vom Satzende bis zum endgültigen Untertitel bei ca. 0.92 Sekunden (Median, siehe [`tasks/acceptance-report-v0.2.0.md`](tasks/acceptance-report-v0.2.0.md)).
 - **Das Evaluationsmaterial für die Erkennungsgenauigkeit stammt nicht von VTubern**: Verwendet wurden allgemeine gesprochene Sprache von YouTube (YODAS), vorgelesene Texte und Fernsehton, jeweils mit beigemischter BGM; Daten von Gesangsstreams, Schreien oder Kollaborationen mehrerer Personen fehlen. Gesang passiert die Sprachaktivitätserkennung und kann zu seltsamen Untertiteln führen.
-- **Sprecherlabels wurden nur an zusammengeschnittenen YouTube-Ausschnitten gemessen** (bei 2 Personen ca. 92–100 %, bei 3–4 Personen ca. 80–85 % richtig zugeordnet): Daten mit Ins-Wort-Fallen, Zustimmungslauten unter 1 Sekunde oder einer Person, die ihre Stimme verstellt, fehlen, daher kann die Trefferquote in echten Kollaborationen niedriger sein; die Labels werden nicht in die OBS-Textdatei geschrieben.
+- **Sprecherlabels wurden nur an zusammengeschnittenen YouTube-Ausschnitten gemessen** (saubere Audiospur, Sprecherzahl automatisch erkannt: bei 2 Personen ca. 97 %, bei 3–6 Personen ca. 82–89 % richtig zugeordnet, bei ähnlich klingenden Stimmen ca. 66–73 %, mit Hintergrundmusik weniger; ca. 4–11 % der Zeilen bleiben ohne Label): Daten mit Ins-Wort-Fallen, Zustimmungslauten unter 1 Sekunde oder einer Person, die ihre Stimme verstellt, fehlen, daher kann die Trefferquote in echten Kollaborationen niedriger sein; die Labels werden nicht in die OBS-Textdatei geschrieben.
 - Für andere Sprachen als Englisch gibt es nur öffentliche Benchmarks und Halluzinationstests mit Nicht-Sprachaudio, keine Messungen mit echter Sprache; die Liste der Halluzinationsphrasen wurde nicht von Muttersprachlern geprüft.
 - Manche Abschlussfloskeln (z. B. „チャンネル登録よろしくお願いします“) werden als Whisper-Halluzination komplett herausgefiltert, auch wenn sie im Stream tatsächlich gesagt werden.
 - Zum Übersetzen muss Ollama separat installiert werden; bei anderen OpenAI-kompatiblen Servern als Ollama müssen Sie die Modelle selbst installieren.

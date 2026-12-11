@@ -12,7 +12,7 @@ mọi cặp kết hợp khác giữa 20 ngôn ngữ cũng dùng được.
 
 - Nền tảng: Windows 10/11 x64 (nền tảng kiểm chứng chính), Linux x64, macOS 14 trở lên trên Apple Silicon (Preview: chưa được kiểm chứng trên máy Mac thật; không hỗ trợ Mac Intel)
 - Giấy phép: MIT (mỗi mô hình có giấy phép riêng, xem "Giấy phép")
-- Phiên bản hiện tại: 0.7.1 ([nội dung cập nhật](docs/release-notes/v0.7.1.md))
+- Phiên bản hiện tại: 0.8.0 ([nội dung cập nhật](docs/release-notes/v0.8.0.md))
 
 ## Tính năng
 
@@ -159,7 +159,7 @@ Tóm tắt (mô tả đầy đủ và lưu ý khi nâng cấp xem [docs/release-
 - **Chỉ được kiểm thử đầy đủ trên Windows (RTX 5070)**. Việc thu âm trên máy thật macOS và Linux, tốc độ dịch trên Apple Silicon và CPU đều chưa được đo; Linux chỉ được nghiệm thu trong container Docker.
 - **Tổ hợp đề xuất mới chỉ được đo đầu cuối trên RTX 5070 (12 GB)**: khi turbo + large-v3 (int8_float16) và qwen3.5:9b chạy đồng thời, toàn bộ card dùng tối đa 10.8 GB, độ trễ phụ đề tức thời khoảng 0.31 giây, từ lúc nói xong đến phụ đề hoàn chỉnh khoảng 0.92 giây (trung vị, xem [`tasks/acceptance-report-v0.2.0.md`](tasks/acceptance-report-v0.2.0.md)).
 - **Dữ liệu đánh giá độ chính xác nhận dạng không phải là VTuber**: dùng lời nói thông thường trên YouTube (YODAS), giọng đọc và giọng truyền hình, có trộn thêm BGM; không có dữ liệu buổi hát, tiếng hét hay collab nhiều người. Giọng hát sẽ lọt qua bộ phát hiện giọng nói, có thể sinh ra phụ đề kỳ lạ.
-- **Nhãn người nói chỉ được đo trên các đoạn YouTube ghép lại** (2 người gắn nhãn đúng khoảng 92–100%, 3–4 người khoảng 80–85%): không có dữ liệu nói chen, tiếng đệm ngắn dưới 1 giây và một người đổi giọng, nên trong collab thật có thể thấp hơn; không ghi vào tệp văn bản OBS.
+- **Nhãn người nói chỉ được đo trên các đoạn YouTube ghép lại** (âm thanh sạch, tự nhận số người: 2 người gắn nhãn đúng khoảng 97%, 3–6 người khoảng 82–89%, giọng giống nhau khoảng 66–73%, thấp hơn khi có BGM; khoảng 4–11% câu không có nhãn): không có dữ liệu nói chen, tiếng đệm ngắn dưới 1 giây và một người đổi giọng, nên trong collab thật có thể thấp hơn; không ghi vào tệp văn bản OBS.
 - Các ngôn ngữ ngoài tiếng Anh chỉ có benchmark công khai và bài kiểm tra ảo giác trên âm thanh không phải giọng nói, chưa được đo trên giọng nói thật; danh sách cụm từ ảo giác chưa được người bản ngữ rà soát.
 - Một số câu chào cuối video (ví dụ "チャンネル登録よろしくお願いします") bị coi là ảo giác của Whisper và bị lọc bỏ cả câu, ngay cả khi streamer thực sự nói.
 - Cần cài thêm Ollama mới dịch được; với các máy chủ tương thích OpenAI khác ngoài Ollama, bạn phải tự cài mô hình.
