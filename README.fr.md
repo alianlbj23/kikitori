@@ -12,7 +12,7 @@ Toute autre combinaison entre les 20 langues fonctionne aussi.
 
 - Plateformes : Windows 10/11 x64 (principale plateforme testée), Linux x64, macOS 14 ou ultérieur sur Apple Silicon (Preview : pas encore vérifié sur un vrai Mac ; les Mac Intel ne sont pas pris en charge)
 - Licence : MIT (les modèles ont leurs propres licences, voir « Licence »)
-- Version actuelle : 0.7.1 ([notes de version](docs/release-notes/v0.7.1.md))
+- Version actuelle : 0.8.0 ([notes de version](docs/release-notes/v0.8.0.md))
 
 ## Fonctionnalités
 
@@ -159,7 +159,7 @@ Résumé (détails complets et remarques de mise à niveau dans [docs/release-no
 - **Testé complètement uniquement sous Windows (RTX 5070)**. La capture sur machines réelles sous macOS et Linux, ainsi que la vitesse de traduction sur Apple Silicon et sur CPU, n’ont pas été mesurées ; Linux n’a été validé que dans un conteneur Docker.
 - **La nouvelle combinaison recommandée n’a été mesurée de bout en bout que sur une RTX 5070 (12 Go)** : avec turbo + large-v3 (int8_float16) et qwen3.5:9b en même temps, la carte entière atteint au maximum 10,8 Go, la latence des sous-titres en direct est d’environ 0,31 seconde et il faut environ 0,92 seconde entre la fin de la parole et le sous-titre définitif (médianes, voir [`tasks/acceptance-report-v0.2.0.md`](tasks/acceptance-report-v0.2.0.md)).
 - **Le corpus d’évaluation de la précision de la reconnaissance n’est pas du contenu VTuber** : il s’agit de parole courante sur YouTube (YODAS), de lecture à voix haute et d’audio télévisé, avec de la BGM mélangée ; il n’y a pas de données de lives chantés, de cris ni de collaborations à plusieurs. Le chant passe à travers la détection de voix et peut donner des sous-titres étranges.
-- **Les étiquettes de locuteur n’ont été mesurées que sur des extraits YouTube assemblés** (environ 92–100 % d’étiquettes correctes à 2 personnes, environ 80–85 % à 3–4) : il n’y a pas de données avec des personnes qui se coupent la parole, des acquiescements de moins de 1 seconde ni une même personne qui change de voix, donc les résultats en collaboration réelle peuvent être plus bas ; les étiquettes ne sont pas écrites dans le fichier texte pour OBS.
+- **Les étiquettes de locuteur n’ont été mesurées que sur des extraits YouTube assemblés** (audio propre, nombre de locuteurs détecté automatiquement : environ 97 % d’étiquettes correctes à 2 personnes et 82–89 % à 3–6, environ 66–73 % pour des voix proches, moins avec une musique de fond ; environ 4–11 % des lignes restent sans étiquette) : il n’y a pas de données avec des personnes qui se coupent la parole, des acquiescements de moins de 1 seconde ni une même personne qui change de voix, donc les résultats en collaboration réelle peuvent être plus bas ; les étiquettes ne sont pas écrites dans le fichier texte pour OBS.
 - Les langues autres que l’anglais n’ont que des bancs d’essai publics et des tests d’hallucination sur du non-vocal, sans mesure sur de la parole réelle ; la liste des phrases d’hallucination n’a pas été relue par des locuteurs natifs.
 - Certaines formules de fin toutes faites (p. ex. 「チャンネル登録よろしくお願いします」) sont filtrées comme des hallucinations de Whisper et la phrase entière est supprimée, même si le streamer l’a vraiment dite.
 - La traduction nécessite d’installer Ollama séparément ; avec un serveur compatible OpenAI autre qu’Ollama, vous devez installer les modèles vous-même.

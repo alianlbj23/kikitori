@@ -12,7 +12,7 @@ Qualquer outra combinação entre os 20 idiomas também funciona.
 
 - Plataformas: Windows 10/11 x64 (principal plataforma validada), Linux x64, macOS 14 ou posterior em Apple Silicon (Preview: ainda não verificado em um Mac de verdade; Macs Intel não são suportados)
 - Licença: MIT (os modelos têm licenças próprias; veja "Licenças")
-- Versão atual: 0.7.1 ([novidades](docs/release-notes/v0.7.1.md))
+- Versão atual: 0.8.0 ([novidades](docs/release-notes/v0.8.0.md))
 
 ## Recursos
 
@@ -159,7 +159,7 @@ Resumo (descrição completa e observações sobre a atualização em [docs/rele
 - **Testado por completo só no Windows (RTX 5070)**. A captura real no macOS e no Linux e a velocidade de tradução no Apple Silicon e na CPU não foram medidas; o Linux só foi validado em um contêiner Docker.
 - **As novas combinações recomendadas só foram medidas de ponta a ponta na RTX 5070 (12 GB)**: com turbo + large-v3 (int8_float16) e qwen3.5:9b rodando ao mesmo tempo, a placa inteira chegou a no máximo 10.8 GB, a latência da legenda ao vivo foi de cerca de 0.31 segundo e do fim da fala até a legenda final, de cerca de 0.92 segundo (mediana; veja [`tasks/acceptance-report-v0.2.0.md`](tasks/acceptance-report-v0.2.0.md)).
 - **O material de avaliação da precisão do reconhecimento não é de VTubers**: foram usados fala coloquial geral do YouTube (YODAS), leitura em voz alta e áudio de TV, com BGM misturada; não há dados de lives de canto, gritos ou collabs com várias pessoas. O canto passa pela detecção de voz e pode gerar legendas estranhas.
-- **Os rótulos de falante só foram medidos em trechos do YouTube emendados** (cerca de 92–100% de acerto com 2 pessoas, cerca de 80–85% com 3–4): não há dados de pessoas falando por cima umas das outras, interjeições de menos de 1 segundo nem de uma mesma pessoa mudando de voz, então em collabs reais o resultado pode ser pior; os rótulos não são gravados no arquivo de texto do OBS.
+- **Os rótulos de falante só foram medidos em trechos do YouTube emendados** (áudio limpo, número de falantes detectado automaticamente: cerca de 97% de acerto com 2 pessoas e 82–89% com 3–6, cerca de 66–73% com vozes parecidas, menos com música de fundo; cerca de 4–11% das linhas ficam sem rótulo): não há dados de pessoas falando por cima umas das outras, interjeições de menos de 1 segundo nem de uma mesma pessoa mudando de voz, então em collabs reais o resultado pode ser pior; os rótulos não são gravados no arquivo de texto do OBS.
 - Para idiomas além do inglês só há benchmarks públicos e testes de alucinação com áudio sem fala, sem medições com fala real; a lista de frases de alucinação não foi revisada por falantes nativos.
 - Algumas frases de encerramento (por exemplo, "チャンネル登録よろしくお願いします") são descartadas por inteiro como alucinação do Whisper, mesmo quando o streamer realmente as diz.
 - Para traduzir é preciso instalar o Ollama separadamente; com servidores compatíveis com OpenAI que não sejam o Ollama, você mesmo precisa instalar os modelos.

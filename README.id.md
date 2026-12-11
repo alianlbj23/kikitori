@@ -12,7 +12,7 @@ kombinasi lain di antara 20 bahasa juga bisa digunakan.
 
 - Platform: Windows 10/11 x64 (platform verifikasi utama), Linux x64, macOS 14 ke atas di Apple Silicon (Preview: belum diverifikasi di Mac sungguhan; Mac Intel tidak didukung)
 - Lisensi: MIT (setiap model memiliki lisensinya sendiri, lihat "Lisensi")
-- Versi saat ini: 0.7.1 ([catatan pembaruan](docs/release-notes/v0.7.1.md))
+- Versi saat ini: 0.8.0 ([catatan pembaruan](docs/release-notes/v0.8.0.md))
 
 ## Fitur
 
@@ -159,7 +159,7 @@ Ringkasan (penjelasan lengkap dan catatan peningkatan versi lihat [docs/release-
 - **Hanya diuji lengkap di Windows (RTX 5070)**. Penangkapan suara di perangkat nyata macOS dan Linux, serta kecepatan terjemahan di Apple Silicon dan CPU belum diukur; Linux hanya diuji penerimaan di dalam kontainer Docker.
 - **Kombinasi rekomendasi baru hanya diukur ujung ke ujung di RTX 5070 (12 GB)**: saat turbo + large-v3 (int8_float16) dan qwen3.5:9b berjalan bersamaan, seluruh kartu memakai maksimal 10.8 GB, latensi subtitle langsung sekitar 0.31 detik, dari selesai berbicara sampai subtitle lengkap sekitar 0.92 detik (median, lihat [`tasks/acceptance-report-v0.2.0.md`](tasks/acceptance-report-v0.2.0.md)).
 - **Materi evaluasi akurasi pengenalan bukan VTuber**: yang dipakai adalah percakapan umum di YouTube (YODAS), bacaan, dan suara televisi, ditambah campuran BGM; tidak ada data siaran bernyanyi, teriakan, atau kolaborasi banyak orang. Suara nyanyian bisa lolos dari deteksi suara manusia dan memunculkan subtitle yang aneh.
-- **Label pembicara hanya diukur pada potongan YouTube yang disambung** (2 orang sekitar 92–100%, 3–4 orang sekitar 80–85% berlabel benar): tidak ada data saling menyela, sahutan singkat kurang dari 1 detik, maupun satu orang yang berganti suara, sehingga pada kolaborasi sungguhan hasilnya bisa lebih rendah; label tidak ditulis ke file teks OBS.
+- **Label pembicara hanya diukur pada potongan YouTube yang disambung** (audio bersih, jumlah pembicara dideteksi otomatis: 2 orang sekitar 97%, 3–6 orang sekitar 82–89% berlabel benar, suara yang mirip sekitar 66–73%, lebih rendah jika ada BGM; sekitar 4–11% baris tidak diberi label): tidak ada data saling menyela, sahutan singkat kurang dari 1 detik, maupun satu orang yang berganti suara, sehingga pada kolaborasi sungguhan hasilnya bisa lebih rendah; label tidak ditulis ke file teks OBS.
 - Bahasa selain bahasa Inggris hanya memiliki tolok ukur publik dan uji halusinasi dengan audio non-ucapan, belum diukur pada ucapan nyata; daftar frasa halusinasi belum ditinjau penutur asli.
 - Beberapa kalimat penutup baku (misalnya "チャンネル登録よろしくお願いします") dianggap sebagai halusinasi Whisper dan disaring seluruh kalimatnya, meskipun streamer benar-benar mengucapkannya.
 - Ollama harus dipasang terpisah untuk menerjemahkan; untuk server kompatibel OpenAI selain Ollama, model harus dipasang sendiri.

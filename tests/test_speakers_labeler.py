@@ -10,10 +10,10 @@ import numpy as np
 
 from kikitori.asr.download import ModelIntegrityError
 from kikitori.asr.registry import ModelFile
-from kikitori.speakers.clustering import OnlineSpeakers
 from kikitori.speakers.embedding import SpeakerEmbedder, create_session
 from kikitori.speakers.labeler import VoiceLabeler, load_labeler
 from kikitori.speakers.model import CAMPPLUS_ZH_EN, model_path
+from kikitori.speakers.tracker import SpeakerTracker
 
 
 class _Session:
@@ -67,25 +67,48 @@ class SpeakerEmbedderTest(unittest.TestCase):
             create_session(b"not an onnx model")
 
 
+_VOICES = {
+    300.0: np.array([1, 0, 0], np.float32),
+    900.0: np.array([0, 1, 0], np.float32),
+    2000.0: np.array([0, 0, 1], np.float32),
+}
+
+
+def _embed(audio: np.ndarray) -> np.ndarray:
+    """用過零率分辨三個假的「聲音」（300／900／2000 Hz 的正弦波）。"""
+    rate = np.count_nonzero(np.diff(np.signbit(audio))) / len(audio)
+    if rate < 0.06:
+        return _VOICES[300.0]
+    return _VOICES[900.0] if rate < 0.18 else _VOICES[2000.0]
+
+
 class VoiceLabelerTest(unittest.TestCase):
     def test_labels_follow_the_embeddings(self) -> None:
-        voices = {
-            300.0: np.array([1, 0], np.float32),
-            900.0: np.array([0, 1], np.float32),
-        }
-
-        def embed(audio: np.ndarray) -> np.ndarray:
-            # 用過零率分辨兩個假的「聲音」
-            crossings = np.count_nonzero(np.diff(np.signbit(audio)))
-            return voices[300.0] if crossings / len(audio) < 0.06 else voices[900.0]
-
-        labeler = VoiceLabeler(embed, OnlineSpeakers())
+        labeler = VoiceLabeler(_embed, SpeakerTracker())
         labels = [labeler.label(_tone(2.0, f)) for f in (300.0, 900.0, 300.0)]
         self.assertEqual(labels, [1, 2, 1])
         self.assertEqual(labeler.label(_tone(0.3, 900.0)), 2)  # 短句但夠像已知的人
         self.assertIsNone(labeler.label(np.zeros(0, dtype=np.int16)))
-        fresh = VoiceLabeler(embed, OnlineSpeakers())
+        fresh = VoiceLabeler(_embed, SpeakerTracker())
         self.assertIsNone(fresh.label(_tone(0.3)))  # 第一句就很短：不開新的人
+
+    def test_a_new_voice_needs_one_and_a_half_seconds_to_open_a_speaker(self) -> None:
+        # v0.3 讓 1.0–1.5 秒的句子開新的人，短句的向量不穩，常多開出不存在的人
+        labeler = VoiceLabeler(_embed, SpeakerTracker())
+        labeler.label(_tone(2.0, 300.0))
+        self.assertIsNone(labeler.label(_tone(1.2, 900.0)))
+        self.assertEqual(labeler.label(_tone(1.6, 900.0)), 2)
+
+    def test_a_fixed_count_never_opens_more_speakers(self) -> None:
+        labeler = VoiceLabeler(_embed, SpeakerTracker(2))
+        labels = [labeler.label(_tone(2.0, f)) for f in (300.0, 900.0, 2000.0)]
+        self.assertEqual(labels[:2], [1, 2])
+        self.assertIn(labels[2], (1, 2))
+
+    def test_bad_embeddings_are_reported(self) -> None:
+        labeler = VoiceLabeler(lambda audio: np.zeros(3, np.float32), SpeakerTracker())
+        with self.assertRaises(ValueError):
+            labeler.label(_tone(2.0))
 
     def test_load_labeler_needs_a_verified_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
