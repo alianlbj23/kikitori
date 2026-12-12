@@ -80,8 +80,9 @@ translation_catalog: {
 ### 三、B 的兩種宿主
 
 - `HostManager` 新增 `start_translation_pull(by, model, progress)`，錯誤與 `start_download` 相同用 `HostManageError`。
-- GUI 引擎（`engine/remote_service.py`）：走引擎既有的 `models.pull_translation` 下載登記，B 的介面同時看到進度，
-  並送 `remote` 事件告訴 B 的使用者「〇〇 要這台下載翻譯模型 qwen3.5:9b」。
+- GUI 引擎（`engine/remote_service.py`）：走引擎既有的 `models.pull_translation` 下載登記，B 的介面同時看到進度。
+  （實作時改了：不另送「〇〇 要這台下載」的 `remote` 事件，與辨識模型的遠端下載一致；B 的畫面看到的是一般的
+  `download_progress`（kind translation）。見文末「實作紀錄」。）
 - 無介面主機（`remote/host.py`）：直接呼叫 Ollama 的下載函式（`DefaultTranslationModels.pull` 同一個），在終端機印「〇〇 要這台下載翻譯模型…」與每 10% 進度。
 - 回給 A 的 `error` 只用固定字句（B 的例外原文可能含路徑），`code` 用 `engine.download_errors` 的分類（network／disk_full／cancelled／other）。
 
@@ -150,7 +151,28 @@ translation_catalog: {
 5. A 連舊版 B、或舊版 A 連新版 B：都不出錯，行為與現在相同。
 6. 全部測試、ruff、app 的型別檢查與測試通過。
 
-## 待確認
+## 待確認（依建議決定）
 
-1. 取消下載、刪除 B 上的翻譯模型：本次不做（與辨識模型一致）。要一起做嗎？
-2. 只列內建的 7 個翻譯模型；不提供輸入任意 Ollama 名稱。這樣可以嗎？
+1. 取消下載、刪除 B 上的翻譯模型：本次不做（與辨識模型一致）。
+2. 只列內建的翻譯模型；不提供輸入任意 Ollama 名稱（「絕不」那條：A 不能指定任意名稱給 B 下載）。
+
+## 實作紀錄（2026-12-13）
+
+- **共用判斷**：伺服器能不能下載（可連 → 金鑰 → 是不是 Ollama）只寫一次：`remote/manage.py` 的
+  `translation_pull_problem(state)` 回 `HostManageError` 或 None；`remote/capacity.py` 的 `pull_state_of(state)`
+  把同一個結果轉成 `HostInfo.translation_catalog.pull`。GUI 引擎與無介面主機都用引擎的 `TranslationServerState`。
+- **A 端事件**：`remote` 事件 `host_download` 新增 `model_kind: "asr" | "translation"`（Python、Rust、TS 都驗證；
+  舊版引擎不送時當 `asr`）。翻譯模型名稱用 `check_translation_model`／`isTranslationModelName` 驗證。
+- **三邊相同的驗證上限**：label／license 1–64 個可列印字元；`approx_gb` 0–1024 或 null；`excluded_regions` ≤ 8 筆、
+  每筆 `[A-Za-z0-9-]{1,16}`；`recommended_for` 是 fast／final 的子集、不重複；`models` ≤ 64 筆。結構不對丟整欄、
+  單筆不對跳過那筆、重複名稱跳過。
+- **與設計不同**：GUI 引擎不另送「〇〇 要這台下載」的 `remote` 事件（理由：辨識模型的遠端下載也沒有；B 的介面已經
+  用 `download_progress` 顯示進度）。無介面主機照設計在終端機印「「〇〇」要這台下載翻譯模型 X…」。
+- **順手修掉的既有問題**：Tauri 的 `RemoteHostDownload` 以前沒有 `code` 欄位，B 送來的下載錯誤代碼在 Rust 被丟掉，
+  A 的介面一直只能顯示 B 的英文原文。現在 `code` 經 `check_identifier` 驗證後轉給介面，失敗原因改成白話。
+- **相容性**：舊版 A 的 `parse_host_info` 只留認得的欄位、Rust `HostInfo` 不拒絕未知欄位，所以舊 A 連新 B 不受
+  `translation_catalog` 影響；新錯誤碼只回給送 `host.pull_translation` 的新版 A。
+- **測試**：`tests/test_remote_capacity.py`、`test_remote_protocol.py`（含 `build_host_info` → `parse_host_info` 來回）、
+  `test_remote_server.py`（`PullTranslationTest`）、`test_engine_remote.py`、`test_engine_remote_methods.py`
+  （端到端：A 要求 → B 下載 → 選單出現）、`test_remote_client.py`、`test_remote_host.py`（無介面主機，含真實連線）；
+  Rust `commands.rs`／`protocol.rs` 單元測試；app 的 `remote.test.ts`、`host-models.test.ts`。
