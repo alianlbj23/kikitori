@@ -1451,7 +1451,10 @@ const MAX_CATALOG_TEXT_CHARS = 64;
 const MAX_CATALOG_GB = 1024;
 const MAX_CATALOG_REGIONS = 8;
 const REGION_PATTERN = /^[A-Za-z0-9-]{1,16}$/;
-/** Control, format (bidi overrides), unassigned and private-use characters, and line separators. */
+/**
+ * Control, format (bidi overrides), unassigned and private-use characters, and line separators.
+ * A second gate: the engine already applied Python's stricter `isprintable()` (protocol.py `_catalog_text`).
+ */
 const UNPRINTABLE = /[\p{C}\p{Zl}\p{Zp}]/u;
 
 function catalogText(o: Obj, key: string, path: string): string {
@@ -1485,7 +1488,7 @@ function catalogEntry(v: unknown, path: string): CatalogModel {
   ) {
     throw new ValidationError(`${path}.recommended_for`, "expected fast and/or final");
   }
-  if (o.fit === undefined) throw new ValidationError(`${path}.fit`, "missing");
+  // A missing fit is unknown (null), as in the engine and Rust.
   return {
     name: o.name,
     label: catalogText(o, "label", path),

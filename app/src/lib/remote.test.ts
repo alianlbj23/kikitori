@@ -1076,6 +1076,12 @@ describe("compute host report: translation models it can download (host-translat
     const twice = parseHostInfo(hostPayload({ translation_catalog: { pull: "ok", models: [entry, entry] } }));
     expect(twice?.translation_catalog?.models).toEqual([entry]);
   });
+
+  it("reads a missing fit as unknown, like the engine and Rust", () => {
+    const { fit: _fit, ...noFit } = entry;
+    const host = parseHostInfo(hostPayload({ translation_catalog: { pull: "ok", models: [noFit] } }));
+    expect(host?.translation_catalog?.models).toEqual([{ ...entry, fit: null }]);
+  });
 });
 
 describe("engine://remote events of compute-capacity.md 七、八", () => {

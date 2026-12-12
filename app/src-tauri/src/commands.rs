@@ -908,6 +908,8 @@ const MAX_CATALOG_GB: f64 = 1024.0;
 const MAX_CATALOG_REGIONS: usize = 8;
 const MAX_REGION_CHARS: usize = 16;
 
+/// Bounds and no control characters. A second gate only: the engine already
+/// applied Python's stricter `isprintable()` (std has no Unicode categories).
 fn is_catalog_text(text: &str) -> bool {
     let chars = text.chars().count();
     (1..=MAX_CATALOG_TEXT_CHARS).contains(&chars) && !text.chars().any(char::is_control)

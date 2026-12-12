@@ -163,7 +163,8 @@ translation_catalog: {
   把同一個結果轉成 `HostInfo.translation_catalog.pull`。GUI 引擎與無介面主機都用引擎的 `TranslationServerState`。
 - **A 端事件**：`remote` 事件 `host_download` 新增 `model_kind: "asr" | "translation"`（Python、Rust、TS 都驗證；
   舊版引擎不送時當 `asr`）。翻譯模型名稱用 `check_translation_model`／`isTranslationModelName` 驗證。
-- **三邊相同的驗證上限**：label／license 1–64 個可列印字元；`approx_gb` 0–1024 或 null；`excluded_regions` ≤ 8 筆、
+- **三邊相同的驗證上限**：label／license 1–64 字元（「可列印」以 A 端引擎的 Python `isprintable()` 為準，它是 B 的資料進 A 的第一道；
+  後面的 Rust 只擋控制字元、TS 擋 `\p{C}`／行分隔字元，當第二道防線，不另加 Unicode 類別的相依套件）；`approx_gb` 0–1024 或 null；`excluded_regions` ≤ 8 筆、
   每筆 `[A-Za-z0-9-]{1,16}`；`recommended_for` 是 fast／final 的子集、不重複；`models` ≤ 64 筆。結構不對丟整欄、
   單筆不對跳過那筆、重複名稱跳過。
 - **與設計不同**：GUI 引擎不另送「〇〇 要這台下載」的 `remote` 事件（理由：辨識模型的遠端下載也沒有；B 的介面已經
