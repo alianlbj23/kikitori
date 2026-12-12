@@ -50,6 +50,10 @@ ERROR_CODES = frozenset(
         "translation_model_missing",
         "download_in_progress",
         "settings_error",
+        # host-translation-download：只有會送 host.pull_translation 的新版 A 才收到這三個
+        "translation_server_unreachable",
+        "translation_server_auth_failed",
+        "pull_unsupported",
     }
 )
 """`host.error` 的 code（`remote.protocol.HOST_ERROR_CODES` 就是它）；A 只認得這幾種。"""

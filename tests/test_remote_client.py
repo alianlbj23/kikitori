@@ -477,6 +477,7 @@ HOST_INFO: dict[str, Any] = {
     ],
     "translation_model": "qwen3.5:4b",
     "translation_models": ["qwen3.5:4b"],
+    "translation_catalog": None,
 }
 
 
@@ -764,6 +765,14 @@ class ManageHostTest(RemoteClientCase):
             (seen[-1]["state"], seen[-1]["code"], seen[-1]["error"]),
             ("error", "tls", detail),
         )
+
+    def test_every_host_error_has_a_local_code(self) -> None:
+        # B 回的每一種 host.error 在 A 都有對應的錯誤碼（缺了會在 A 變成程式錯誤）
+        from kikitori.remote import client
+
+        for code in rp.HOST_ERROR_CODES:
+            with self.subTest(code=code):
+                self.assertTrue(client._HOST_TO_LOCAL_ERROR[code].startswith("remote_"))
 
     def test_download_errors(self) -> None:
         with self.assertRaises(RemoteError) as ctx:

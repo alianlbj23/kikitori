@@ -126,6 +126,7 @@ HOST_INFO: dict[str, Any] = {
     ],
     "translation_model": "qwen3.5:4b",
     "translation_models": ["qwen3.5:4b", "qwen3.5:9b"],
+    "translation_catalog": None,
 }
 
 

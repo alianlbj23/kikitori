@@ -84,6 +84,9 @@ _HOST_TO_LOCAL_ERROR = {
     "translation_model_missing": "remote_translation_model_missing",
     "download_in_progress": "remote_download_in_progress",
     "settings_error": "remote_error",
+    "translation_server_unreachable": "remote_translation_server_unreachable",
+    "translation_server_auth_failed": "remote_translation_server_auth_failed",
+    "pull_unsupported": "remote_pull_unsupported",
 }
 """B 的 `host.error.code` → A 的錯誤碼（`settings_error` 是 B 那邊的問題，A 的使用者無從處理）。"""
 READ_TIMEOUT = 0.1
