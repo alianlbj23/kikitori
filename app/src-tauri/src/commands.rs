@@ -790,6 +790,53 @@ pub struct HostInfo {
     /// list itself is malformed. A malformed entry is skipped.
     #[serde(default, deserialize_with = "lenient_translation_models")]
     pub translation_models: Option<Vec<String>>,
+    /// Built-in translation models the compute host can download for this
+    /// computer (host-translation-download.md); `None` from an older compute
+    /// host, or when malformed (dropped alone). A malformed entry is skipped.
+    #[serde(default, deserialize_with = "lenient_translation_catalog")]
+    pub translation_catalog: Option<TranslationCatalog>,
+}
+
+/// Whether the compute host's translation server can download models for
+/// this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullState {
+    Ok,
+    Unreachable,
+    AuthFailed,
+    NotOllama,
+}
+
+/// Which translation role the compute host's hardware recommends a model for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslationRole {
+    Fast,
+    Final,
+}
+
+/// One built-in translation model the compute host has not installed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogModel {
+    pub name: String,
+    pub label: String,
+    /// Download size in GB; `None` when the compute host does not know it.
+    pub approx_gb: Option<f64>,
+    pub license: String,
+    pub commercial_use: bool,
+    pub excluded_regions: Vec<String>,
+    pub recommended_for: Vec<TranslationRole>,
+    /// Next to the compute host's recognition models; `None` when its
+    /// translation server runs on another machine.
+    pub fit: Option<ModelFit>,
+}
+
+/// `HostInfo.translation_catalog`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranslationCatalog {
+    pub pull: PullState,
+    pub models: Vec<CatalogModel>,
 }
 
 /// More translation models than a translation server lists in practice.
@@ -853,6 +900,99 @@ fn translation_models_from(value: Value) -> Option<Vec<String>> {
         })
         .collect();
     Some(kept)
+}
+
+/// `label` and `license` of a catalog entry (the engine's `MAX_CATALOG_TEXT_CHARS`).
+const MAX_CATALOG_TEXT_CHARS: usize = 64;
+const MAX_CATALOG_GB: f64 = 1024.0;
+const MAX_CATALOG_REGIONS: usize = 8;
+const MAX_REGION_CHARS: usize = 16;
+
+fn is_catalog_text(text: &str) -> bool {
+    let chars = text.chars().count();
+    (1..=MAX_CATALOG_TEXT_CHARS).contains(&chars) && !text.chars().any(char::is_control)
+}
+
+fn is_region(region: &str) -> bool {
+    (1..=MAX_REGION_CHARS).contains(&region.len())
+        && region
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Why a catalog entry is malformed, if it is.
+fn catalog_entry_problem(entry: &CatalogModel) -> Option<&'static str> {
+    if validate_translation_model(&entry.name).is_err() {
+        return Some("name is not a model name");
+    }
+    if !is_catalog_text(&entry.label) || !is_catalog_text(&entry.license) {
+        return Some("label or license is not short printable text");
+    }
+    if entry
+        .approx_gb
+        .is_some_and(|gb| !(0.0..=MAX_CATALOG_GB).contains(&gb))
+    {
+        return Some("approx_gb is out of range");
+    }
+    if entry.excluded_regions.len() > MAX_CATALOG_REGIONS
+        || !entry.excluded_regions.iter().all(|r| is_region(r))
+    {
+        return Some("excluded_regions is not a short list of regions");
+    }
+    let roles = &entry.recommended_for;
+    if roles.len() == 2 && roles[0] == roles[1] || roles.len() > 2 {
+        return Some("recommended_for repeats a role");
+    }
+    None
+}
+
+fn translation_catalog_from(value: Value) -> Option<TranslationCatalog> {
+    let mut catalog = match value {
+        Value::Null => return None,
+        Value::Object(catalog) => catalog,
+        _ => return drop_translation_field("translation_catalog", "expected an object"),
+    };
+    let pull: PullState =
+        match serde_json::from_value(catalog.remove("pull").unwrap_or(Value::Null)) {
+            Ok(pull) => pull,
+            Err(e) => return drop_translation_field("translation_catalog.pull", e),
+        };
+    let entries = match catalog.remove("models") {
+        Some(Value::Array(entries)) if entries.len() <= MAX_HOST_TRANSLATION_MODELS => entries,
+        _ => {
+            return drop_translation_field(
+                "translation_catalog.models",
+                format!("expected an array of at most {MAX_HOST_TRANSLATION_MODELS}"),
+            );
+        }
+    };
+    let mut models: Vec<CatalogModel> = Vec::new();
+    for (i, entry) in entries.into_iter().enumerate() {
+        let field = format!("translation_catalog.models[{i}]");
+        let entry: CatalogModel = match serde_json::from_value(entry) {
+            Ok(entry) => entry,
+            Err(e) => {
+                drop_translation_field::<()>(&field, e);
+                continue;
+            }
+        };
+        if let Some(problem) = catalog_entry_problem(&entry) {
+            drop_translation_field::<()>(&field, problem);
+            continue;
+        }
+        if models.iter().any(|m| m.name == entry.name) {
+            drop_translation_field::<()>(&field, "repeats a model");
+            continue;
+        }
+        models.push(entry);
+    }
+    Some(TranslationCatalog { pull, models })
+}
+
+fn lenient_translation_catalog<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<TranslationCatalog>, D::Error> {
+    Value::deserialize(deserializer).map(translation_catalog_from)
 }
 
 fn lenient_current_translation<'de, D: serde::Deserializer<'de>>(
@@ -1060,6 +1200,13 @@ pub fn host_download_params(model: &str) -> Result<Value, RequestError> {
     Ok(json!({ "model": model }))
 }
 
+/// `remote.host_pull_translation` parameters: a translation model name (the
+/// compute host accepts only its built-in catalog).
+pub fn host_pull_translation_params(model: &str) -> Result<Value, RequestError> {
+    validate_translation_model(model)?;
+    Ok(json!({ "model": model }))
+}
+
 /// Changes the compute host's own models (saved there; its next session uses
 /// them). Answers with its updated `HostInfo`, checked like `remote_host_info`.
 #[tauri::command]
@@ -1087,6 +1234,23 @@ pub async fn remote_host_download(
         .request("remote.host_download", params, REMOTE_SOCKETS)
         .await?;
     // Only the flag is passed on; the progress comes as events.
+    let started = result.get("started").and_then(Value::as_bool) == Some(true);
+    Ok(json!({ "started": started }))
+}
+
+/// Asks the compute host's translation server to download a built-in
+/// translation model (host-translation-download.md); progress arrives as
+/// `engine://remote` events of kind `host_download` with `model_kind:
+/// "translation"`.
+#[tauri::command]
+pub async fn remote_host_pull_translation(
+    bridge: State<'_, EngineBridge>,
+    model: String,
+) -> CmdResult<Value> {
+    let params = host_pull_translation_params(&model)?;
+    let result = bridge
+        .request("remote.host_pull_translation", params, REMOTE_SOCKETS)
+        .await?;
     let started = result.get("started").and_then(Value::as_bool) == Some(true);
     Ok(json!({ "started": started }))
 }
@@ -2416,11 +2580,130 @@ mod tests {
         }
     }
 
-    const REMOTE_COMMANDS: [&str; 12] = [
+    #[test]
+    fn host_pull_translation_params_take_translation_model_names() {
+        for ok in [
+            "qwen3.5:9b",
+            "hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS",
+        ] {
+            assert_eq!(
+                host_pull_translation_params(ok).unwrap(),
+                json!({ "model": ok })
+            );
+        }
+        for bad in ["", "../x", "qwen 9b", "a/../b"] {
+            assert!(
+                is_invalid_input(host_pull_translation_params(bad)),
+                "{bad:?}"
+            );
+        }
+    }
+
+    fn catalog_entry() -> Value {
+        json!({"name": "qwen3.5:9b", "label": "Qwen3.5 9B", "approx_gb": 6.6,
+               "license": "Apache-2.0", "commercial_use": true, "excluded_regions": [],
+               "recommended_for": ["final"], "fit": "ok"})
+    }
+
+    fn with_catalog(catalog: Value) -> Value {
+        let mut host = host_info_example();
+        host["translation_catalog"] = catalog;
+        host_result(&json!({ "host": host }))["host"].clone()
+    }
+
+    #[test]
+    fn host_info_carries_the_translation_catalog() {
+        let mut second = catalog_entry();
+        second["name"] = json!("hy-mt1.5-7b:latest");
+        second["approx_gb"] = Value::Null;
+        second["excluded_regions"] = json!(["EU", "UK", "KR"]);
+        second["recommended_for"] = json!([]);
+        second["fit"] = Value::Null;
+        for pull in ["ok", "unreachable", "auth_failed", "not_ollama"] {
+            let catalog = json!({"pull": pull, "models": [catalog_entry(), second.clone()]});
+            let host = with_catalog(catalog.clone());
+            assert_eq!(host["translation_catalog"], catalog, "{pull}");
+        }
+        // An older compute host: absent, forwarded as null.
+        let host = host_result(&json!({ "host": host_info_example() }))["host"].clone();
+        assert!(host["translation_catalog"].is_null());
+        // Fields this app does not know are not forwarded.
+        let mut extra = catalog_entry();
+        extra["url"] = json!("http://evil/");
+        let host = with_catalog(json!({"pull": "ok", "models": [extra], "x": 1}));
+        assert_eq!(
+            host["translation_catalog"],
+            json!({"pull": "ok", "models": [catalog_entry()]})
+        );
+    }
+
+    #[test]
+    fn a_malformed_translation_catalog_is_dropped_alone() {
+        let many: Vec<Value> = (0..65).map(|_| catalog_entry()).collect();
+        for bad in [
+            json!("qwen3.5:9b"),
+            json!({"pull": "maybe", "models": []}),
+            json!({"models": []}),
+            json!({"pull": "ok", "models": "x"}),
+            json!({"pull": "ok"}),
+            json!({"pull": "ok", "models": many}),
+        ] {
+            let host = with_catalog(bad.clone());
+            assert!(host["translation_catalog"].is_null(), "{bad}");
+            // The recognition part of the report stays.
+            assert_eq!(host["current"]["final"], json!("large-v3"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn odd_catalog_entries_are_skipped() {
+        let mut second = catalog_entry();
+        second["name"] = json!("gemma4:e4b-it-q4_K_M");
+        let edits: Vec<(&str, Value)> = vec![
+            ("name", json!("qwen 9b")),
+            ("name", json!("a/../b")),
+            ("name", Value::Null),
+            ("label", json!("")),
+            ("label", json!("x".repeat(65))),
+            ("label", json!("Qwen\u{0007}")),
+            ("approx_gb", json!(-1)),
+            ("approx_gb", json!(1025)),
+            ("approx_gb", json!("6.6")),
+            ("license", json!("")),
+            ("license", json!("x".repeat(65))),
+            ("commercial_use", json!("yes")),
+            ("excluded_regions", json!("EU")),
+            ("excluded_regions", json!(["EU", "<b>"])),
+            ("excluded_regions", json!(vec!["EU"; 9])),
+            ("recommended_for", json!(["fast", "slow"])),
+            ("recommended_for", json!(["fast", "fast"])),
+            ("fit", json!("great")),
+        ];
+        for (field, value) in edits {
+            let mut bad = catalog_entry();
+            bad[field] = value.clone();
+            let host = with_catalog(json!({"pull": "ok", "models": [bad, second.clone()]}));
+            assert_eq!(
+                host["translation_catalog"]["models"],
+                json!([second.clone()]),
+                "{field} = {value}"
+            );
+        }
+        // The same name twice: the first stays (the UI keys its rows by name).
+        let host =
+            with_catalog(json!({"pull": "ok", "models": [catalog_entry(), catalog_entry()]}));
+        assert_eq!(
+            host["translation_catalog"]["models"],
+            json!([catalog_entry()])
+        );
+    }
+
+    const REMOTE_COMMANDS: [&str; 13] = [
         "remote_status",
         "remote_host_info",
         "remote_host_set_models",
         "remote_host_download",
+        "remote_host_pull_translation",
         "remote_server_set",
         "remote_identity_reset",
         "remote_disconnect",

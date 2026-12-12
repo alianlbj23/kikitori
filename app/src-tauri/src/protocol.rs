@@ -309,6 +309,20 @@ pub struct RemoteHostDownload {
     pub state: DownloadState,
     #[serde(default)]
     pub error: Option<String>,
+    /// The kind of failure (`engine.download_errors`); the UI says what to do next.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// A recognition or translation model; absent from older engines (recognition).
+    #[serde(default)]
+    pub model_kind: Option<HostModelKind>,
+}
+
+/// `host_download.model_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostModelKind {
+    Asr,
+    Translation,
 }
 
 /// A real-time / final model pair as `host_changed` reports it.
@@ -699,9 +713,19 @@ fn validate_remote(p: &RemotePayload) -> Result<(), ParseError> {
             }
         }
         RemotePayload::HostDownload(download) => {
-            check_model_id("remote.model", &download.model)?;
+            if download.model_kind == Some(HostModelKind::Translation) {
+                if download.model.is_empty() {
+                    return Err(shape("remote.model is empty"));
+                }
+                check_translation_model("remote.model", &download.model)?;
+            } else {
+                check_model_id("remote.model", &download.model)?;
+            }
             if let Some(error) = &download.error {
                 check_len("remote.error", error, MAX_TEXT_CHARS)?;
+            }
+            if let Some(code) = &download.code {
+                check_identifier("remote.code", code, MAX_IDENTIFIER_CHARS)?;
             }
         }
         RemotePayload::HostChanged(changed) => {
@@ -1695,7 +1719,37 @@ mod tests {
 
     fn host_download_json() -> Value {
         json!({"kind": "host_download", "model": "large-v3", "downloaded_bytes": 1024,
-               "total_bytes": 3_000_000_000_u64, "state": "downloading", "error": null})
+               "total_bytes": 3_000_000_000_u64, "state": "downloading", "error": null,
+               "code": null, "model_kind": "asr"})
+    }
+
+    #[test]
+    fn host_download_carries_its_code_and_translation_models() {
+        // The failure code reaches the UI (it says what to do next).
+        let mut failed = host_download_json();
+        failed["state"] = json!("error");
+        failed["error"] = json!("the download on the compute host failed; see its log");
+        failed["code"] = json!("disk_full");
+        assert_eq!(
+            serde_json::to_value(parse_remote(failed.clone())).unwrap(),
+            failed
+        );
+        // A translation model downloaded by the compute host's Ollama.
+        let mut pull = host_download_json();
+        pull["model"] = json!("hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS");
+        pull["model_kind"] = json!("translation");
+        assert_eq!(
+            serde_json::to_value(parse_remote(pull.clone())).unwrap(),
+            pull
+        );
+        // An older engine sends neither: both null.
+        let mut old = host_download_json();
+        old.as_object_mut().unwrap().remove("code");
+        old.as_object_mut().unwrap().remove("model_kind");
+        let RemotePayload::HostDownload(d) = parse_remote(old) else {
+            panic!("expected host_download");
+        };
+        assert_eq!((d.code, d.model_kind), (None, None));
     }
 
     fn host_changed_json() -> Value {
@@ -1756,6 +1810,10 @@ mod tests {
         let edits: Vec<Edit> = vec![
             (host_download_json, "/model", json!("../x")),
             (host_download_json, "/model", json!("")),
+            // An ASR id cannot hold ':' and a translation name cannot be empty.
+            (host_download_json, "/model", json!("qwen3.5:9b")),
+            (host_download_json, "/code", json!("Disk Full!")),
+            (host_download_json, "/model_kind", json!("speaker")),
             (host_download_json, "/state", json!("paused")),
             (host_download_json, "/downloaded_bytes", json!(-1)),
             (
