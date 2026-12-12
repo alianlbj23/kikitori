@@ -2,7 +2,8 @@
 
 位於 remote 模組，介於 `remote.server`（協定、驗證 A 的請求）與 B 的兩種宿主之間：
 `RemoteServer` 檢查過模型是否在 registry、是否已下載、翻譯模型是否已安裝之後，交給
-`HostManager` 寫設定或開始下載。兩種宿主用自己的方式做：
+`HostManager` 寫設定或開始下載（辨識模型，或 host-translation-download 的翻譯模型）。兩種宿主
+用自己的方式做：
 
 - GUI 引擎（`engine.remote_service`）：設定走引擎的設定檔，ASR 下載走既有的 `models.download`
   機制（B 的介面也收到 `download_progress`），並送 `remote` 事件 `host_changed` 給 B 的介面。
@@ -111,6 +112,19 @@ class HostManager(Protocol):
         Raises:
             HostManageError: `download_in_progress`（同一個模型已在下載）、`unknown_model`、
                 `settings_error`（下載執行緒開不起來；登記已撤銷）。
+        """
+
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        """在背景請這台的翻譯伺服器（Ollama）下載翻譯模型後立刻返回。
+
+        `model` 已驗證在內建清單（正式名稱）。與 `start_download` 相同：A 斷線不中斷、
+        `progress` 最後一定以 done 或 error 結束。結束後要讓能力快取失效（A 下一次讀
+        `HostInfo` 才看得到新模型）。
+
+        Raises:
+            HostManageError: `download_in_progress`、`translation_server_unreachable`、
+                `translation_server_auth_failed`、`pull_unsupported`（不是 Ollama）、
+                `settings_error`（下載執行緒開不起來）。
         """
 
 
