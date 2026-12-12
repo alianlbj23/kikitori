@@ -59,7 +59,6 @@ from kikitori.engine.remote_service import RemoteService
 from kikitori.engine.services import (
     EngineServices,
     ProgressCallback,
-    TranslationServerState,
     platform_name,
 )
 from kikitori.engine.speaker_model_service import DefaultSpeakerModelProvider
@@ -80,18 +79,16 @@ from kikitori.pipeline.factory import (
     translation_needed,
 )
 from kikitori.pipeline.types import PipelineComponents, release_components
-from kikitori.remote.capacity import PullState
+from kikitori.remote.capacity import pull_state_of
 from kikitori.remote.client import HostDownload, RemoteClientSession, RemoteError
 from kikitori.remote.identity import IdentityError, load_or_create_identity
 from kikitori.remote.manage import (
     DOWNLOAD_FAILED_DETAIL,
     DOWNLOAD_START_DETAIL,
-    PULL_UNSUPPORTED_DETAIL,
-    TRANSLATION_AUTH_DETAIL,
-    TRANSLATION_UNREACHABLE_DETAIL,
     DownloadState,
     HostManageError,
     ProgressFn,
+    translation_pull_problem,
 )
 from kikitori.remote.pairing import TrustStore
 from kikitori.remote.paths import compute_dir, servers_path
@@ -217,33 +214,6 @@ def _to_peer(listener: ProgressFn) -> ProgressFn:
         )
 
     return relay
-
-
-def _pull_problem(state: TranslationServerState) -> tuple[str, str] | None:
-    """翻譯伺服器不能替別台下載的原因（`host.error` 的 `(code, detail)`）；可以時 None。
-
-    與 `models.pull_translation` 的檢查順序相同：連得上 → 金鑰 → 是不是 Ollama。
-    """
-    if not state.reachable:
-        return "translation_server_unreachable", TRANSLATION_UNREACHABLE_DETAIL
-    if state.auth_failed:
-        return "translation_server_auth_failed", TRANSLATION_AUTH_DETAIL
-    if not state.is_ollama:
-        return "pull_unsupported", PULL_UNSUPPORTED_DETAIL
-    return None
-
-
-_PULL_STATES: dict[str, PullState] = {
-    "translation_server_unreachable": "unreachable",
-    "translation_server_auth_failed": "auth_failed",
-    "pull_unsupported": "not_ollama",
-}
-
-
-def _pull_state(state: TranslationServerState) -> PullState:
-    """`HostInfo.translation_catalog.pull`：與真的要求下載時的檢查（`_pull_problem`）一致。"""
-    problem = _pull_problem(state)
-    return "ok" if problem is None else _PULL_STATES[problem[0]]
 
 
 class _Session:
@@ -410,7 +380,7 @@ class EngineServer:
             start_download=self._download_for_peer,
             # 別台請這台的翻譯伺服器下載（host-translation-download）：同 models.pull_translation
             start_translation_pull=self._pull_translation_for_peer,
-            pull_state=lambda settings, info: _pull_state(
+            pull_state=lambda settings, info: pull_state_of(
                 services.translation_models.server_state(settings)
             ),
             speed=self._speed,
@@ -876,12 +846,12 @@ class EngineServer:
         settings = self._services.settings_store.get()
         translation = self._services.translation_models
         state = translation.server_state(settings)
-        problem = _pull_problem(state)
+        problem = translation_pull_problem(state)
         if problem is not None:
             logger.warning(
                 "cannot download %s for another computer: %s", model, state.error
             )
-            raise HostManageError(*problem)
+            raise problem
 
         def pull(progress: ProgressCallback, cancel: threading.Event) -> None:
             try:

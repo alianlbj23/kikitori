@@ -45,6 +45,7 @@ from kikitori.hardware.types import (
     LanguageSelection,
     ModelCombination,
 )
+from kikitori.remote.manage import TranslationServerFacts, translation_pull_problem
 from kikitori.remote.protocol import is_portable_model_name
 from kikitori.translate.presets import PRESETS, normalize_model_name, preset_for_model
 
@@ -410,8 +411,8 @@ class HostCapacity:
             cache_secs: 偵測結果的重用時間。
             clock: 單調時鐘（測試注入）。
             speed: B 的實測速度（`HostInfo.models[*].speed`）；None 時一律「尚未實測」。
-            pull: 翻譯伺服器能不能替使用者下載（`default_pull_state`；連線，數秒），跟著偵測
-                一起快取；None 時不檢查（`translation_catalog` 為 null）。
+            pull: 翻譯伺服器能不能替使用者下載（通常是 `pull_state_of(server_state)`；
+                連線，數秒），跟著偵測一起快取；None 時不檢查（`translation_catalog` 為 null）。
         """
         self.speed = speed
         self._settings = settings
@@ -510,27 +511,17 @@ class HostCapacity:
             return "unreachable"
 
 
-def default_pull_state(settings: Settings, info: HardwareInfo) -> PullState:
-    """B 的翻譯伺服器能不能替使用者下載（與引擎 `models.pull_translation` 的檢查相同）。
+_PULL_STATE_OF_CODE: dict[str, PullState] = {
+    "translation_server_unreachable": "unreachable",
+    "translation_server_auth_failed": "auth_failed",
+    "pull_unsupported": "not_ollama",
+}
 
-    偵測時已經連不上就不再連；否則以 Ollama 原生的 `/api/version`（2 秒逾時）判斷。
-    """
-    if not info.translation_server.reachable:
-        return "unreachable"
-    from kikitori.hardware import ollama
 
-    t = settings.translation
-    try:
-        ollama.ollama_version(t.base_url, api_key_env=t.api_key_env)
-    except ollama.OllamaAuthError:
-        return "auth_failed"
-    except ollama.NotOllamaError as exc:
-        logger.info("the translation server cannot download models: %s", exc)
-        return "not_ollama"
-    except (ollama.OllamaUnreachableError, ValueError) as exc:
-        logger.info("the translation server went away: %s", exc)
-        return "unreachable"
-    return "ok"
+def pull_state_of(state: TranslationServerFacts) -> PullState:
+    """`translation_catalog.pull`：與真的要求下載時的檢查（`translation_pull_problem`）一致。"""
+    problem = translation_pull_problem(state)
+    return "ok" if problem is None else _PULL_STATE_OF_CODE[problem.code]
 
 
 def default_detect(settings: Settings) -> HardwareInfo:

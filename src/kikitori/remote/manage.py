@@ -92,6 +92,42 @@ class HostManageError(Exception):
         self.detail = detail
 
 
+class TranslationServerFacts(Protocol):
+    """翻譯伺服器的狀態（`engine.services.TranslationServerState` 符合；本模組不匯入 engine）。"""
+
+    @property
+    def reachable(self) -> bool:
+        """有收到 HTTP 回應。"""
+
+    @property
+    def is_ollama(self) -> bool:
+        """是 Ollama（能用 `/api/pull` 下載）。"""
+
+    @property
+    def auth_failed(self) -> bool:
+        """伺服器回 401／403。"""
+
+
+def translation_pull_problem(state: TranslationServerFacts) -> HostManageError | None:
+    """翻譯伺服器不能替別台下載的原因；可以時 None。
+
+    與引擎 `models.pull_translation` 的檢查順序相同：連得上 → 金鑰 → 是不是 Ollama。`detail`
+    是固定字句（伺服器的錯誤訊息可能含網址）。GUI 引擎與無介面主機、以及 `HostInfo` 的
+    `translation_catalog.pull`（`remote.capacity.pull_state_of`）共用這條規則。
+    """
+    if not state.reachable:
+        return HostManageError(
+            "translation_server_unreachable", TRANSLATION_UNREACHABLE_DETAIL
+        )
+    if state.auth_failed:
+        return HostManageError(
+            "translation_server_auth_failed", TRANSLATION_AUTH_DETAIL
+        )
+    if not state.is_ollama:
+        return HostManageError("pull_unsupported", PULL_UNSUPPORTED_DETAIL)
+    return None
+
+
 class HostManager(Protocol):
     """B 的宿主實作：套用 A 要改的模型、開始下載。由連線執行緒呼叫，不能阻塞太久。"""
 

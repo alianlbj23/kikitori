@@ -734,7 +734,8 @@ class PullStateTest(unittest.TestCase):
     """`HostInfo.translation_catalog.pull` 與真的要求下載時的檢查一致。"""
 
     def test_each_server_state(self) -> None:
-        from kikitori.engine import server
+        # 引擎的 TranslationServerState 直接適用（GUI 與無介面主機共用同一條規則）
+        from kikitori.remote.capacity import pull_state_of
 
         for state, pull in (
             (TranslationServerState(True, True, ("qwen3.5:4b",)), "ok"),
@@ -746,7 +747,7 @@ class PullStateTest(unittest.TestCase):
             (TranslationServerState(True, False, None, "404"), "not_ollama"),
         ):
             with self.subTest(pull=pull):
-                self.assertEqual(server._pull_state(state), pull)
+                self.assertEqual(pull_state_of(state), pull)
 
 
 class EngineHostManagerTest(unittest.TestCase):

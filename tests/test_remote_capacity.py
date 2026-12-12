@@ -7,7 +7,6 @@ fit 的計算（CUDA／CPU、同一個模型只算一次）、偵測失敗時仍
 import dataclasses
 import unittest
 from typing import Any
-from unittest import mock
 
 from kikitori.asr.registry import MODELS
 from kikitori.config import Settings
@@ -23,6 +22,7 @@ from kikitori.hardware import (
 from kikitori.hardware.speed import SpeedRecord
 from kikitori.hardware.types import LanguageSelection
 from kikitori.remote import capacity as c
+from kikitori.remote.manage import translation_pull_problem
 from kikitori.translate.presets import PRESETS
 
 MIB = 1024 * 1024
@@ -596,46 +596,37 @@ class TranslationCatalogTest(unittest.TestCase):
                 self.assertEqual(self.catalog(pull=state)["pull"], state)
 
 
-class DefaultPullStateTest(unittest.TestCase):
-    """B 的翻譯伺服器能不能替使用者下載：與引擎 `models.pull_translation` 相同的檢查。"""
+@dataclasses.dataclass(frozen=True)
+class ServerState:
+    """`engine.services.TranslationServerState` 的必要欄位（capacity 不匯入 engine）。"""
 
-    def state(
-        self, reachable: bool = True, raises: BaseException | None = None
-    ) -> tuple[str, list[str]]:
-        calls: list[str] = []
+    reachable: bool = True
+    is_ollama: bool = True
+    auth_failed: bool = False
 
-        def version(base_url: str, *, api_key_env: str = "") -> str:
-            calls.append(base_url)
-            if raises is not None:
-                raise raises
-            return "0.40.22"
 
-        info = dataclasses.replace(
-            hardware(vram_mb=11264),
-            translation_server=TranslationServerInfo(
-                "http://127.0.0.1:11434/v1", True, reachable, () if reachable else None
-            ),
-        )
-        with mock.patch("kikitori.hardware.ollama.ollama_version", version):
-            return c.default_pull_state(Settings(), info), calls
+class PullStateOfTest(unittest.TestCase):
+    """B 的翻譯伺服器能不能替使用者下載：與真的要求下載時的檢查（`translation_pull_problem`）一致。"""
 
     def test_states(self) -> None:
-        from kikitori.hardware.ollama import (
-            NotOllamaError,
-            OllamaAuthError,
-            OllamaUnreachableError,
-        )
-
-        self.assertEqual(self.state(), ("ok", ["http://localhost:11434/v1"]))
-        self.assertEqual(self.state(reachable=False), ("unreachable", []))
-        self.assertEqual(self.state(raises=OllamaAuthError("401"))[0], "auth_failed")
-        self.assertEqual(
-            self.state(raises=NotOllamaError("lm studio"))[0], "not_ollama"
-        )
-        self.assertEqual(
-            self.state(raises=OllamaUnreachableError("gone"))[0], "unreachable"
-        )
-        self.assertEqual(self.state(raises=ValueError("bad url"))[0], "unreachable")
+        for state, pull, code in (
+            (ServerState(), "ok", None),
+            (
+                ServerState(reachable=False, is_ollama=False),
+                "unreachable",
+                "translation_server_unreachable",
+            ),
+            (
+                ServerState(is_ollama=False, auth_failed=True),
+                "auth_failed",
+                "translation_server_auth_failed",
+            ),
+            (ServerState(is_ollama=False), "not_ollama", "pull_unsupported"),
+        ):
+            with self.subTest(pull=pull):
+                self.assertEqual(c.pull_state_of(state), pull)
+                problem = translation_pull_problem(state)
+                self.assertEqual(None if problem is None else problem.code, code)
 
 
 class FakeClock:
