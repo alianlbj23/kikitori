@@ -9,7 +9,7 @@
 ## 前提假設
 
 1. 對外介面完全照架構規格：`TranslationRequest`（凍結 dataclass）與 `Translator`（`typing.Protocol`），放在 `src/kikitori/translate/types.py`。
-2. 翻譯後端是 OpenAI 相容的 Chat Completions API（`POST {base_url}/chat/completions`）；預設 `base_url = http://localhost:11434/v1`（本機 Ollama）。也能接其他相容服務（llama.cpp server、vLLM、LM Studio、雲端服務）。
+2. 翻譯後端是 OpenAI 相容的 Chat Completions API（`POST {base_url}/chat/completions`）；預設 `base_url = http://localhost:11434/v1`（本機 Ollama）。也能接其他相容服務（llama.cpp server、vLLM、LM Studio、雲端服務）。本機服務改走 Ollama 原生的 `/api/chat`、固定 context 長度（2026-12-12，見「Ollama 原生端點」與 ADR 0011）。
 3. API 為同步呼叫；執行緒安排留給 pipeline。翻譯器不保存跨請求的狀態（前文由呼叫端放在 `context`），同一個實例可以被多個執行緒同時使用。
 4. 模型權重由使用者自行安裝（例如 `ollama pull`）；本專案只以名稱引用，不散布權重。仍記錄每個模型的授權並標出限制。
 5. HTTP 只用標準庫（`http.client` + `json`）：只需要一個 POST 端點與 SSE 解析，而且標準庫能分開設定連線與讀取 timeout（`urllib` 只有一個共用 timeout），不值得為此加依賴。
@@ -72,6 +72,8 @@ class TranslatorConfig:
     max_context_lines: int = 3  # 只取最後幾句前文
     convert_script: bool = True  # 依譯文語言做字形轉換（見「後處理」）
     keep_alive: str | None = None  # Ollama 擴充欄位；None 不送（見「請求內容」）
+    api: str = "openai"  # "openai" 或 "ollama"（原生 /api/chat，見「Ollama 原生端點」）
+    num_ctx: int | None = None  # 只有 api="ollama" 能設；512–262144
 
 
 translator = OpenAICompatibleTranslator(
@@ -106,6 +108,24 @@ HTTPS 使用 `kikitori.https.create_https_context()`，與下載器、翻譯服�
 - **關閉思考（Qwen3.5）**：Qwen3.5 預設開啟思考模式（官方 model card：*"Qwen3.5 models operate in thinking mode by default"*），且官方不支援 Qwen3 的 `/think`、`/nothink` 軟開關。Ollama 的 OpenAI 相容 API 以 `reasoning_effort` 控制思考，對「只支援開／關」的模型，`"none"` 代表關閉（Ollama 文件 *OpenAI compatibility*：*"Boolean-only models ... `"none"` requests `false`"*）。本機 `/api/show` 回報 `qwen3.5` 的 `thinking = {values: [false, true], default: true}`，屬於這一類。實測關閉後首字延遲 0.1 秒、沒有推理內容；不關時串流先送出大量 `delta.reasoning`。
 - 送給非 Ollama 服務時，若對方不認得 `reasoning_effort` 而回 400，改用自訂預設組（不帶此欄位）。
 - **`keep_alive`（T1，2026-12）**：`TranslatorConfig.keep_alive` 有值時才送（`"30m"` 這類帶單位的時長原樣送字串；`"300"`、`"-1"` 這類純數字送數值，因為 Ollama 的字串只接受帶單位的時長）。只接受 `-1` 或 1–6 位數字加選用的 `s`／`m`／`h`。Ollama 原始碼的 `openai/openai.go` 在 `ChatCompletionRequest` 有這個欄位；**本機 Ollama 0.40.19 實測**：帶 `"keep_alive":"30m"`（串流與非串流、字串或秒數都一樣）後 `/api/ps` 的 `expires_at` 變成 30 分鐘後；改送 `"2m"` 就變 2 分鐘；之後不帶這個欄位的請求沿用模型上一次設定的時長。舊版 Ollama 與 llama-server 這類用寬鬆 JSON 解析的伺服器會忽略未知欄位。伺服器以 400／422 拒絕、且錯誤訊息含 `keep_alive` 時（嚴格驗證欄位的相容 API），**同一個請求不帶它重送一次**（不算重試次數、不等待；記 info），翻譯器仍不保存跨請求狀態。pipeline 只對 loopback 服務設定（`factory.LOCAL_KEEP_ALIVE = "30m"`，見 `pipeline-engine.md`「ASR 接縫」）。
+
+### Ollama 原生端點（2026-12-12，ADR 0011）
+
+GB10（128 GB）當運算主機時翻譯模型佔掉十幾 GB：Ollama 在請求沒指定 context 長度時依顯示記憶體決定（≥ 48 GiB 給 256k），
+而 OpenAI 相容端點不能指定（本機 0.40.22 實測 `options.num_ctx`、頂層 `num_ctx` 都被忽略）。`qwen3.5:4b` 實測：4k 3.1 GB、
+32k 4.2 GB、256k 14.3 GB。
+
+- `TranslatorConfig.api = "ollama"`：送 `POST {base_url 去掉結尾 /v1}/api/chat`（反向代理的路徑前綴保留）。
+  - 訊息與 OpenAI 相容端點相同；prefill（最後一則 assistant）一樣是接著寫，回應只有後半段（本機實測）。
+  - 取樣參數放 `options`：`temperature`、`top_p`、`presence_penalty`、`num_predict`（= `max_tokens`）、`num_ctx`（有設才送）。
+  - `reasoning_effort: "none"` 換成 `think: false`；其他值原樣放進 `think`；沒有設定就不送。
+  - `keep_alive` 照送（Ollama 原生 API 本來就認得）。
+  - 非串流回應讀 `message.content` 與 `done_reason`（`"length"` 記 warning）；串流是 NDJSON（`Accept: application/x-ndjson`），
+    每行的 `message.content` 累加，`done: true` 那行結束；有 `error` 欄位的行是錯誤（訊息去掉金鑰）。`message.thinking` 一律不讀。
+- 原生端點回 404／405：同一個請求改送 `/chat/completions`（不算重試、不等待）。那次成功才記住、之後這個翻譯器都走它
+  （本機的服務可能是 LM Studio 等）；那次也失敗（例如 Ollama 的模型沒安裝，兩個端點都回 404）就丟出它的錯誤、不記住。
+- pipeline：loopback 服務用 `api="ollama"`、`num_ctx = factory.OLLAMA_NUM_CTX`（8192），即時、完整、預熱、保溫都帶同一個值
+  （值不同時 Ollama 會重新載入模型，實測）。8192 的依據見 ADR 0011（一般請求約 270 token、術語塞滿約 2.5k）。遠端服務維持 `api="openai"`。
 
 ## 提示詞
 
