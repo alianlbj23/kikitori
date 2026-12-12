@@ -999,6 +999,85 @@ describe("compute host report: translation models (compute-capacity.md 七)", ()
   });
 });
 
+describe("compute host report: translation models it can download (host-translation-download)", () => {
+  const entry = {
+    name: "qwen3.5:9b",
+    label: "Qwen3.5 9B",
+    approx_gb: 6.6,
+    license: "Apache-2.0",
+    commercial_use: true,
+    excluded_regions: [],
+    recommended_for: ["final"],
+    fit: "ok",
+  };
+  const second = {
+    ...entry,
+    name: "hy-mt1.5-7b:latest",
+    label: "Hy-MT1.5 7B",
+    approx_gb: null,
+    excluded_regions: ["EU", "UK", "KR"],
+    recommended_for: [],
+    fit: null,
+  };
+
+  it("keeps the catalog with every pull state", () => {
+    for (const pull of ["ok", "unreachable", "auth_failed", "not_ollama"]) {
+      const catalog = { pull, models: [entry, second] };
+      expect(parseHostInfo(hostPayload({ translation_catalog: catalog }))?.translation_catalog).toEqual(catalog);
+    }
+    // An older compute host has none.
+    expect(parseHostInfo(hostPayload())?.translation_catalog).toBeNull();
+    // Unknown fields are not kept.
+    const extra = parseHostInfo(hostPayload({ translation_catalog: { pull: "ok", models: [{ ...entry, url: "x" }], x: 1 } }));
+    expect(extra?.translation_catalog).toEqual({ pull: "ok", models: [entry] });
+  });
+
+  it("drops a malformed catalog alone", () => {
+    const bad: unknown[] = [
+      "qwen3.5:9b",
+      { pull: "maybe", models: [] },
+      { models: [] },
+      { pull: "ok", models: "x" },
+      { pull: "ok" },
+      { pull: "ok", models: Array.from({ length: MAX_HOST_TRANSLATION_MODELS + 1 }, () => entry) },
+    ];
+    for (const catalog of bad) {
+      const host = parseHostInfo(hostPayload({ translation_catalog: catalog }));
+      expect(host?.translation_catalog, JSON.stringify(catalog).slice(0, 60)).toBeNull();
+      expect(host?.models.length).toBe(4);
+    }
+  });
+
+  it("skips an odd entry and a repeated name", () => {
+    const edits: Record<string, unknown>[] = [
+      { name: "qwen 9b" },
+      { name: "a/../b" },
+      { name: null },
+      { label: "" },
+      { label: "x".repeat(65) },
+      { label: "Qwen\u202e" },
+      { approx_gb: -1 },
+      { approx_gb: 1025 },
+      { approx_gb: "6.6" },
+      { license: "" },
+      { license: "x".repeat(65) },
+      { commercial_use: "yes" },
+      { excluded_regions: "EU" },
+      { excluded_regions: ["EU", "<b>"] },
+      { excluded_regions: Array.from({ length: 9 }, () => "EU") },
+      { recommended_for: ["fast", "slow"] },
+      { recommended_for: ["fast", "fast"] },
+      { fit: "great" },
+    ];
+    for (const over of edits) {
+      const host = parseHostInfo(hostPayload({ translation_catalog: { pull: "ok", models: [{ ...entry, ...over }, second] } }));
+      expect(host?.translation_catalog?.models, JSON.stringify(over)).toEqual([second]);
+    }
+    const twice = parseHostInfo(hostPayload({ translation_catalog: { pull: "ok", models: [entry, entry] } }));
+    expect(twice?.translation_catalog?.models).toEqual([entry]);
+  });
+});
+
 describe("engine://remote events of compute-capacity.md 七、八", () => {
   it("keeps a compute host's TLS error code and its diagnostic message", () => {
     const ev = { kind: "host_download", model: "tiny", downloaded_bytes: 0, total_bytes: 100, state: "error", error: "URLError: certificate verify failed" };
@@ -1011,13 +1090,33 @@ describe("engine://remote events of compute-capacity.md 七、八", () => {
 
   it("parses host_download progress", () => {
     const ev = { kind: "host_download", model: "large-v3", downloaded_bytes: 10, total_bytes: 100, state: "downloading", error: null };
-    expect(parseRemoteEvent(ev)).toEqual({ ...ev, code: null });
+    // An engine older than host-translation-download sends no model_kind: a recognition model.
+    expect(parseRemoteEvent(ev)).toEqual({ ...ev, code: null, model_kind: "asr" });
     expect(parseRemoteEvent({ ...ev, state: "error", error: "disk full" })).toMatchObject({ state: "error", error: "disk full", code: null });
     // 0.5 compute hosts send the kind of failure; an unknown or misplaced one is dropped.
     expect(parseRemoteEvent({ ...ev, state: "error", error: "x", code: "disk_full" })).toMatchObject({ code: "disk_full" });
     expect(parseRemoteEvent({ ...ev, state: "error", error: "x", code: "melted" })).toMatchObject({ code: null });
     expect(parseRemoteEvent({ ...ev, code: "network" })).toMatchObject({ code: null });
     for (const over of [{ model: "../x" }, { state: "paused" }, { downloaded_bytes: -1 }, { total_bytes: 1.5 }]) {
+      expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
+    }
+  });
+
+  it("parses a translation model pulled on the compute host (host-translation-download)", () => {
+    const ev = {
+      kind: "host_download",
+      model: "hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS",
+      downloaded_bytes: 10,
+      total_bytes: 100,
+      state: "downloading",
+      error: null,
+      code: null,
+      model_kind: "translation",
+    };
+    expect(parseRemoteEvent(ev)).toEqual(ev);
+    // Each kind is checked by its own naming rule.
+    expect(() => parseRemoteEvent({ ...ev, model_kind: "asr" })).toThrow(ValidationError);
+    for (const over of [{ model: "qwen 9b" }, { model: "" }, { model: "a/../b" }, { model_kind: "speaker" }]) {
       expect(() => parseRemoteEvent({ ...ev, ...over }), JSON.stringify(over)).toThrow(ValidationError);
     }
   });

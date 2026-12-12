@@ -1346,5 +1346,10 @@ export const zhCN: Messages = {
   "host.recommendedShort": "推荐",
   "hostModels.lastInfo": "上次的信息（现在连不上运算主机，菜单暂时不能修改）",
   "hostModels.translationOnHost": "翻译模型要安装在运算主机上：到那台电脑的“模型”页下载。",
+  "hostModels.catalogHeading": "运算主机还没安装的翻译模型",
+  "hostModels.catalogNone": "运算主机已经安装了所有内置的翻译模型。",
+  "hostModels.pull.unreachable": "运算主机连不上它的翻译服务器（Ollama），请先在那台启动 Ollama。",
+  "hostModels.pull.authFailed": "运算主机的翻译服务器拒绝了密钥，请在那台检查设置。",
+  "hostModels.pull.notOllama": "运算主机的翻译服务器不是 Ollama，请在那台自行安装模型。",
   "ready.translationPullSize": "翻译模型 {models}（约 {size}）会在点“开始”时下载。",
 };

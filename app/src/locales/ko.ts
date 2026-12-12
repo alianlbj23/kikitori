@@ -1384,5 +1384,10 @@ export const ko: Messages = {
   "host.recommendedShort": "권장",
   "hostModels.lastInfo": "지난번 정보(지금은 처리 호스트에 연결할 수 없어 메뉴를 바꿀 수 없음)",
   "hostModels.translationOnHost": "번역 모델은 처리 호스트에 설치해야 합니다. 그 컴퓨터의 '모델' 페이지에서 다운로드하세요.",
+  "hostModels.catalogHeading": "처리 호스트에 아직 설치되지 않은 번역 모델",
+  "hostModels.catalogNone": "처리 호스트에 기본 제공 번역 모델이 모두 설치되어 있습니다.",
+  "hostModels.pull.unreachable": "처리 호스트가 자신의 번역 서버(Ollama)에 연결할 수 없습니다. 먼저 그 컴퓨터에서 Ollama를 실행하세요.",
+  "hostModels.pull.authFailed": "처리 호스트의 번역 서버가 API 키를 거부했습니다. 그 컴퓨터에서 설정을 확인하세요.",
+  "hostModels.pull.notOllama": "처리 호스트의 번역 서버는 Ollama가 아닙니다. 그 컴퓨터에 모델을 직접 설치하세요.",
   "ready.translationPullSize": "번역 모델 {models}(약 {size})은(는) '시작'을 누를 때 다운로드합니다.",
 };

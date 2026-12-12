@@ -1464,5 +1464,10 @@ export const ptBR: Messages = {
   "host.recommendedShort": "recomendado",
   "hostModels.lastInfo": "Últimas informações conhecidas (não é possível alcançar o host de processamento, então os menus estão bloqueados)",
   "hostModels.translationOnHost": "Os modelos de tradução são instalados no host de processamento: baixe-os na página Modelos daquele computador.",
+  "hostModels.catalogHeading": "Modelos de tradução ainda não instalados no host de processamento",
+  "hostModels.catalogNone": "O host de processamento já instalou todos os modelos de tradução incluídos.",
+  "hostModels.pull.unreachable": "O host de processamento não consegue acessar o servidor de tradução dele (Ollama). Inicie o Ollama naquele computador primeiro.",
+  "hostModels.pull.authFailed": "O servidor de tradução do host de processamento recusou a chave de API. Verifique as configurações naquele computador.",
+  "hostModels.pull.notOllama": "O servidor de tradução do host de processamento não é o Ollama. Instale o modelo naquele computador por conta própria.",
   "ready.translationPullSize": "O modelo de tradução {models} (cerca de {size}) será baixado quando você pressionar Iniciar.",
 };

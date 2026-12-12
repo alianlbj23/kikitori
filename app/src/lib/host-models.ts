@@ -6,19 +6,21 @@
  * the compute host's `HostInfo` (only downloaded models, each labelled 建議 and
  * how well it fits), when a choice needs a second "yes", the warnings for a
  * combination that may not keep up, the not-yet-downloaded list with its
- * `host_download` progress, the `remote_host_set_models` arguments and the
- * plain words for its errors. `main.ts` only renders these and calls the commands.
+ * `host_download` progress, the translation models the compute host can
+ * download for this computer (docs/specs/host-translation-download.md), the
+ * `remote_host_set_models` arguments and the plain words for its errors.
+ * `main.ts` only renders these and calls the commands.
  *
  * The compute host never refuses a model for being too heavy (the user's
  * choice wins), so everything about load here is a warning, not a gate.
  */
 
 import { downloadErrorText } from "./download-error";
-import { describeStatusError } from "./format";
-import { t, type StringKey } from "./i18n";
+import { describeStatusError, regionNames } from "./format";
+import { joinList, t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
-import { menuMark, modelTags, type PerfTag } from "./perf";
-import type { HostDownloadProgress, HostInfo, ModelFit } from "./remote";
+import { memoryTag, menuMark, modelTags, type PerfTag } from "./perf";
+import type { HostDownloadProgress, HostInfo, ModelFit, TranslationPullState } from "./remote";
 
 export type ModelSlot = "fast" | "final";
 /** The two kinds of models `remote_host_set_models` changes. */
@@ -209,6 +211,78 @@ export function downloadText(p: HostDownloadProgress): string {
   return percent === null ? t("hostModels.downloadingUnknown") : t("hostModels.downloading", { percent });
 }
 
+// ---------------------------------------------------------------- translation models on the compute host
+
+export interface HostTranslationRow {
+  /** The Ollama name `remote_host_pull_translation` takes. */
+  name: string;
+  label: string;
+  /** The Ollama name is shown too when it differs from the label. */
+  showName: boolean;
+  /** "約 6.6 GB", or null when the compute host gave no size. */
+  size: string | null;
+  fit: ModelFit | null;
+  /** The memory label only (lib/perf.ts): a translation model's speed is not measured. */
+  tags: PerfTag[];
+  /** 「建議：完整」 from the compute host's hardware recommendation; null when not recommended. */
+  recommended: string | null;
+  /** License warnings: 不可商用, regions it does not cover. */
+  notes: string[];
+  /** 「授權 Apache-2.0」. */
+  license: string;
+  /** Downloading it is allowed, but asks once more (it would be 超出負荷 next to the recognition models). */
+  heavy: boolean;
+  progress: HostDownloadProgress | null;
+}
+
+function roleNames(roles: readonly ("fast" | "final")[]): string {
+  return joinList(roles.map((r) => t(r === "fast" ? "role.fast" : "role.final")));
+}
+
+/**
+ * The built-in translation models the compute host has not installed, in its
+ * order, with any pull in flight; null when the compute host is too old to
+ * download them for this computer (the page then says to install them there).
+ */
+export function hostTranslationRows(
+  host: HostInfo,
+  downloads: ReadonlyMap<string, HostDownloadProgress>,
+): HostTranslationRow[] | null {
+  const catalog = host.translation_catalog;
+  if (catalog === null) return null;
+  return catalog.models.map((m) => ({
+    name: m.name,
+    label: m.label,
+    showName: m.label !== m.name,
+    size: m.approx_gb === null ? null : t("common.approxGb", { gb: m.approx_gb.toFixed(1) }),
+    fit: m.fit,
+    tags: [memoryTag(m.fit)].filter((tag): tag is PerfTag => tag !== null),
+    recommended: m.recommended_for.length ? t("common.recommendedFor", { roles: roleNames(m.recommended_for) }) : null,
+    notes: [
+      ...(m.commercial_use ? [] : [t("tr.nonCommercial")]),
+      ...(m.excluded_regions.length ? [t("tr.regionExcluded", { regions: regionNames(m.excluded_regions) })] : []),
+    ],
+    license: t("tr.license", { license: m.license }),
+    heavy: m.fit === "over",
+    progress: downloads.get(m.name) ?? null,
+  }));
+}
+
+const PULL_BLOCKED: Readonly<Record<Exclude<TranslationPullState, "ok">, StringKey>> = {
+  unreachable: "hostModels.pull.unreachable",
+  auth_failed: "hostModels.pull.authFailed",
+  not_ollama: "hostModels.pull.notOllama",
+};
+
+/**
+ * Why the compute host cannot download translation models now (the buttons
+ * are off); null when it can, or when it is too old to say.
+ */
+export function catalogBlockedText(host: HostInfo): string | null {
+  const pull = host.translation_catalog?.pull ?? "ok";
+  return pull === "ok" ? null : t(PULL_BLOCKED[pull]);
+}
+
 // ---------------------------------------------------------------- errors
 
 const MANAGE_CODES: Readonly<Record<string, StringKey>> = {
@@ -217,6 +291,10 @@ const MANAGE_CODES: Readonly<Record<string, StringKey>> = {
   remote_translation_model_missing: "hostModels.error.translationMissing",
   remote_download_in_progress: "hostModels.error.downloadInProgress",
   remote_error: "hostModels.error.other",
+  // host-translation-download: the same words as the disabled buttons (catalogBlockedText).
+  remote_translation_server_unreachable: "hostModels.pull.unreachable",
+  remote_translation_server_auth_failed: "hostModels.pull.authFailed",
+  remote_pull_unsupported: "hostModels.pull.notOllama",
 };
 
 /** Connection problems that already have plain words (the session's). */
