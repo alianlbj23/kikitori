@@ -68,6 +68,13 @@ SETTINGS_INVALID_DETAIL = (
 DOWNLOAD_START_DETAIL = "cannot start the download on the compute host"
 DOWNLOAD_FAILED_DETAIL = "the download on the compute host failed; see its log"
 LIST_MODELS_DETAIL = "cannot list the downloaded models on the compute host"
+TRANSLATION_UNREACHABLE_DETAIL = "the compute host cannot reach its translation server"
+TRANSLATION_AUTH_DETAIL = (
+    "the compute host's translation server rejected its API key; check it there"
+)
+PULL_UNSUPPORTED_DETAIL = (
+    "the compute host's translation server is not Ollama; install the model there"
+)
 
 
 class HostManageError(Exception):

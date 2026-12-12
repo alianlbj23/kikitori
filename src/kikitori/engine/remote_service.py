@@ -10,7 +10,8 @@
   `EngineServer._load_remote_session`。
 - B 的能力（`welcome.host`）由 `remote.capacity.HostCapacity` 組出，用引擎的硬體偵測與模型清單。
 - 別台改這台的模型時（`_EngineHostManager`）：寫這台的設定檔、下載走引擎既有的下載機制
-  （這台的介面照樣收到 `download_progress`），並送 `remote` 事件 `host_changed`。
+  （這台的介面照樣收到 `download_progress`；翻譯模型走 `models.pull_translation` 的登記，
+  docs/specs/host-translation-download.md），並送 `remote` 事件 `host_changed`。
 - 提供運算時每秒（沒有電腦連著時每 5 秒、狀態改變時立即）送 `remote` 事件 `serving`：
   正在替哪些電腦處理、各自處理了幾句、整台的負荷（「八」；只有句數，不含別人的字幕內容）。
   一台運算主機可以同時服務多台電腦（docs/specs/remote-compute.md「一對多」、ADR 0008）。
@@ -34,11 +35,12 @@ from kikitori.hardware import HardwareInfo
 from kikitori.hardware.speed import SpeedStore
 from kikitori.pipeline.factory import SharedComponentBuilder
 from kikitori.remote import protocol as rp
-from kikitori.remote.capacity import HostCapacity
+from kikitori.remote.capacity import HostCapacity, PullFn
 from kikitori.remote.client import (
     MANAGE_TIMEOUT,
     PROBE_TIMEOUT,
     HostDownload,
+    HostDownloadKind,
     RemoteError,
     probe_host,
     set_host_models,
@@ -102,11 +104,17 @@ class _EngineHostManager:
     """別台電腦改這台的模型（`remote.manage.HostManager`，GUI 引擎的實作）。"""
 
     def __init__(
-        self, store: SettingsStore, send_event: SendEvent, start_download: StartDownload
+        self,
+        store: SettingsStore,
+        send_event: SendEvent,
+        start_download: StartDownload,
+        *,
+        start_translation_pull: StartDownload,
     ) -> None:
         self._store = store
         self._send_event = send_event
         self._start_download = start_download
+        self._start_translation_pull = start_translation_pull
 
     def set_models(
         self, by: str, asr: Mapping[str, str], translation: Mapping[str, str]
@@ -155,6 +163,13 @@ class _EngineHostManager:
         """走引擎的下載機制（這台的介面也看得到進度）。"""
         self._start_download(model, progress)
 
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        """走引擎的翻譯模型下載（`models.pull_translation` 的登記；這台的介面也看得到）。"""
+        logger.info(
+            "%s asked this computer to download the translation model %s", by, model
+        )
+        self._start_translation_pull(model, progress)
+
 
 def _check_set_models(params: dict[str, Any]) -> rp.HostSetModels:
     """`remote.host_set_models` 的參數（格式與 B 收到的 `host.set_models` 相同）。"""
@@ -169,6 +184,14 @@ def _check_download(params: dict[str, Any]) -> str:
     p.reject_unknown_params(params, ("model",))
     try:
         return rp.check_download_model(params.get("model"))
+    except rp.ProtocolViolation as exc:
+        raise p.ProtocolError(p.INVALID_PARAMS, str(exc)) from exc
+
+
+def _check_pull_translation(params: dict[str, Any]) -> str:
+    p.reject_unknown_params(params, ("model",))
+    try:
+        return rp.check_pull_translation_model(params.get("model"))
     except rp.ProtocolViolation as exc:
         raise p.ProtocolError(p.INVALID_PARAMS, str(exc)) from exc
 
@@ -215,6 +238,8 @@ class RemoteService:
         detect_hardware: Callable[[Settings], HardwareInfo],
         downloaded_models: Callable[[], Collection[str]],
         start_download: StartDownload,
+        start_translation_pull: StartDownload,
+        pull_state: PullFn | None = None,
         speed: SpeedStore | None = None,
     ) -> None:
         """
@@ -228,6 +253,9 @@ class RemoteService:
             detect_hardware: 硬體偵測（替別台運算時告訴它這台的顯示卡與建議）。
             downloaded_models: 這台已下載的 ASR 模型 id（別台改這台的模型時檢查）。
             start_download: 別台請這台下載 ASR 模型時，用引擎的下載機制開始下載。
+            start_translation_pull: 別台請這台的翻譯伺服器下載翻譯模型時，用引擎的下載機制。
+            pull_state: 這台的翻譯伺服器能不能替別台下載（`HostInfo.translation_catalog.pull`，
+                跟著硬體偵測快取）；None 時不列出可下載的翻譯模型。
             speed: 這台的實測速度（`HostInfo` 回報、替別台跑的每一場也記下來）。
         """
         self._speed = speed
@@ -243,8 +271,14 @@ class RemoteService:
             detect=detect_hardware,
             downloaded=downloaded_models,
             speed=speed,
+            pull=pull_state,
         )
-        self._manager = _EngineHostManager(store, send_event, start_download)
+        self._manager = _EngineHostManager(
+            store,
+            send_event,
+            start_download,
+            start_translation_pull=start_translation_pull,
+        )
         self._lock = threading.Lock()
         self._identity: Identity | None = None
         self._identity_error: str | None = None
@@ -639,12 +673,23 @@ class RemoteService:
         """`remote.host_download` 的參數（模型 id 的格式）。"""
         return _check_download(params)
 
-    def start_host_download(self, model: str) -> HostDownload:
+    @staticmethod
+    def check_host_pull_translation(params: dict[str, Any]) -> str:
+        """`remote.host_pull_translation` 的參數（翻譯模型名稱的格式）。"""
+        return _check_pull_translation(params)
+
+    def start_host_download(
+        self, model: str, kind: HostDownloadKind = "asr"
+    ) -> HostDownload:
         """請運算主機下載 `model`，等到它開始（連線，要在背景工作執行緒上呼叫）。
+
+        `kind="translation"`：請它的翻譯伺服器下載內建清單裡的翻譯模型
+        （`remote.host_pull_translation`，docs/specs/host-translation-download.md）。
 
         Raises:
             p.ProtocolError: 連線錯誤、`remote_unknown_model`、`remote_download_in_progress`、
-                `remote_error`。
+                `remote_error`；翻譯模型另有 `remote_translation_server_unreachable`、
+                `remote_translation_server_auth_failed`、`remote_pull_unsupported`。
         """
         identity, host, port = self._manage_target()
         download = HostDownload(
@@ -655,6 +700,7 @@ class RemoteService:
             app_version=self._app_version,
             model=model,
             timeout=HOST_SET_MODELS_TIMEOUT,
+            kind=kind,
         )
         try:
             download.start()
@@ -682,7 +728,11 @@ class RemoteService:
 
     def _follow(self, download: HostDownload) -> None:
         def report(progress: dict[str, Any]) -> None:
-            self._send_event("remote", {"kind": "host_download", **progress})
+            # 事件的 kind 已經是 host_download：模型的種類放 model_kind
+            self._send_event(
+                "remote",
+                {"kind": "host_download", **progress, "model_kind": download.kind},
+            )
 
         try:
             download.follow(report)

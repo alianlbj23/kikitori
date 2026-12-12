@@ -597,6 +597,7 @@ class FakeManager:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, str], dict[str, str]]] = []
         self.progress: dict[str, ProgressFn] = {}
+        self.pulls: list[str] = []
         self.fail: HostManageError | None = None
 
     def set_models(
@@ -609,6 +610,12 @@ class FakeManager:
     def start_download(self, by: str, model: str, progress: ProgressFn) -> None:
         if self.fail is not None:
             raise self.fail
+        self.progress[model] = progress
+
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        if self.fail is not None:
+            raise self.fail
+        self.pulls.append(model)
         self.progress[model] = progress
 
 
@@ -733,6 +740,40 @@ class ManageHostTest(RemoteClientCase):
             },
         )
         self.assertTrue(all(p["state"] == "downloading" for p in seen[:-1]))
+
+    def test_a_translation_pull_reports_progress_until_done(self) -> None:
+        # host-translation-download：同一套進度，B 用它的 Ollama 下載內建清單裡的翻譯模型
+        download = self.download("hy-mt1.5-7b:latest", kind="translation")
+        self.assertEqual(download.kind, "translation")
+        download.start()
+        self.assertEqual(self.manager.pulls, ["hy-mt1.5-7b:latest"])
+        seen: list[dict[str, Any]] = []
+        follower = threading.Thread(target=download.follow, args=(seen.append,))
+        follower.start()
+        report = self.manager.progress["hy-mt1.5-7b:latest"]
+        report(40, 100, "downloading", None)
+        report(100, 100, "done", None)
+        follower.join(WAIT)
+        self.assertFalse(follower.is_alive())
+        self.assertEqual(
+            (seen[-1]["model"], seen[-1]["state"]), ("hy-mt1.5-7b:latest", "done")
+        )
+
+    def test_translation_pull_errors(self) -> None:
+        with self.assertRaises(RemoteError) as ctx:
+            self.download("llama3:8b", kind="translation").start()
+        self.assertEqual(ctx.exception.code, "remote_unknown_model")
+        for host_code, code in (
+            ("translation_server_unreachable", "remote_translation_server_unreachable"),
+            ("translation_server_auth_failed", "remote_translation_server_auth_failed"),
+            ("pull_unsupported", "remote_pull_unsupported"),
+            ("download_in_progress", "remote_download_in_progress"),
+        ):
+            with self.subTest(code=host_code):
+                self.manager.fail = HostManageError(host_code, "no")
+                with self.assertRaises(RemoteError) as ctx:
+                    self.download("hy-mt1.5-7b:latest", kind="translation").start()
+                self.assertEqual(ctx.exception.code, code)
 
     def test_a_failed_download_passes_its_code_on(self) -> None:
         # B 只對認得代碼的 A（0.5 起）送 code

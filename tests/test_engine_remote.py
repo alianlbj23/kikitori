@@ -163,6 +163,11 @@ class FakeManager:
             raise self.fail
         self.progress[model] = progress
 
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        if self.fail is not None:
+            raise self.fail
+        self.progress[model] = progress
+
 
 class EngineRemoteCase(unittest.TestCase):
     def setUp(self) -> None:
@@ -504,6 +509,8 @@ class HostDownloadTest(EngineRemoteCase):
                 "error": None,
                 # 下載錯誤代碼（只有 error 時才可能有值；compute-capacity 七）
                 "code": None,
+                # 辨識模型或翻譯模型（host-translation-download）
+                "model_kind": "asr",
             },
         )
         # 介面一定先拿到回應，之後才是進度
@@ -546,6 +553,71 @@ class HostDownloadTest(EngineRemoteCase):
             )
         self.assertIn("lost contact", self.host_downloads()[-1]["error"])
         self.manager.progress["large-v3"](100, 100, "done", None)  # 讓 B 的轉送結束
+
+
+class HostPullTranslationTest(HostDownloadTest):
+    """host-translation-download：`remote.host_pull_translation`，進度沿用 `host_download` 事件。"""
+
+    def test_progress_events_until_done(self) -> None:
+        name = "hy-mt1.5-7b:latest"
+        reply = self.call("remote.host_pull_translation", {"model": name})
+        self.assertEqual(reply.get("result"), {"model": name, "started": True}, reply)
+        report = self.manager.progress[name]
+        report(40, 100, "downloading", None)
+        report(100, 100, "done", None)
+        self.wait_for(lambda: any(d["state"] == "done" for d in self.host_downloads()))
+        last = self.host_downloads()[-1]
+        self.assertEqual(
+            (last["model"], last["state"], last["model_kind"]),
+            (name, "done", "translation"),
+        )
+
+    def test_errors(self) -> None:
+        cases: list[tuple[dict[str, Any], str]] = [
+            ({}, "invalid_params"),
+            ({"model": "qwen 9b"}, "invalid_params"),
+            ({"model": "a/../b"}, "invalid_params"),
+            ({"model": "qwen3.5:9b", "url": "x"}, "invalid_params"),
+            ({"model": "llama3:8b"}, "remote_unknown_model"),
+        ]
+        for params, code in cases:
+            with self.subTest(params=params):
+                self.assertEqual(
+                    self.error_code("remote.host_pull_translation", params), code
+                )
+        for host_code, code in (
+            ("pull_unsupported", "remote_pull_unsupported"),
+            ("translation_server_unreachable", "remote_translation_server_unreachable"),
+            ("translation_server_auth_failed", "remote_translation_server_auth_failed"),
+            ("download_in_progress", "remote_download_in_progress"),
+        ):
+            with self.subTest(code=host_code):
+                self.manager.fail = HostManageError(host_code, "no")
+                self.assertEqual(
+                    self.error_code(
+                        "remote.host_pull_translation", {"model": "hy-mt1.5-7b:latest"}
+                    ),
+                    code,
+                )
+        self.manager.fail = None
+        self.services.settings_store.update({"compute": {"host": ""}})
+        self.assertEqual(
+            self.error_code("remote.host_pull_translation", {"model": "qwen3.5:9b"}),
+            "remote_not_configured",
+        )
+
+    def test_a_silent_compute_host_ends_with_an_error_event(self) -> None:
+        self.remote._progress_interval = 30.0
+        name = "hy-mt1.5-7b:latest"
+        with mock.patch("kikitori.remote.client.DOWNLOAD_SILENCE_SECS", 0.5):
+            self.call("remote.host_pull_translation", {"model": name})
+            self.wait_for(
+                lambda: any(d["state"] == "error" for d in self.host_downloads())
+            )
+        last = self.host_downloads()[-1]
+        self.assertEqual(last["model_kind"], "translation")
+        self.assertIn("lost contact", last["error"])
+        self.manager.progress[name](100, 100, "done", None)
 
 
 if __name__ == "__main__":

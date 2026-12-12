@@ -26,7 +26,13 @@ from kikitori.config import Settings, SettingsStore
 from kikitori.engine import remote_service
 from kikitori.engine.io import MessageWriter
 from kikitori.engine.server import EngineServer
-from kikitori.engine.testing import ENDLESS_DEVICE, _speech_track, fake_services
+from kikitori.engine.services import TranslationServerState
+from kikitori.engine.testing import (
+    ENDLESS_DEVICE,
+    FAKE_BROKEN_PULL,
+    _speech_track,
+    fake_services,
+)
 from kikitori.remote import pair_net as pn
 from kikitori.remote.client import (
     HostDownload,
@@ -38,6 +44,7 @@ from kikitori.remote.client import (
 from kikitori.remote.identity import load_or_create_identity
 from kikitori.remote.manage import (
     DOWNLOAD_FAILED_DETAIL,
+    PULL_UNSUPPORTED_DETAIL,
     SETTINGS_INVALID_DETAIL,
     SETTINGS_SAVE_DETAIL,
     HostManageError,
@@ -501,6 +508,12 @@ class ComputeHostTest(EngineCase):
         )
         # compute-capacity 七：這台的翻譯伺服器已安裝的模型（假伺服器）
         self.assertEqual(host["translation_models"], ["qwen3.5:4b"])
+        # host-translation-download：還沒安裝的內建翻譯模型，假伺服器是 Ollama（能下載）
+        catalog = host["translation_catalog"]
+        self.assertEqual(catalog["pull"], "ok")
+        names = [m["name"] for m in catalog["models"]]
+        self.assertIn("qwen3.5:9b", names)
+        self.assertNotIn("qwen3.5:4b", names)
         models = {m["id"]: m for m in host["models"]}
         self.assertEqual(set(models), set(MODELS))
         # 假的模型清單：base、small、large-v3-turbo 已下載
@@ -651,6 +664,91 @@ class ManagedHostTest(EngineCase):
         self.ok("session.stop")
 
 
+class ManagedTranslationPullTest(ManagedHostTest):
+    """host-translation-download：別台請這台的翻譯伺服器下載內建清單裡的翻譯模型。"""
+
+    def pull(self, model: str) -> HostDownload:
+        download = HostDownload(model=model, kind="translation", **self.a_options())
+        self.addCleanup(download.cancel)
+        return download
+
+    def test_the_pull_shows_here_and_the_model_becomes_choosable(self) -> None:
+        download = self.pull("qwen3.5:9b")
+        download.start()
+        seen: list[dict[str, Any]] = []
+        download.follow(seen.append)
+        self.assertEqual(seen[-1]["state"], "done", seen)
+        # 這台的介面收到同一個下載（走 models.pull_translation 的登記）
+        done = self.sink.wait(
+            lambda m: (
+                m.get("event") == "download_progress"
+                and m["data"]["model"] == "qwen3.5:9b"
+                and m["data"]["state"] == "done"
+            )
+        )
+        self.assertEqual(done["data"]["kind"], "translation")
+        # 能力快取已清：那台馬上看得到新模型，而且可以選用
+        host = probe_host_info(**self.a_options())
+        assert host is not None
+        self.assertIn("qwen3.5:9b", host["translation_models"])
+        self.assertNotIn(
+            "qwen3.5:9b", [m["name"] for m in host["translation_catalog"]["models"]]
+        )
+        set_host_models(
+            asr={}, translation={"final_model": "qwen3.5:9b"}, **self.a_options()
+        )
+        self.assertEqual(
+            self.services.settings_store.get().translation.final_model, "qwen3.5:9b"
+        )
+
+    def test_translation_server_problems_are_reported(self) -> None:
+        translation = self.services.translation_models
+        for state, code in (
+            (
+                TranslationServerState(False, False, None, "connection refused"),
+                "remote_translation_server_unreachable",
+            ),
+            (
+                TranslationServerState(True, False, None, "HTTP 401", auth_failed=True),
+                "remote_translation_server_auth_failed",
+            ),
+            (
+                TranslationServerState(True, False, None, "HTTP 404 from /api/version"),
+                "remote_pull_unsupported",
+            ),
+        ):
+            with (
+                self.subTest(code=code),
+                mock.patch.object(translation, "server_state", return_value=state),
+                self.assertRaises(RemoteError) as ctx,
+            ):
+                self.pull("qwen3.5:9b").start()
+            self.assertEqual(ctx.exception.code, code)
+        # 沒有開始任何下載
+        self.assertFalse(
+            any(m.get("event") == "download_progress" for m in self.sink.messages)
+        )
+
+
+class PullStateTest(unittest.TestCase):
+    """`HostInfo.translation_catalog.pull` 與真的要求下載時的檢查一致。"""
+
+    def test_each_server_state(self) -> None:
+        from kikitori.engine import server
+
+        for state, pull in (
+            (TranslationServerState(True, True, ("qwen3.5:4b",)), "ok"),
+            (TranslationServerState(False, False, None, "refused"), "unreachable"),
+            (
+                TranslationServerState(True, False, None, "401", auth_failed=True),
+                "auth_failed",
+            ),
+            (TranslationServerState(True, False, None, "404"), "not_ollama"),
+        ):
+            with self.subTest(pull=pull):
+                self.assertEqual(server._pull_state(state), pull)
+
+
 class EngineHostManagerTest(unittest.TestCase):
     """GUI 引擎套用別台要改的模型（`_EngineHostManager`）：設定檔的錯誤路徑。"""
 
@@ -664,6 +762,7 @@ class EngineHostManagerTest(unittest.TestCase):
             self.store,
             lambda name, data: self.events.append((name, data)),
             lambda model, progress: None,
+            start_translation_pull=lambda model, progress: None,
         )
 
     def test_a_damaged_settings_file_is_not_overwritten(self) -> None:
@@ -748,6 +847,56 @@ class PeerDownloadTest(EngineCase):
             self.engine._download_for_peer("fake-broken", listener)
             self.assertTrue(done.wait(WAIT))
         self.assertEqual(reports[-1], ("error", DOWNLOAD_FAILED_DETAIL, "network"))
+
+    def test_a_failed_translation_pull_gives_the_peer_only_the_code(self) -> None:
+        reports: list[tuple[str, Any, Any]] = []
+        done = threading.Event()
+
+        def listener(
+            downloaded: int, total: int, state: str, error: Any, code: Any = None
+        ) -> None:
+            reports.append((state, error, code))
+            if state != "downloading":
+                done.set()
+
+        with self.assertLogs("kikitori.engine.server", "ERROR"):
+            self.engine._pull_translation_for_peer(FAKE_BROKEN_PULL, listener)
+            self.assertTrue(done.wait(WAIT))
+        state, error, code = reports[-1]
+        self.assertEqual((state, error), ("error", DOWNLOAD_FAILED_DETAIL))
+        self.assertIsNotNone(code)
+
+    def test_a_pull_already_running_is_refused(self) -> None:
+        release = threading.Event()
+        self.addCleanup(release.set)
+        translation = self.services.translation_models
+
+        def slow(*args: Any) -> None:
+            release.wait(WAIT)
+
+        with mock.patch.object(translation, "pull", side_effect=slow):
+            self.engine._pull_translation_for_peer("qwen3.5:9b", lambda *r: None)
+            with self.assertRaises(HostManageError) as ctx:
+                self.engine._pull_translation_for_peer("qwen3.5:9b", lambda *r: None)
+        self.assertEqual(ctx.exception.code, "download_in_progress")
+
+    def test_the_peer_gets_a_fixed_sentence_for_a_server_that_is_not_ollama(
+        self,
+    ) -> None:
+        state = TranslationServerState(
+            True, False, None, "HTTP 404 from http://user:secret@10.0.0.5/api/version"
+        )
+        with (
+            mock.patch.object(
+                self.services.translation_models, "server_state", return_value=state
+            ),
+            self.assertRaises(HostManageError) as ctx,
+        ):
+            self.engine._pull_translation_for_peer("qwen3.5:9b", lambda *r: None)
+        self.assertEqual(
+            (ctx.exception.code, ctx.exception.detail),
+            ("pull_unsupported", PULL_UNSUPPORTED_DETAIL),
+        )
 
 
 class ServingEventTest(EngineCase):

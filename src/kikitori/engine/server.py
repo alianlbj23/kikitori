@@ -59,6 +59,7 @@ from kikitori.engine.remote_service import RemoteService
 from kikitori.engine.services import (
     EngineServices,
     ProgressCallback,
+    TranslationServerState,
     platform_name,
 )
 from kikitori.engine.speaker_model_service import DefaultSpeakerModelProvider
@@ -79,11 +80,15 @@ from kikitori.pipeline.factory import (
     translation_needed,
 )
 from kikitori.pipeline.types import PipelineComponents, release_components
+from kikitori.remote.capacity import PullState
 from kikitori.remote.client import HostDownload, RemoteClientSession, RemoteError
 from kikitori.remote.identity import IdentityError, load_or_create_identity
 from kikitori.remote.manage import (
     DOWNLOAD_FAILED_DETAIL,
     DOWNLOAD_START_DETAIL,
+    PULL_UNSUPPORTED_DETAIL,
+    TRANSLATION_AUTH_DETAIL,
+    TRANSLATION_UNREACHABLE_DETAIL,
     DownloadState,
     HostManageError,
     ProgressFn,
@@ -186,6 +191,59 @@ def _clear_tracebacks(exc: BaseException) -> None:
         seen.add(id(current))
         current.with_traceback(None)
         current = current.__cause__ or current.__context__
+
+
+def _to_peer(listener: ProgressFn) -> ProgressFn:
+    """把這台的下載進度轉給另一台電腦：失敗時只給通用字句。
+
+    例外原文可能含這台的檔案路徑或網址：那台只拿到 `DOWNLOAD_FAILED_DETAIL`（這台的介面與
+    log 仍有原文）；代碼不含個資，照樣轉過去讓那台說得出下一步。
+    """
+
+    def relay(
+        downloaded: int,
+        total: int,
+        state: DownloadState,
+        error: str | None,
+        code: str | None = None,
+        /,
+    ) -> None:
+        listener(
+            downloaded,
+            total,
+            state,
+            DOWNLOAD_FAILED_DETAIL if state == "error" else None,
+            code if state == "error" else None,
+        )
+
+    return relay
+
+
+def _pull_problem(state: TranslationServerState) -> tuple[str, str] | None:
+    """翻譯伺服器不能替別台下載的原因（`host.error` 的 `(code, detail)`）；可以時 None。
+
+    與 `models.pull_translation` 的檢查順序相同：連得上 → 金鑰 → 是不是 Ollama。
+    """
+    if not state.reachable:
+        return "translation_server_unreachable", TRANSLATION_UNREACHABLE_DETAIL
+    if state.auth_failed:
+        return "translation_server_auth_failed", TRANSLATION_AUTH_DETAIL
+    if not state.is_ollama:
+        return "pull_unsupported", PULL_UNSUPPORTED_DETAIL
+    return None
+
+
+_PULL_STATES: dict[str, PullState] = {
+    "translation_server_unreachable": "unreachable",
+    "translation_server_auth_failed": "auth_failed",
+    "pull_unsupported": "not_ollama",
+}
+
+
+def _pull_state(state: TranslationServerState) -> PullState:
+    """`HostInfo.translation_catalog.pull`：與真的要求下載時的檢查（`_pull_problem`）一致。"""
+    problem = _pull_problem(state)
+    return "ok" if problem is None else _PULL_STATES[problem[0]]
 
 
 class _Session:
@@ -332,6 +390,7 @@ class EngineServer:
             "remote.host_info": self._remote_host_info,
             "remote.host_set_models": self._remote_host_set_models,
             "remote.host_download": self._remote_host_download,
+            "remote.host_pull_translation": self._remote_host_pull_translation,
         }
         # 這台電腦替別台運算（B）：與本機 session 共用 GPU 使用權（見 `_acquire_gpu_for_remote`）
         self._serving_peer = False
@@ -349,6 +408,11 @@ class EngineServer:
             ],
             # 別台請這台下載：走同一套下載機制，這台的介面也看得到進度（compute-capacity 七）
             start_download=self._download_for_peer,
+            # 別台請這台的翻譯伺服器下載（host-translation-download）：同 models.pull_translation
+            start_translation_pull=self._pull_translation_for_peer,
+            pull_state=lambda settings, info: _pull_state(
+                services.translation_models.server_state(settings)
+            ),
             speed=self._speed,
         )
 
@@ -794,28 +858,57 @@ class EngineServer:
         def download(progress: ProgressCallback, cancel: threading.Event) -> None:
             catalog.download(model, progress, cancel)
 
-        def to_peer(
-            downloaded: int,
-            total: int,
-            state: DownloadState,
-            error: str | None,
-            code: str | None = None,
-            /,
-        ) -> None:
-            # 例外原文可能含這台的檔案路徑：那台只拿到通用字句（這台的介面與 log 仍有原文）；
-            # 代碼不含個資，照樣轉過去讓那台說得出下一步
-            listener(
-                downloaded,
-                total,
-                state,
-                DOWNLOAD_FAILED_DETAIL if state == "error" else None,
-                code if state == "error" else None,
-            )
+        self._start_for_peer(
+            "asr", model, known[model].size_bytes, download, _to_peer(listener)
+        )
 
-        try:
-            thread = self._register_download(
-                "asr", model, known[model].size_bytes, download, to_peer
+    def _pull_translation_for_peer(self, model: str, listener: ProgressFn) -> None:
+        """另一台電腦請這台的翻譯伺服器下載翻譯模型（host-translation-download）：與
+        `models.pull_translation` 同一套檢查、登記與進度事件，另外把進度交給 `listener`。
+
+        `model` 已由 `RemoteServer` 驗證在內建清單。要連線檢查翻譯伺服器（數秒），在管理
+        連線的執行緒上呼叫。回給那台的說明是固定字句（伺服器的錯誤訊息可能含網址）。
+
+        Raises:
+            HostManageError: `translation_server_unreachable`、`translation_server_auth_failed`、
+                `pull_unsupported`、`download_in_progress`、`settings_error`。
+        """
+        settings = self._services.settings_store.get()
+        translation = self._services.translation_models
+        state = translation.server_state(settings)
+        problem = _pull_problem(state)
+        if problem is not None:
+            logger.warning(
+                "cannot download %s for another computer: %s", model, state.error
             )
+            raise HostManageError(*problem)
+
+        def pull(progress: ProgressCallback, cancel: threading.Event) -> None:
+            try:
+                translation.pull(settings, model, progress, cancel)
+            finally:
+                # 在回報 done 之前清快取：那台收到 done 就重讀 HostInfo，要看得到新模型
+                self._hardware.invalidate()
+                self._remote.invalidate_capacity()
+
+        self._start_for_peer("translation", model, 0, pull, _to_peer(listener))
+
+    def _start_for_peer(
+        self,
+        kind: DownloadKind,
+        model: str,
+        expected_total: int,
+        job: DownloadJob,
+        to_peer: ProgressFn,
+    ) -> None:
+        """登記並立刻啟動別台要求的下載（沒有 stdio 回應要先送）。
+
+        Raises:
+            HostManageError: `download_in_progress`、`settings_error`（下載執行緒開不起來；
+                登記已撤銷，之後可以再要求）。
+        """
+        try:
+            thread = self._register_download(kind, model, expected_total, job, to_peer)
         except p.ProtocolError as exc:
             raise HostManageError("download_in_progress", exc.message) from exc
         try:
@@ -823,7 +916,7 @@ class EngineServer:
         except RuntimeError as exc:
             # 開不了執行緒（資源耗盡）：不撤銷登記的話，這個模型永遠顯示「下載中」
             logger.error("cannot start downloading %s for a peer: %s", model, exc)
-            self._unregister_download("asr", model)
+            self._unregister_download(kind, model)
             raise HostManageError("settings_error", DOWNLOAD_START_DETAIL) from exc
 
     def _download_gpu_runtime(self, params: dict[str, Any]) -> Mapping[str, Any]:
@@ -1928,6 +2021,26 @@ class EngineServer:
 
         def job() -> Mapping[str, Any]:
             started.append(self._remote.start_host_download(model))
+            return {"model": model, "started": True}
+
+        def follow() -> None:
+            self._remote.follow_host_download(started[0])
+
+        def unsent() -> None:
+            if started:
+                self._remote.drop_host_download(started[0])
+
+        return Deferred(job, after=follow, unsent=unsent)
+
+    def _remote_host_pull_translation(self, params: dict[str, Any]) -> Deferred:
+        """`remote.host_pull_translation`：請運算主機的翻譯伺服器下載內建清單裡的翻譯模型
+        （host-translation-download）。回應與進度同 `remote.host_download`（`model_kind`
+        為 translation）。"""
+        model = self._remote.check_host_pull_translation(params)
+        started: list[HostDownload] = []
+
+        def job() -> Mapping[str, Any]:
+            started.append(self._remote.start_host_download(model, "translation"))
             return {"model": model, "started": True}
 
         def follow() -> None:
