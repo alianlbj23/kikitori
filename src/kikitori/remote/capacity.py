@@ -424,11 +424,14 @@ class HostCapacity:
         self._lock = threading.Lock()
         self._detect_lock = threading.Lock()
         self._cached: tuple[float, HardwareInfo | None, PullState | None] | None = None
+        # invalidate() 每次加一：偵測期間若變了，結果可能沒看到剛下載完的模型，不放進快取
+        self._generation = 0
 
     def invalidate(self) -> None:
         """丟掉快取的偵測結果（例如剛下載了模型或裝好 GPU 加速元件）。"""
         with self._lock:
             self._cached = None
+            self._generation += 1
 
     def downloaded_models(self) -> frozenset[str]:
         """B 已下載的 ASR 模型 id（每次重查）。
@@ -484,6 +487,8 @@ class HostCapacity:
             hit = self._fresh()  # 等鎖的期間別人可能剛偵測完
             if hit is not None:
                 return hit[1], hit[2]
+            with self._lock:
+                generation = self._generation
             try:
                 info: HardwareInfo | None = self._detect(settings)
             except Exception:
@@ -495,7 +500,8 @@ class HostCapacity:
                 info = None
             pull = None if info is None else self._check_pull(settings, info)
             with self._lock:
-                self._cached = (self._clock(), info, pull)
+                if self._generation == generation:
+                    self._cached = (self._clock(), info, pull)
             return info, pull
 
     def _check_pull(self, settings: Settings, info: HardwareInfo) -> PullState | None:

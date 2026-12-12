@@ -737,6 +737,24 @@ class HostCapacityTest(unittest.TestCase):
         self.assertIsNone(info["gpu"])
         self.assertIsNone(info["recommended"])
 
+    def test_a_detection_overtaken_by_invalidate_is_not_cached(self) -> None:
+        # 偵測期間有模型下載完（invalidate）：這次偵測的結果可能還沒看到新模型，
+        # 照樣回答這次的請求，但不能留在快取 30 秒蓋掉失效
+        def detect(s: Settings) -> HardwareInfo:
+            self.detections += 1
+            if self.detections == 1:
+                self.capacity.invalidate()
+            return hardware(vram_mb=11264)
+
+        self.capacity = c.HostCapacity(
+            Settings, detect=detect, downloaded=lambda: self.downloaded, clock=self.clock
+        )
+        self.capacity.host_info()
+        self.capacity.host_info()
+        self.assertEqual(self.detections, 2)
+        self.capacity.host_info()
+        self.assertEqual(self.detections, 2)
+
     def test_downloaded_models_is_always_fresh(self) -> None:
         self.assertEqual(self.capacity.downloaded_models(), {"base", "small"})
         self.downloaded = {"base"}
@@ -755,10 +773,6 @@ class HostCapacityTest(unittest.TestCase):
         with self.assertLogs("kikitori.remote.capacity", "ERROR"):
             info = capacity.host_info()
         self.assertFalse(any(m["downloaded"] for m in info["models"]))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class HostCapacityPullTest(unittest.TestCase):
@@ -813,3 +827,7 @@ class HostCapacityPullTest(unittest.TestCase):
             Settings, detect=lambda s: hardware(vram_mb=11264), downloaded=lambda: set()
         )
         self.assertIsNone(capacity.host_info()["translation_catalog"])
+
+
+if __name__ == "__main__":
+    unittest.main()
