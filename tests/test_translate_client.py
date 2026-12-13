@@ -902,7 +902,339 @@ class KeepAliveTest(ClientTestCase):
                 TranslatorConfig(model="m", keep_alive=bad)  # type: ignore[arg-type]
 
 
+def native_reply(content: str | None, done_reason: str = "stop") -> Action:
+    """Ollama 原生 `/api/chat` 的非串流回應（格式取自本機 Ollama 0.40.22）。"""
+    return json_response(
+        {
+            "model": "qwen3.5:4b",
+            "message": {"role": "assistant", "content": content},
+            "done": True,
+            "done_reason": done_reason,
+            "prompt_eval_count": 22,
+        }
+    )
+
+
+def native_line(content: str = "", done_reason: str | None = None) -> dict[str, Any]:
+    """原生串流的一行；`done_reason` 不是 None 時是最後一行（done: true）。"""
+    line: dict[str, Any] = {
+        "model": "qwen3.5:4b",
+        "message": {"role": "assistant", "content": content},
+        "done": done_reason is not None,
+    }
+    if done_reason is not None:
+        line["done_reason"] = done_reason
+    return line
+
+
+def ndjson(lines: list[Any]) -> Action:
+    """以 NDJSON 串流送出每一行（Ollama 原生串流；Content-Type 照實際的 application/x-ndjson）。"""
+
+    def act(h: _Handler) -> None:
+        h.send_response(200)
+        h.send_header("Content-Type", "application/x-ndjson")
+        h.end_headers()
+        for line in lines:
+            text = line if isinstance(line, str) else json.dumps(line)
+            h.wfile.write(text.encode() + b"\n")
+            h.wfile.flush()
+
+    return act
+
+
+def not_found_page() -> Action:
+    """不是 Ollama 的伺服器對 `/api/chat` 的回應（也是 Ollama 自己對未知路徑的回應）。"""
+    return raw_response(b"404 page not found", 404, "text/plain")
+
+
+class OllamaNativeTest(ClientTestCase):
+    """`api="ollama"`：送 Ollama 原生 `/api/chat`，每個請求帶 `num_ctx`。
+
+    OpenAI 相容的 `/v1` 端點不能設定 context 長度，Ollama 會依顯示記憶體自己決定（48 GiB 以上
+    256k；本機實測 qwen3.5:4b 在 256k 佔 14.3 GB，4k 只佔 3.1 GB），在 GB10 這類大記憶體主機上
+    翻譯模型一載入就佔掉十幾 GB。
+    """
+
+    def make_native(
+        self, model: str = "qwen3.5:4b", **overrides: Any
+    ) -> OpenAICompatibleTranslator:
+        settings: dict[str, Any] = {"api": "ollama", "num_ctx": 8192}
+        settings.update(overrides)
+        return self.make(model, **settings)
+
+    def test_translate_uses_the_native_chat_endpoint_with_num_ctx(self) -> None:
+        self.server.script.append(native_reply("  「早安」 "))
+        out = self.make_native(keep_alive="30m").translate(
+            TranslationRequest("おはよう", "ja")
+        )
+        self.assertEqual(out, "早安")
+        (req,) = self.server.requests
+        self.assertEqual(req.path, "/api/chat")
+        self.assertEqual(req.headers["accept"], "application/json")
+        body = req.body
+        self.assertEqual(body["model"], "qwen3.5:4b")
+        self.assertIs(body["stream"], False)
+        self.assertEqual(body["messages"][0]["role"], "system")
+        self.assertIn("おはよう", body["messages"][-1]["content"])
+        # 取樣參數都在 options；max_tokens 是 num_predict；reasoning_effort="none" 是 think: false
+        self.assertEqual(
+            body["options"],
+            {
+                "num_ctx": 8192,
+                "num_predict": 256,
+                "temperature": 0.0,
+                "top_p": 0.8,
+                "presence_penalty": 1.5,
+            },
+        )
+        self.assertIs(body["think"], False)
+        self.assertEqual(body["keep_alive"], "30m")
+        for openai_only in ("max_tokens", "temperature", "reasoning_effort", "top_p"):
+            self.assertNotIn(openai_only, body)
+
+    def test_models_without_a_thinking_switch_do_not_send_think(self) -> None:
+        self.server.script.append(native_reply("早安"))
+        self.make_native("hy-mt1.5-7b:latest").translate(
+            TranslationRequest("おはよう", "ja")
+        )
+        body = self.server.requests[0].body
+        self.assertNotIn("think", body)
+        self.assertEqual(body["options"]["temperature"], 0.0)
+        self.assertNotIn("presence_penalty", body["options"])
+
+    def test_temperature_override_and_numeric_keep_alive(self) -> None:
+        self.server.script.append(native_reply("早安"))
+        self.make_native(temperature=0.1, keep_alive="-1").translate(
+            TranslationRequest("おはよう", "ja")
+        )
+        body = self.server.requests[0].body
+        self.assertEqual(body["options"]["temperature"], 0.1)
+        self.assertEqual(body["keep_alive"], -1)
+
+    def test_truncated_reply_returns_text_and_warns(self) -> None:
+        self.server.script.append(native_reply("早安，大家", done_reason="length"))
+        with self.assertLogs(client_module.logger, logging.WARNING):
+            out = self.make_native().translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(out, "早安，大家")
+
+    def test_malformed_replies_are_response_errors(self) -> None:
+        for action in (
+            raw_response(b"not json"),
+            json_response([]),
+            json_response({"done": True}),
+            json_response({"message": {"role": "assistant", "content": 3}}),
+            native_reply(""),
+        ):
+            with self.subTest():
+                self.server.script.append(action)
+                with self.assertRaises(TranslationResponseError):
+                    self.make_native().translate(TranslationRequest("おはよう", "ja"))
+
+    def test_stream_yields_cumulative_translation(self) -> None:
+        self.server.script.append(
+            ndjson([native_line("早"), native_line("安"), native_line("", "stop")])
+        )
+        parts = list(self.make_native().stream(TranslationRequest("おはよう", "ja")))
+        self.assertEqual(parts, ["早", "早安"])
+        req = self.server.requests[0]
+        self.assertEqual(req.path, "/api/chat")
+        self.assertIs(req.body["stream"], True)
+        self.assertEqual(req.headers["accept"], "application/x-ndjson")
+        self.assertEqual(req.body["options"]["num_ctx"], 8192)
+
+    def test_stream_ignores_thinking_and_blank_lines(self) -> None:
+        thinking = native_line()
+        thinking["message"]["thinking"] = "Let me think"
+        self.server.script.append(
+            ndjson([thinking, "", native_line("早安"), native_line("", "stop")])
+        )
+        parts = list(self.make_native().stream(TranslationRequest("おはよう", "ja")))
+        self.assertEqual(parts, ["早安"])
+
+    def test_stream_truncated_warns(self) -> None:
+        self.server.script.append(
+            ndjson([native_line("早安，"), native_line("", "length")])
+        )
+        with self.assertLogs(client_module.logger, logging.WARNING):
+            parts = list(
+                self.make_native().stream(TranslationRequest("おはよう", "ja"))
+            )
+        self.assertEqual(parts, ["早安，"])
+
+    def test_stream_errors(self) -> None:
+        cases: list[tuple[str, Action]] = [
+            ("cut off", ndjson([native_line("早")])),
+            ("error line", ndjson([native_line("早"), {"error": "model crashed"}])),
+            ("not json", ndjson(["{broken"])),
+            ("not an object", ndjson([[1, 2]])),
+            ("bad content", ndjson([{"message": {"content": 1}, "done": False}])),
+            ("empty", ndjson([native_line("", "stop")])),
+        ]
+        for name, action in cases:
+            with self.subTest(name):
+                self.server.script.append(action)
+                with self.assertRaises(TranslationResponseError):
+                    list(
+                        self.make_native().stream(TranslationRequest("おはよう", "ja"))
+                    )
+
+    def test_stream_error_line_is_redacted(self) -> None:
+        os.environ[KEY_ENV] = SECRET
+        self.server.script.append(ndjson([{"error": f"bad key {SECRET}"}]))
+        with self.assertRaises(TranslationResponseError) as ctx:
+            list(self.make_native().stream(TranslationRequest("おはよう", "ja")))
+        self.assertNotIn(SECRET, str(ctx.exception))
+
+    def test_prefill_continues_the_prefix(self) -> None:
+        # 原生 /api/chat 最後一則是 assistant 時接著寫（本機 Ollama 實測），回應只有後半段
+        self.server.script += [
+            native_reply("的直播！"),
+            ndjson([native_line("的"), native_line("直播！"), native_line("", "stop")]),
+        ]
+        translator = self.make_native()
+        request = TranslationRequest("今日も配信だよ", "ja", prefix="今天也是")
+        self.assertEqual(translator.translate(request), "今天也是的直播！")
+        self.assertEqual(
+            list(translator.stream(request)), ["今天也是的", "今天也是的直播！"]
+        )
+        messages = self.server.requests[0].body["messages"]
+        self.assertEqual(messages[-1], {"role": "assistant", "content": "今天也是"})
+
+    def test_path_prefix_of_a_reverse_proxy_is_kept(self) -> None:
+        cases = {
+            self.server.base_url.removesuffix("/v1") + "/ollama/v1": "/ollama/api/chat",
+            self.server.base_url.removesuffix("/v1"): "/api/chat",
+            self.server.base_url + "/": "/api/chat",
+        }
+        for base_url, path in cases.items():
+            with self.subTest(base_url=base_url):
+                self.server.script.append(native_reply("早安"))
+                self.make_native(base_url=base_url).translate(
+                    TranslationRequest("おはよう", "ja")
+                )
+                self.assertEqual(self.server.requests[-1].path, path)
+
+    def test_server_errors_are_retried_on_the_native_endpoint(self) -> None:
+        self.server.script += [error(503, "loading model"), native_reply("早安")]
+        out = self.make_native().translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(out, "早安")
+        self.assertEqual(
+            [r.path for r in self.server.requests], ["/api/chat", "/api/chat"]
+        )
+
+
+class OllamaFallbackTest(ClientTestCase):
+    """本機的翻譯伺服器不一定是 Ollama（LM Studio、llama.cpp 等沒有 `/api/chat`）：原生端點
+    回 404／405 時改用 OpenAI 相容端點重送；那次成功才記住之後都走 `/v1`。"""
+
+    def make_native(self, **overrides: Any) -> OpenAICompatibleTranslator:
+        return self.make("qwen3.5:4b", api="ollama", num_ctx=8192, **overrides)
+
+    def test_not_ollama_falls_back_and_is_remembered(self) -> None:
+        self.server.script += [
+            not_found_page(),
+            completion("早安"),
+            completion("晚安"),
+            sse([chunk("午安", finish="stop")]),
+        ]
+        translator = self.make_native(keep_alive="30m")
+        with self.assertLogs(client_module.logger, logging.INFO) as logs:
+            self.assertEqual(
+                translator.translate(TranslationRequest("おはよう", "ja")), "早安"
+            )
+        self.assertIn("/api/chat", "\n".join(logs.output))
+        self.assertEqual(
+            translator.translate(TranslationRequest("こんばんは", "ja")), "晚安"
+        )
+        self.assertEqual(
+            list(translator.stream(TranslationRequest("こんにちは", "ja"))), ["午安"]
+        )
+        paths = [r.path for r in self.server.requests]
+        self.assertEqual(
+            paths,
+            [
+                "/api/chat",
+                "/v1/chat/completions",
+                "/v1/chat/completions",
+                "/v1/chat/completions",
+            ],
+        )
+        fallback = self.server.requests[1].body
+        self.assertEqual(fallback["max_tokens"], 256)
+        self.assertEqual(fallback["reasoning_effort"], "none")
+        self.assertEqual(fallback["keep_alive"], "30m")
+        self.assertNotIn("options", fallback)
+        self.assertEqual(self.sleeps, [])
+
+    def test_stream_falls_back_too(self) -> None:
+        self.server.script += [
+            raw_response(b"", 405, "text/plain"),
+            sse([chunk("早"), chunk("安", finish="stop")]),
+        ]
+        parts = list(self.make_native().stream(TranslationRequest("おはよう", "ja")))
+        self.assertEqual(parts, ["早", "早安"])
+        self.assertEqual(
+            [r.path for r in self.server.requests],
+            ["/api/chat", "/v1/chat/completions"],
+        )
+
+    def test_missing_model_is_not_mistaken_for_another_server(self) -> None:
+        # Ollama 對沒安裝的模型也回 404：/v1 同樣失敗，所以不記住；裝好之後仍走原生端點
+        self.server.script += [
+            error(404, "model 'qwen3.5:4b' not found"),
+            error(404, "model 'qwen3.5:4b' not found"),
+            native_reply("早安"),
+        ]
+        translator = self.make_native()
+        with self.assertRaises(TranslationHTTPError) as ctx:
+            translator.translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(ctx.exception.status, 404)
+        self.assertEqual(
+            translator.translate(TranslationRequest("おはよう", "ja")), "早安"
+        )
+        self.assertEqual(
+            [r.path for r in self.server.requests],
+            ["/api/chat", "/v1/chat/completions", "/api/chat"],
+        )
+
+    def test_other_client_errors_do_not_fall_back(self) -> None:
+        self.server.script.append(error(400, "invalid options"))
+        with self.assertRaises(TranslationHTTPError):
+            self.make_native().translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_openai_api_never_touches_the_native_endpoint(self) -> None:
+        self.server.script.append(completion("早安"))
+        self.make("qwen3.5:4b").translate(TranslationRequest("おはよう", "ja"))
+        self.assertEqual(self.server.requests[0].path, "/v1/chat/completions")
+        self.assertNotIn("options", self.server.requests[0].body)
+
+
 class ConfigValidationTest(unittest.TestCase):
+    def test_api_and_num_ctx(self) -> None:
+        TranslatorConfig(model="m")
+        TranslatorConfig(model="m", api="ollama")
+        for good in (512, 8192, 262144):
+            with self.subTest(good=good):
+                TranslatorConfig(model="m", api="ollama", num_ctx=good)
+        bad: list[dict[str, Any]] = [
+            {"api": "anthropic"},
+            {"api": None},
+            {"api": "ollama", "num_ctx": 0},
+            {"api": "ollama", "num_ctx": 511},
+            {"api": "ollama", "num_ctx": 262145},
+            {"api": "ollama", "num_ctx": 8192.0},
+            {"api": "ollama", "num_ctx": True},
+            # OpenAI 相容端點沒有這個欄位：設了也不會生效，不能讓呼叫端以為有
+            {"api": "openai", "num_ctx": 8192},
+        ]
+        for kwargs in bad:
+            with (
+                self.subTest(kwargs=kwargs),
+                self.assertRaises((ValueError, TypeError)),
+            ):
+                TranslatorConfig(model="m", **kwargs)
+
     def test_rejects_bad_values(self) -> None:
         bad: list[dict[str, Any]] = [
             {"model": ""},

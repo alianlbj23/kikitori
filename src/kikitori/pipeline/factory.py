@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypedDict
 from urllib.parse import urlsplit
 
 from kikitori.asr.types import Transcriber, Transcript
@@ -67,6 +67,19 @@ Ollama 預設閒置 5 分鐘就卸載模型；`/v1` 端點接受這個擴充欄�
 一直佔著顯示記憶體；30 分鐘是有上限的。正常結束時引擎另外送 `keep_alive: 0` 立即卸載
 （`EngineServer.close()`）。舊版 Ollama 會忽略這個欄位，所以定期保溫（`keep_warm_secs`）
 仍保留當後備。"""
+OLLAMA_NUM_CTX = 8192
+"""本機翻譯伺服器（Ollama）載入翻譯模型的 context 長度（ADR 0011）。
+
+不指定時 Ollama 依顯示記憶體決定：< 24 GiB 4k、24–48 GiB 32k、≥ 48 GiB 256k。GB10 這類大記憶體
+主機因此拿到 256k：本機實測 qwen3.5:4b 在 256k 佔 14.3 GB，4k 3.1 GB、32k 4.2 GB。OpenAI 相容
+端點不能設這個值，所以本機服務改走原生 `/api/chat`。
+
+8192 的依據（2026-12-12 以 qwen3.5:4b 的 tokenizer 實測 `prompt_eval_count`）：一般請求（前文 3 句）
+272、偏長的真實請求（每句 4 倍長、本場資訊 500 字）1317、術語表塞滿 8 條最長詞條 2544，再加
+回應上限 256 token 都還有一倍以上的餘裕；理論上限（原文 2000 字 ASR 失控、前文也都 2000 字）
+約 13.7k，那種請求本來就是錯的。12 GB 顯示卡過去一直是 4k，也沒有出過問題。
+
+同一個模型的每個請求（即時、完整、預熱、保溫）都帶同一個值：值不同時 Ollama 會重新載入模型。"""
 # 預熱只是讓伺服器載入模型，譯文不重要；用原文語言的短句，請求的語言方向才與 session
 # 一致（只支援特定方向的模型，例如 Sakura，才不會拒絕）。
 _WARM_UP_TEXT = {
@@ -420,11 +433,12 @@ def create_translators(
     """建立即時與完整路徑的翻譯器（同一個 API；即時路徑不重試、逾時較短）。
 
     兩者共用設定的術語表，並包上前文保險（`ContextFallbackTranslator`：帶前文的譯文像是
-    把前文也翻出來時，改不帶前文重翻一次）。本機服務的請求帶 `LOCAL_KEEP_ALIVE`。
+    把前文也翻出來時，改不帶前文重翻一次）。本機服務走 Ollama 原生端點、帶
+    `LOCAL_KEEP_ALIVE` 與 `OLLAMA_NUM_CTX`（見 `_server_options()`）。
     """
     t = settings.translation
     glossary = create_glossary(settings)
-    keep_alive = _keep_alive(settings)
+    server = _server_options(settings)
     fast = OpenAICompatibleTranslator(
         TranslatorConfig(
             model=t.fast_model,
@@ -432,7 +446,7 @@ def create_translators(
             api_key_env=t.api_key_env,
             read_timeout=FAST_TRANSLATE_READ_TIMEOUT,
             max_retries=FAST_TRANSLATE_RETRIES,
-            keep_alive=keep_alive,
+            **server,
         ),
         glossary=glossary,
     )
@@ -441,7 +455,7 @@ def create_translators(
             model=t.final_model,
             base_url=t.base_url,
             api_key_env=t.api_key_env,
-            keep_alive=keep_alive,
+            **server,
         ),
         glossary=glossary,
     )
@@ -713,9 +727,26 @@ def _is_local_server(settings: Settings) -> bool:
     return is_loopback_host(urlsplit(settings.translation.base_url).hostname or "")
 
 
-def _keep_alive(settings: Settings) -> str | None:
-    """本機服務送 `LOCAL_KEEP_ALIVE`；遠端服務不送 Ollama 的擴充欄位（可能被嚴格驗證拒絕）。"""
-    return LOCAL_KEEP_ALIVE if _is_local_server(settings) else None
+class _ServerOptions(TypedDict):
+    keep_alive: str | None
+    api: str
+    num_ctx: int | None
+
+
+def _server_options(settings: Settings) -> _ServerOptions:
+    """`TranslatorConfig` 裡依翻譯伺服器而定的欄位，所有翻譯請求（含預熱、保溫）共用。
+
+    本機服務（預設是 Ollama）走原生 `/api/chat` 並固定 context 長度；本機的服務不是 Ollama
+    時翻譯器自動改用 OpenAI 相容端點。遠端（可能是付費 API）只用 OpenAI 相容端點、不送
+    Ollama 的擴充欄位。
+    """
+    if _is_local_server(settings):
+        return {
+            "keep_alive": LOCAL_KEEP_ALIVE,
+            "api": "ollama",
+            "num_ctx": OLLAMA_NUM_CTX,
+        }
+    return {"keep_alive": None, "api": "openai", "num_ctx": None}
 
 
 def translation_needed(settings: Settings, mode: Mode) -> bool:
@@ -791,7 +822,7 @@ def ping_translation_models(
                 read_timeout=WARM_UP_READ_TIMEOUT,
                 max_retries=0,
                 max_tokens=32,
-                keep_alive=_keep_alive(settings),
+                **_server_options(settings),
             )
         )
         try:

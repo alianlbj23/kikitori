@@ -188,6 +188,30 @@ class FactoryTest(unittest.TestCase):
             assert isinstance(inner, OpenAICompatibleTranslator)
             self.assertEqual(inner.config.keep_alive, factory.LOCAL_KEEP_ALIVE)
 
+    def test_local_translators_use_ollama_native_api_with_a_fixed_context(
+        self,
+    ) -> None:
+        # OpenAI 相容端點不能設 context 長度：Ollama 在大記憶體主機（GB10）預設 256k，
+        # qwen3.5:4b 一載入就佔 14 GB（4k 只要 3 GB）。兩條路徑帶同一個值，Ollama 才不會
+        # 因為參數不同而重新載入同一個模型。
+        for translator in factory.create_translators(Settings()):
+            inner = translator.inner
+            assert isinstance(inner, OpenAICompatibleTranslator)
+            self.assertEqual(inner.config.api, "ollama")
+            self.assertEqual(inner.config.num_ctx, factory.OLLAMA_NUM_CTX)
+        self.assertGreaterEqual(factory.OLLAMA_NUM_CTX, 4096)
+        self.assertLessEqual(factory.OLLAMA_NUM_CTX, 16384)
+
+    def test_remote_translators_use_the_openai_api(self) -> None:
+        settings = Settings().merged(
+            {"translation": {"base_url": "https://api.example.com/v1"}}
+        )
+        for translator in factory.create_translators(settings):
+            inner = translator.inner
+            assert isinstance(inner, OpenAICompatibleTranslator)
+            self.assertEqual(inner.config.api, "openai")
+            self.assertIsNone(inner.config.num_ctx)
+
     def test_remote_translators_do_not_send_keep_alive(self) -> None:
         # 遠端（可能是 OpenAI 等嚴格驗證欄位的付費 API）不送 Ollama 的擴充欄位
         settings = Settings().merged(
@@ -1274,6 +1298,9 @@ class KeepWarmTest(unittest.TestCase):
         self.assertTrue(all(c.max_retries == 0 for c in configs))
         # 預熱就把保留時間設好：之後即使沒有對白，模型也留在顯示記憶體
         self.assertTrue(all(c.keep_alive == factory.LOCAL_KEEP_ALIVE for c in configs))
+        # 預熱以翻譯時同樣的 context 長度載入模型：不同的話第一句翻譯會讓 Ollama 重新載入
+        self.assertTrue(all(c.api == "ollama" for c in configs))
+        self.assertTrue(all(c.num_ctx == factory.OLLAMA_NUM_CTX for c in configs))
 
         def failing(config: TranslatorConfig) -> _RecordingTranslator:
             return _RecordingTranslator(config, log, fail=True)

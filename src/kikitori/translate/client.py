@@ -3,6 +3,10 @@
 pipeline 的即時路徑用 `stream()` 邊收邊更新字幕，完整路徑用 `translate()`。
 預設連本機 Ollama（`http://localhost:11434/v1`），也能接其他相容服務。
 
+`api="ollama"` 時改送 Ollama 原生的 `/api/chat`（NDJSON 串流），每個請求帶 `num_ctx`：
+OpenAI 相容端點不能設定 context 長度，Ollama 會依顯示記憶體自己決定（48 GiB 以上給 256k），
+在 GB10 這類大記憶體主機上翻譯模型一載入就多佔十幾 GB（ADR 0011）。
+
 HTTP 只用標準庫 `http.client`：只有一個 POST 端點與 SSE 解析，而且它能分開
 設定連線 timeout 與讀取 timeout（`urllib` 只有一個共用的 timeout）。
 """
@@ -54,6 +58,13 @@ _KEEP_ALIVE = re.compile(r"^(?:-1|\d{1,6}(?:s|m|h)?)$")
 # 伺服器以這些狀態碼拒絕請求、且錯誤訊息提到 keep_alive 時，視為不認得這個擴充欄位
 _UNKNOWN_FIELD_STATUS = frozenset({400, 422})
 _USER_AGENT = "kikitori-translate"
+APIS = ("openai", "ollama")
+"""`TranslatorConfig.api`：OpenAI 相容的 `/chat/completions`，或 Ollama 原生的 `/api/chat`。"""
+MIN_NUM_CTX = 512
+MAX_NUM_CTX = 262_144
+# 原生端點回這些狀態碼代表那台伺服器沒有 `/api/chat`（不是 Ollama，或代理沒轉這個路徑）。
+# Ollama 對沒安裝的模型也回 404，所以要等 OpenAI 相容端點成功了才能確定（見 `_send`）。
+_NO_NATIVE_STATUS = frozenset({404, 405})
 _AUTHORITY = re.compile(r"([^/?#]*)(.*)", re.DOTALL)
 
 
@@ -116,6 +127,11 @@ class TranslatorConfig:
             None 不送。OpenAI 相容的 `/v1` 端點也接受（本機 Ollama 0.40.19 實測
             `/api/ps` 的到期時間跟著改變）；不認得它的伺服器多半直接忽略，明確拒絕時
             翻譯器不帶它重送一次（見 `OpenAICompatibleTranslator`）。
+        api: "openai"（`{base_url}/chat/completions`）或 "ollama"（Ollama 原生的
+            `/api/chat`，路徑由 base URL 去掉結尾的 `/v1` 得到）。伺服器沒有原生端點時
+            翻譯器自動改用 OpenAI 相容端點（見 `OpenAICompatibleTranslator`）。
+        num_ctx: Ollama 載入模型時的 context 長度（只有 `api="ollama"` 能設；None 用伺服器
+            的預設值）。同一個模型的每個請求要帶同一個值，否則 Ollama 會重新載入模型。
 
     Raises:
         ValueError: 欄位值超出範圍或格式不對（數值欄位型別不對也算）。
@@ -134,6 +150,8 @@ class TranslatorConfig:
     max_context_lines: int = DEFAULT_MAX_CONTEXT_LINES
     convert_script: bool = True
     keep_alive: str | None = None
+    api: str = "openai"
+    num_ctx: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.model, str) or not self.model.strip():
@@ -178,6 +196,13 @@ class TranslatorConfig:
                 "keep_alive must be seconds or a duration such as '30m', "
                 f"got {self.keep_alive!r}"
             )
+        if self.api not in APIS:
+            raise ValueError(f"api must be one of {APIS}, got {self.api!r}")
+        if self.num_ctx is not None:
+            if self.api != "ollama":
+                # OpenAI 相容端點沒有這個欄位：設了也不會生效，不能讓呼叫端以為有
+                raise ValueError("num_ctx only applies to api='ollama'")
+            _check_int("num_ctx", self.num_ctx, MIN_NUM_CTX, MAX_NUM_CTX)
 
 
 @dataclass(frozen=True)
@@ -186,6 +211,8 @@ class _Endpoint:
     host: str
     port: int
     path: str
+    native_path: str
+    """Ollama 原生的 `/api/chat`：base URL 的路徑去掉結尾的 `/v1`（反向代理的前綴保留）。"""
 
 
 def _parse_base_url(base_url: object) -> _Endpoint:
@@ -207,11 +234,13 @@ def _parse_base_url(base_url: object) -> _Endpoint:
     if not parts.hostname:
         raise ValueError(f"base_url has no host: {redact_url(base_url)!r}")
     https = parts.scheme == "https"
+    base = parts.path.rstrip("/")
     return _Endpoint(
         https=https,
         host=parts.hostname,
         port=port or (443 if https else 80),
-        path=parts.path.rstrip("/") + "/chat/completions",
+        path=base + "/chat/completions",
+        native_path=base.removesuffix("/v1") + "/api/chat",
     )
 
 
@@ -228,9 +257,14 @@ class OpenAICompatibleTranslator:
 
     可以被多個執行緒同時使用。設定了 `keep_alive` 而伺服器以 400／422 拒絕、錯誤訊息又提到
     keep_alive 時，同一個請求不帶它重送一次：嚴格驗證欄位的相容伺服器不能因為一個保溫用的
-    欄位就讓每句翻譯都失敗。被拒過一次後這個 client 記住、之後都不送（唯一跨請求的狀態；
-    只會從 False 變 True，多執行緒同時寫也無妨），免得每句都多一趟被拒的請求；設定改了會
-    重建 client，屆時重新嘗試。
+    欄位就讓每句翻譯都失敗。被拒過一次後這個 client 記住、之後都不送，免得每句都多一趟被拒的
+    請求；設定改了會重建 client，屆時重新嘗試。
+
+    `api="ollama"` 而原生端點回 404／405 時，同一個請求改送 OpenAI 相容端點；那次成功才記住
+    之後都走它（本機的伺服器可能是 LM Studio 等沒有 `/api/chat` 的服務）。Ollama 對沒安裝的
+    模型也回 404，那時相容端點同樣失敗，就不記住：模型裝好之後仍走原生端點。
+
+    這兩個是僅有的跨請求狀態，都只會往一個方向變（多執行緒同時寫也無妨）。
     """
 
     def __init__(
@@ -255,6 +289,7 @@ class OpenAICompatibleTranslator:
         self._endpoint = _parse_base_url(config.base_url)
         self._sleep = sleep
         self._keep_alive_rejected = False
+        self._use_native = config.api == "ollama"
 
     def __repr__(self) -> str:
         return f"OpenAICompatibleTranslator(model={self.config.model!r}, base_url={redact_url(self.config.base_url)!r})"
@@ -268,12 +303,14 @@ class OpenAICompatibleTranslator:
         """
         prepared = self._prepare(request)
         req = prepared[0]
-        conn, resp = self._send(prepared, stream=False)
+        conn, resp, native = self._send(prepared, stream=False)
         try:
             raw = self._read_all(resp)
         finally:
             conn.close()
-        content, finish = _parse_completion(raw)
+        content, finish = (
+            _parse_native_reply(raw, self._redact) if native else _parse_completion(raw)
+        )
         if finish == "length":
             logger.warning(
                 "translation truncated by max_tokens=%d", self.config.max_tokens
@@ -333,8 +370,38 @@ class OpenAICompatibleTranslator:
 
     def _send(
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse, bool]:
+        """送出請求，回傳連線、2xx 回應與「是不是原生端點的回應」（決定怎麼解析）。
+
+        原生端點回 404／405 時改送 OpenAI 相容端點；它成功才記住之後不再試原生端點，它也失敗
+        時丟出它的錯誤（例如 Ollama 的模型不存在）。
+        """
+        if self._use_native:
+            try:
+                conn, resp = self._open(
+                    self._native_payload(prepared, stream), stream, native=True
+                )
+            except TranslationHTTPError as exc:
+                if exc.status not in _NO_NATIVE_STATUS:
+                    raise
+                status = exc.status
+            else:
+                return conn, resp, True
+            conn, resp = self._send_openai(prepared, stream)
+            logger.info(
+                "the translation server has no Ollama /api/chat (HTTP %d); "
+                "using the OpenAI-compatible endpoint from now on",
+                status,
+            )
+            self._use_native = False
+            return conn, resp, False
+        conn, resp = self._send_openai(prepared, stream)
+        return conn, resp, False
+
+    def _send_openai(
+        self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        """送出請求；伺服器明確拒絕 `keep_alive` 時不帶它重送一次，並記住之後不再送。"""
+        """OpenAI 相容端點；伺服器明確拒絕 `keep_alive` 時不帶它重送一次，並記住之後不再送。"""
         include_keep_alive = (
             self.config.keep_alive is not None and not self._keep_alive_rejected
         )
@@ -381,29 +448,65 @@ class OpenAICompatibleTranslator:
         if self.preset.reasoning_effort is not None:
             payload["reasoning_effort"] = self.preset.reasoning_effort
         if include_keep_alive and self.config.keep_alive is not None:
-            # "-1"／"300" 這類純數字送數值（Ollama 對字串只接受帶單位的時長）
-            value = self.config.keep_alive
-            payload["keep_alive"] = int(value) if value.lstrip("-").isdigit() else value
+            payload["keep_alive"] = _keep_alive_value(self.config.keep_alive)
+        return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    def _native_payload(
+        self, prepared: tuple[TranslationRequest, list[dict[str, str]]], stream: bool
+    ) -> bytes:
+        """Ollama 原生 `/api/chat`：取樣參數放 `options`、`max_tokens` 是 `num_predict`、
+        `reasoning_effort` 是 `think`（"none" → false）。訊息與 OpenAI 相容端點相同（Ollama 的
+        相容層本來就是把請求轉成這個格式，prefill 的行為也相同，本機實測）。"""
+        _, messages = prepared
+        temperature = self.config.temperature
+        options: dict[str, Any] = {
+            "num_predict": self.config.max_tokens,
+            "temperature": self.preset.temperature
+            if temperature is None
+            else temperature,
+        }
+        if self.config.num_ctx is not None:
+            options["num_ctx"] = self.config.num_ctx
+        if self.preset.top_p is not None:
+            options["top_p"] = self.preset.top_p
+        if self.preset.presence_penalty is not None:
+            options["presence_penalty"] = self.preset.presence_penalty
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "stream": stream,
+            "options": options,
+        }
+        effort = self.preset.reasoning_effort
+        if effort is not None:
+            payload["think"] = False if effort == "none" else effort
+        if self.config.keep_alive is not None:
+            payload["keep_alive"] = _keep_alive_value(self.config.keep_alive)
         return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
     def _stream(
         self, prepared: tuple[TranslationRequest, list[dict[str, str]]]
     ) -> Iterator[str]:
         req, _ = prepared
-        conn, resp = self._send(prepared, stream=True)
+        conn, resp, native = self._send(prepared, stream=True)
         try:
             # prefill 時回應只有接在前綴後面的部分；每次產出的仍是「完整譯文」
             raw = req.prefix
             last = ""
             finish: str | None = None
             done = False
-            for data in _iter_sse(resp):
-                if data == "[DONE]":
-                    done = True
-                    break
-                content, chunk_finish = _parse_chunk(data, self._redact)
+            events = (
+                _native_events(resp, self._redact)
+                if native
+                else _openai_events(resp, self._redact)
+            )
+            for content, chunk_finish, end in events:
                 finish = chunk_finish or finish
+                if end:
+                    done = True
                 if not content:
+                    if done:
+                        break
                     continue
                 raw += content
                 if len(raw) > MAX_RESPONSE_BYTES:
@@ -414,6 +517,8 @@ class OpenAICompatibleTranslator:
                 if text and text != last:
                     last = text
                     yield text
+                if done:
+                    break
             if not done and finish is None:
                 raise TranslationResponseError(
                     "stream ended before the response was complete"
@@ -437,13 +542,13 @@ class OpenAICompatibleTranslator:
     # --- HTTP ---------------------------------------------------------------
 
     def _open(
-        self, body: bytes, stream: bool
+        self, body: bytes, stream: bool, *, native: bool = False
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        """送出請求並回傳 2xx 回應；暫時性錯誤依設定重試。"""
+        """送出請求並回傳 2xx 回應；暫時性錯誤依設定重試。`native`：送到原生端點。"""
         attempt = 0
         while True:
             try:
-                return self._open_once(body, stream)
+                return self._open_once(body, stream, native)
             except (TranslationConnectionError, _RetryableHTTPError) as exc:
                 if attempt >= self.config.max_retries:
                     raise
@@ -465,12 +570,18 @@ class OpenAICompatibleTranslator:
                 self._sleep(delay)
 
     def _open_once(
-        self, body: bytes, stream: bool
+        self, body: bytes, stream: bool, native: bool
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
         ep = self._endpoint
+        if not stream:
+            accept = "application/json"
+        elif native:
+            accept = "application/x-ndjson"
+        else:
+            accept = "text/event-stream"
         headers = {
             "Content-Type": "application/json",
-            "Accept": "text/event-stream" if stream else "application/json",
+            "Accept": accept,
             "User-Agent": _USER_AGENT,
         }
         key = self._api_key()
@@ -487,7 +598,12 @@ class OpenAICompatibleTranslator:
         if conn.sock is not None:
             conn.sock.settimeout(self.config.read_timeout)
         try:
-            conn.request("POST", ep.path, body=body, headers=headers)
+            conn.request(
+                "POST",
+                ep.native_path if native else ep.path,
+                body=body,
+                headers=headers,
+            )
             resp = conn.getresponse()
         except TimeoutError as exc:
             conn.close()
@@ -609,6 +725,11 @@ class OpenAICompatibleTranslator:
         return text or "(empty body)"
 
 
+def _keep_alive_value(value: str) -> str | int:
+    """ "-1"／"300" 這類純數字送數值（Ollama 對字串只接受帶單位的時長）。"""
+    return int(value) if value.lstrip("-").isdigit() else value
+
+
 def _parse_retry_after(value: str | None) -> float | None:
     # 只接受秒數；HTTP 日期格式在本機服務幾乎不會出現，忽略即可（改用退避秒數）。
     if value is None:
@@ -663,6 +784,65 @@ def _parse_chunk(data: str, redact: Callable[[str], str]) -> tuple[str, str | No
     return content or "", finish if isinstance(finish, str) else None
 
 
+def _parse_native_reply(
+    raw: bytes, redact: Callable[[str], str]
+) -> tuple[str, str | None]:
+    """原生 `/api/chat` 的非串流回應 → (內容, done_reason)。`message.thinking` 刻意不讀。"""
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise TranslationResponseError(
+            f"response is not valid JSON: {type(exc).__name__}"
+        ) from exc
+    return _native_message(obj, redact, "response")
+
+
+def _native_message(
+    obj: object, redact: Callable[[str], str], what: str
+) -> tuple[str, str | None]:
+    """原生回應（或串流的一行）裡的 `message.content` 與結束原因（還沒結束時 None）。"""
+    if not isinstance(obj, dict):
+        raise TranslationResponseError(f"{what} is not a JSON object")
+    if "error" in obj:
+        raise TranslationResponseError(
+            "server reported an error: "
+            f"{redact(str(obj['error']))[:MAX_ERROR_DETAIL_CHARS]}"
+        )
+    message = obj.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise TranslationResponseError(f"{what} has no message content")
+    if obj.get("done") is not True:
+        return content, None
+    reason = obj.get("done_reason")
+    return content, reason if isinstance(reason, str) and reason else "stop"
+
+
+def _openai_events(
+    resp: http.client.HTTPResponse, redact: Callable[[str], str]
+) -> Iterator[tuple[str, str | None, bool]]:
+    """SSE 串流 → (內容, finish_reason, 是否結束)；`[DONE]` 是結束。"""
+    for data in _iter_sse(resp):
+        if data == "[DONE]":
+            yield "", None, True
+            return
+        content, finish = _parse_chunk(data, redact)
+        yield content, finish, False
+
+
+def _native_events(
+    resp: http.client.HTTPResponse, redact: Callable[[str], str]
+) -> Iterator[tuple[str, str | None, bool]]:
+    """原生 NDJSON 串流 → (內容, done_reason, 是否結束)；`done: true` 的那行是結束。"""
+    for line in _iter_lines(resp):
+        try:
+            obj = json.loads(line)
+        except ValueError as exc:
+            raise TranslationResponseError("stream line is not valid JSON") from exc
+        content, finish = _native_message(obj, redact, "stream line")
+        yield content, finish, finish is not None
+
+
 def _first_choice(obj: object) -> dict[str, Any] | None:
     if not isinstance(obj, dict):
         raise TranslationResponseError("response is not a JSON object")
@@ -676,30 +856,42 @@ def _first_choice(obj: object) -> dict[str, Any] | None:
     return choices[0]
 
 
+def _read_line(resp: http.client.HTTPResponse) -> str | None:
+    """串流的下一行（去掉行尾）；連線結束時 None。"""
+    try:
+        line_bytes = resp.readline(MAX_RESPONSE_BYTES + 1)
+    except TimeoutError as exc:
+        raise TranslationTimeoutError("timed out while streaming the response") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise TranslationConnectionError(
+            f"connection lost while streaming: {type(exc).__name__}"
+        ) from exc
+    if not line_bytes:
+        return None
+    if len(line_bytes) > MAX_RESPONSE_BYTES:
+        raise TranslationResponseError("stream line too long")
+    try:
+        return line_bytes.decode("utf-8").rstrip("\r\n")
+    except UnicodeDecodeError as exc:
+        raise TranslationResponseError("stream is not valid UTF-8") from exc
+
+
+def _iter_lines(resp: http.client.HTTPResponse) -> Iterator[str]:
+    """NDJSON：逐一產出每個非空白行。"""
+    while (line := _read_line(resp)) is not None:
+        if line.strip():
+            yield line
+
+
 def _iter_sse(resp: http.client.HTTPResponse) -> Iterator[str]:
     """依 SSE 規則逐一產出每個事件的 data 內容（多行 data 以換行連接）。"""
     data_lines: list[str] = []
     while True:
-        try:
-            line_bytes = resp.readline(MAX_RESPONSE_BYTES + 1)
-        except TimeoutError as exc:
-            raise TranslationTimeoutError(
-                "timed out while streaming the response"
-            ) from exc
-        except (OSError, http.client.HTTPException) as exc:
-            raise TranslationConnectionError(
-                f"connection lost while streaming: {type(exc).__name__}"
-            ) from exc
-        if not line_bytes:
+        line = _read_line(resp)
+        if line is None:
             if data_lines:
                 yield "\n".join(data_lines)
             return
-        if len(line_bytes) > MAX_RESPONSE_BYTES:
-            raise TranslationResponseError("stream line too long")
-        try:
-            line = line_bytes.decode("utf-8").rstrip("\r\n")
-        except UnicodeDecodeError as exc:
-            raise TranslationResponseError("stream is not valid UTF-8") from exc
         if not line:
             if data_lines:
                 yield "\n".join(data_lines)
