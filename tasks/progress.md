@@ -265,3 +265,64 @@
 - **快速測試入口**：PATH 補 Homebrew keg-only 的 rustup、node@24。
 - 實機驗證：系統聲音、麥克風、引擎端到端（影片翻譯與口譯各 3/3 句）、打包引擎、正式版 app 啟動、Ollama 下載進度、ASR 速度；細節見 `tasks/acceptance-report.md` 的「macOS 實機驗證」。
 - 檢查：Python 2293（略過 3）、ruff、format、版本一致；tsc、vitest 1979、build；cargo fmt、clippy、test 133。尚未 commit。
+
+## 2026-12-11 19:54 — 說話者標籤 v2 接進 app，發布 v0.8.0
+
+**完成**
+- 比較 8 個說話者向量模型（`experiments/speaker_eval/models.py`，EER 與各自掃門檻）：沒有一個達到採用條件，調參組最多 +1 個百分點，保留 CAM++。WeSpeaker 的 ONNX 缺 `feature_normalize_type`，sherpa-onnx 不做 CMN，改用產品的 fbank＋減平均才正常。
+- 檢查點 B2（使用者確認）：只把 v2 的第一次標籤規則接進 app，不做事後修正、不改協定。
+  - `SpeakerTracker` 預設常數改成調參組選出的值（margin 0、可信句長 3 秒），評測加 `v2-first`（`src/kikitori/speakers/tracker.py`、`experiments/speaker_eval/runner.py`）。
+  - `VoiceLabeler` 改用 `SpeakerTracker.assign()`（`src/kikitori/speakers/labeler.py`）；`OnlineSpeakers` 只留給評測當 v1 基準。
+- 報告組結果（乾淨＋BGM 10 dB）：正確率 0.774 → 0.789；三個條件 0.764 → 0.768；標錯 21.4% → 20.1%；沒標 3.2% → 6.5%；短句開人 0.77／場 → 0；自動模式多開人的場景 51% → 39%。規格的「3–6 人 +8 個百分點或 0.90」沒有達到（+1.2）。寫進 `experiments/speaker_eval/README.md`、規格「結果與範圍」、`docs/adr/0010-speaker-labels-first-label-only.md`；13 份 README 的說話者正確率改用新數字。
+- 調查報告 `reports/多人說話者區分改善調查.md` 與 `research_notes/` 筆記 commit 進 repo。
+- 發布 v0.8.0：`sync_version.py bump minor`、`docs/release-notes/v0.8.0.md`（涵蓋 #20–#24）；PR #24 squash 合併為 `35b3528`，Release v0.8.0 建立並標為 Latest；`feat/speaker-labels-v2` 分支已刪（本機與 GitHub）。
+
+**指令與結果**
+- `uv run python -m unittest discover -s tests` → 2523 通過（略過 17）
+- `uv run ruff check` → 通過
+- 真實 CAM++ 走 `load_labeler()`，報告組 426 句 → 與評測 `v2-first` 標籤完全一致
+- `uv run python scripts/sync_version.py check` → 全部 0.8.0
+- PR #24 CI（三平台 python／app／engine bundle／licenses）→ 通過
+- 試建置 `[release-dry-run]`（run 48768610150）→ 三平台 build、assemble 通過，publish 依設計略過
+- main 發布（run 48770493850）→ 全部成功；附件與 v0.7.1 同一組，`latest.json` 版本 0.8.0、7 個平台
+
+**未完成 / 卡住**
+- 尚未實機驗證：app 內說話者標籤（新的人要說 ≥ 1.5 秒才出現、短附和不標）；GX10 冷啟動時遠端連線不斷；`server.cmd`／`server.command` 雙擊啟動。
+- 第一次跑全套測試時（CPU 被快取佔滿）有 3 個 error，重跑都沒重現，沒能確認是哪幾個測試。
+- 評測只有合成場景，沒有真實連動錄音。
+
+**下一步**
+- 實機確認上面三項。
+- 說話者標籤要再進步：錄真實連動當評測，或主播聲音註冊（enrollment），需另寫規格。
+
+## 2026-12-13 18:28 — 修 GB10 記憶體暴增、遠端下載翻譯模型，發布 v0.9.0
+
+**完成**
+- GB10 開字幕後記憶體持續上升：Ollama 依 VRAM 自動給 256k context，`/v1` 不能設定。翻譯改走 Ollama 原生 `/api/chat`，`num_ctx` 固定 8192（`OLLAMA_NUM_CTX`），伺服器回 404/405 時退回 `/v1`（`src/kikitori/translate/client.py`、`src/kikitori/pipeline/factory.py`、`docs/adr/0011-ollama-native-api-fixed-context.md`）。PR #25 合併為 `948be15`。
+- 從用戶端在運算主機下載翻譯模型（規格 `docs/specs/host-translation-download.md`）。PR #26 合併為 `640b317`：
+  - 協定：`HostInfo.translation_catalog`、`host.pull_translation`、三個新 `host.error` 代碼（`src/kikitori/remote/protocol.py`、`manage.py`）。
+  - 運算主機：`remote/capacity.py` 組清單與負荷，`remote/server.py` 處理請求，GUI 引擎（`engine/server.py`、`engine/remote_service.py`）與無介面主機（`remote/host.py`）都能下載。
+  - Tauri：`remote_host_pull_translation`（`app/src-tauri/src/commands.rs`、`protocol.rs`）；順手修掉 `host_download.code` 在 Rust 被丟掉的既有問題。
+  - 介面：模型頁列出未安裝的翻譯模型、下載按鈕與進度條、超出負荷先確認、伺服器不能下載時顯示原因（`app/src/lib/host-models.ts`、`remote.ts`、`api.ts`、`app/src/main/main.ts`、13 種語言）。
+  - 獨立審查找到並修掉：偵測進行中被 `invalidate()` 時舊結果寫回快取（加世代計數）；TS 對缺少 `fit` 的處理與 Python／Rust 不同。
+- 修掉不穩定測試 `KeepWarmTest`（真實時鐘比較微秒級差距，CI 偶發失敗），改成先閒置 50 ms（`tests/test_pipeline_factory.py`）。
+- 發布 v0.9.0：`sync_version.py bump minor`、`docs/release-notes/v0.9.0.md`、13 份 README 版本連結；PR #27 合併為 `6accebf`，Release v0.9.0 為 Latest。
+
+**指令與結果**
+- 本機 Ollama 設成 256k 預設 context 實測 → 記憶體 14.29 GB → 3.36 GB
+- `uv run python -m unittest discover -s tests` → 2573 通過（略過 17）
+- `uv run ruff check` → 通過；`ruff format --check` 列出 4 個既有檔案（docs/learning、packaging），不是這次改的
+- `npm run typecheck`、`npm test`（2021 通過）、`npm run build` → 通過
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（140 通過）→ 通過
+- `KeepWarmTest` 本機連跑 20 次 → 全部通過
+- PR #25 CI → `python (ubuntu-latest)` 一次失敗（`KeepWarmTest` 時序），重跑通過；PR #26、#27 CI → 全部通過
+- main 發布（run 49089772265）→ 全部成功；10 個附件，`latest.json` 版本 0.9.0、7 個平台
+
+**未完成 / 卡住**
+- 尚未實機驗證：GB10 上 `ollama ps` 的 CONTEXT 是 8192、記憶體不再上升；Windows → GB10 下載翻譯模型（進度條、完成後出現在選單、GB10 畫面或終端機的訊息）。
+- 主播聲音過濾評測（`feat/streamer-focus`，未 push）停在檢查點 A，等真實錄音。
+- 本機分支 `fix/ollama-context-length`、`feat/host-translation-download`、`release/v0.9.0` 及 GitHub 上同名分支都還在，沒有刪。
+
+**下一步**
+- 實機確認上面兩項。
+- 使用者提供真實直播錄音後，繼續主播聲音過濾的檢查點 A。
