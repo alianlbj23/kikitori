@@ -104,6 +104,7 @@ HOST_INFO: dict[str, Any] = {
     ],
     "translation_model": "qwen3.5:4b",
     "translation_models": ["qwen3.5:4b", "qwen3.5:9b"],
+    "translation_catalog": None,
 }
 
 
@@ -142,6 +143,7 @@ class FakeManager:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, str], dict[str, str]]] = []
         self.downloads: list[tuple[str, str]] = []
+        self.pulls: list[tuple[str, str]] = []
         self.progress: dict[str, ProgressFn] = {}
         self.fail: Exception | None = None
 
@@ -156,6 +158,12 @@ class FakeManager:
         if self.fail is not None:
             raise self.fail
         self.downloads.append((by, model))
+        self.progress[model] = progress
+
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        if self.fail is not None:
+            raise self.fail
+        self.pulls.append((by, model))
         self.progress[model] = progress
 
 
@@ -1063,6 +1071,118 @@ class HostDownloadTest(ManageCase):
         report(50, 100, "downloading", None)
         report(100, 100, "done", None)
         # B 照常回答下一個請求（轉送迴圈已經結束，沒有卡住）
+        replies, _ = self.manage(rp.client_set_models({"final_model": "base"}, {}))
+        self.assertEqual(replies[0]["type"], "host.updated")
+
+
+class PullTranslationTest(ManageCase):
+    """host-translation-download：A 請這台的 Ollama 下載內建清單裡的翻譯模型。"""
+
+    def test_progress_is_relayed_until_done(self) -> None:
+        with self.connect() as ws:
+            ws.send(rp.client_hello("0.9.0", "manage"))
+            rp.parse_server(ws.recv(timeout=WAIT))
+            # 沒寫標籤的名稱以內建清單的正式名稱下載與回報
+            ws.send(rp.client_pull_translation("hy-mt1.5-7b"))
+            started = rp.parse_server(ws.recv(timeout=WAIT))
+            self.assertEqual(
+                started,
+                {"type": "host.download_started", "model": "hy-mt1.5-7b:latest"},
+            )
+            self.assertEqual(self.manager.pulls, [("A", "hy-mt1.5-7b:latest")])
+            self.assertEqual(self.manager.downloads, [])
+            report = self.manager.progress["hy-mt1.5-7b:latest"]
+            report(10, 100, "downloading", None)
+            while (m := rp.parse_server(ws.recv(timeout=WAIT)))[
+                "downloaded_bytes"
+            ] != 10:
+                self.assertEqual(m["state"], "downloading")
+            report(100, 100, "done", None)
+            while (m := rp.parse_server(ws.recv(timeout=WAIT)))[
+                "state"
+            ] == "downloading":
+                pass
+            self.assertEqual(
+                (m["model"], m["downloaded_bytes"], m["state"]),
+                ("hy-mt1.5-7b:latest", 100, "done"),
+            )
+            with self.assertRaises(ConnectionClosed) as ctx:
+                ws.recv(timeout=WAIT)
+        assert ctx.exception.rcvd is not None
+        self.assertEqual(ctx.exception.rcvd.code, 1000)
+        self.assertFalse(self.gate.held)
+
+    def test_a_failed_pull_carries_its_code(self) -> None:
+        with self.connect() as ws:
+            ws.send(rp.client_hello("0.9.0", "manage"))
+            rp.parse_server(ws.recv(timeout=WAIT))
+            ws.send(rp.client_pull_translation("gemma4:e4b-it-q4_K_M"))
+            rp.parse_server(ws.recv(timeout=WAIT))
+            self.manager.progress["gemma4:e4b-it-q4_K_M"](
+                0, 0, "error", "the download failed", "network"
+            )
+            while (m := rp.parse_server(ws.recv(timeout=WAIT)))[
+                "state"
+            ] == "downloading":
+                pass
+        self.assertEqual((m["state"], m["code"]), ("error", "network"))
+
+    def test_an_installed_model_is_done_at_once(self) -> None:
+        # 已安裝（HOST_INFO 的 translation_models 有 qwen3.5:9b）：不重下，直接回 done
+        replies, code = self.manage(rp.client_pull_translation("qwen3.5:9b"))
+        self.assertEqual(
+            [(r["type"], r.get("state")) for r in replies],
+            [("host.download_started", None), ("host.download_progress", "done")],
+        )
+        self.assertEqual(self.manager.pulls, [])
+        self.assertEqual(code, 1000)
+
+    def test_when_installed_models_are_unknown_it_asks_the_host(self) -> None:
+        # 翻譯伺服器連不上時清單是 null：交給宿主判斷（它會回 translation_server_unreachable）
+        self.capacity.info = dict(HOST_INFO, translation_models=None)
+        self.manager.fail = HostManageError(
+            "translation_server_unreachable", "cannot reach the translation server"
+        )
+        replies, _ = self.manage(rp.client_pull_translation("qwen3.5:9b"))
+        self.assertEqual(
+            [r.get("code") for r in replies], ["translation_server_unreachable"]
+        )
+
+    def test_only_built_in_models_are_pulled(self) -> None:
+        # 配對過的電腦也不能叫這台下載任意模型
+        for name in ("llama3:8b", "hf.co/evil/model:Q4", "qwen3.5:9b-instruct"):
+            with self.subTest(name=name):
+                replies, _ = self.manage(rp.client_pull_translation(name))
+                self.assertEqual([r.get("code") for r in replies], ["unknown_model"])
+        self.assertEqual(self.manager.pulls, [])
+
+    def test_host_errors_are_answered(self) -> None:
+        for code in (
+            "download_in_progress",
+            "translation_server_unreachable",
+            "translation_server_auth_failed",
+            "pull_unsupported",
+        ):
+            with self.subTest(code=code):
+                self.manager.fail = HostManageError(code, "no")
+                replies, _ = self.manage(rp.client_pull_translation("hy-mt1.5-7b"))
+                self.assertEqual([r.get("code") for r in replies], [code])
+        # 宿主的程式錯誤：固定字句，例外原文（可能含路徑）只留在 log
+        self.manager.fail = RuntimeError("C:/Users/secret/ollama broke")
+        with self.assertLogs("kikitori.remote.server", "ERROR"):
+            replies, _ = self.manage(rp.client_pull_translation("hy-mt1.5-7b"))
+        self.assertEqual([r.get("code") for r in replies], ["settings_error"])
+        self.assertNotIn("secret", replies[0]["detail"])
+
+    def test_the_pull_goes_on_after_the_asker_leaves(self) -> None:
+        with self.connect() as ws:
+            ws.send(rp.client_hello("0.9.0", "manage"))
+            rp.parse_server(ws.recv(timeout=WAIT))
+            ws.send(rp.client_pull_translation("hy-mt1.5-7b"))
+            rp.parse_server(ws.recv(timeout=WAIT))
+        report = self.manager.progress["hy-mt1.5-7b:latest"]
+        report(50, 100, "downloading", None)
+        report(100, 100, "done", None)
         replies, _ = self.manage(rp.client_set_models({"final_model": "base"}, {}))
         self.assertEqual(replies[0]["type"], "host.updated")
 

@@ -477,6 +477,7 @@ pub fn run() {
             commands::remote_host_info,
             commands::remote_host_set_models,
             commands::remote_host_download,
+            commands::remote_host_pull_translation,
             commands::remote_server_set,
             commands::remote_identity_reset,
             commands::remote_disconnect,

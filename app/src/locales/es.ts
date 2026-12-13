@@ -1463,5 +1463,10 @@ export const es: Messages = {
   "host.recommendedShort": "recomendado",
   "hostModels.lastInfo": "Última información conocida (no se puede conectar con el host de cómputo, así que los menús están bloqueados)",
   "hostModels.translationOnHost": "Los modelos de traducción se instalan en el host de cómputo: descárgalos en la página Modelos de ese equipo.",
+  "hostModels.catalogHeading": "Modelos de traducción aún no instalados en el host de cómputo",
+  "hostModels.catalogNone": "El host de cómputo ya instaló todos los modelos de traducción incluidos.",
+  "hostModels.pull.unreachable": "El host de cómputo no puede conectarse a su servidor de traducción (Ollama). Inicia Ollama en ese equipo primero.",
+  "hostModels.pull.authFailed": "El servidor de traducción del host de cómputo rechazó la clave de API. Revisa la configuración en ese equipo.",
+  "hostModels.pull.notOllama": "El servidor de traducción del host de cómputo no es Ollama. Instala el modelo tú mismo en ese equipo.",
   "ready.translationPullSize": "El modelo de traducción {models} (unos {size}) se descargará al pulsar Iniciar.",
 };

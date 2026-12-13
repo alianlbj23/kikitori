@@ -16,6 +16,7 @@ const host: HostInfo = {
   models: [],
   translation_model: null,
   translation_models: null,
+  translation_catalog: null,
 };
 
 function input(compute: Partial<ComputeSettings>, over: Partial<ModeBarInput> = {}): ModeBarInput {

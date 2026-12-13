@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { describeStatusError } from "./format";
+import { describeStatusError, regionNames } from "./format";
 import {
   applyHostDownload,
   comboFit,
   comboWarning,
   downloadPercent,
   downloadText,
+  catalogBlockedText,
   hostDownloadRows,
   hostManageErrorText,
   hostSlotOptions,
+  hostTranslationRows,
   needsOverConfirm,
   overConfirmText,
   setModelArgs,
@@ -17,8 +19,8 @@ import {
   tightHint,
   translationOptions,
 } from "./host-models";
-import { setLocale, t } from "./i18n";
-import type { HostDownloadProgress, HostInfo } from "./remote";
+import { joinList, setLocale, t } from "./i18n";
+import type { HostDownloadProgress, HostInfo, TranslationCatalog } from "./remote";
 
 afterEach(() => setLocale("zh-TW"));
 
@@ -50,6 +52,7 @@ function host(over: Partial<HostInfo> = {}): HostInfo {
     ],
     translation_model: "qwen3.5:9b",
     translation_models: ["qwen3.5:4b", "qwen3.5:9b"],
+    translation_catalog: null,
     ...over,
   };
 }
@@ -224,6 +227,7 @@ describe("downloads on the compute host", () => {
     state: "downloading",
     error: null,
     code: null,
+    model_kind: "asr",
     ...over,
   });
 
@@ -259,6 +263,100 @@ describe("downloads on the compute host", () => {
   });
 });
 
+describe("translation models the compute host can download (host-translation-download)", () => {
+  const SAKURA = "hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS";
+  const catalog = (over: Partial<TranslationCatalog> = {}): TranslationCatalog => ({
+    pull: "ok",
+    models: [
+      {
+        name: "qwen3.5:9b",
+        label: "Qwen3.5 9B",
+        approx_gb: 6.6,
+        license: "Apache-2.0",
+        commercial_use: true,
+        excluded_regions: [],
+        recommended_for: ["final"],
+        fit: "ok",
+      },
+      {
+        name: SAKURA,
+        label: "Sakura-GalTransl 7B v3",
+        approx_gb: 4.3,
+        license: "CC BY-NC-SA 4.0",
+        commercial_use: false,
+        excluded_regions: [],
+        recommended_for: [],
+        fit: "over",
+      },
+      {
+        name: "hy-mt1.5-7b:latest",
+        label: "hy-mt1.5-7b:latest",
+        approx_gb: null,
+        license: "Tencent HY Community License",
+        commercial_use: true,
+        excluded_regions: ["EU", "UK", "KR"],
+        recommended_for: ["fast", "final"],
+        fit: null,
+      },
+    ],
+    ...over,
+  });
+  const pulling = (over: Partial<HostDownloadProgress> = {}): HostDownloadProgress => ({
+    model: SAKURA,
+    downloaded_bytes: 30,
+    total_bytes: 100,
+    state: "downloading",
+    error: null,
+    code: null,
+    model_kind: "translation",
+    ...over,
+  });
+
+  it("lists each model with its size, recommendation, license notes and load", () => {
+    const rows = hostTranslationRows(host({ translation_catalog: catalog() }), new Map())!;
+    expect(rows.map((r) => [r.name, r.label, r.showName, r.size, r.recommended, r.notes, r.license, r.heavy])).toEqual([
+      ["qwen3.5:9b", "Qwen3.5 9B", true, "約 6.6 GB", "建議：完整", [], "授權 Apache-2.0", false],
+      [SAKURA, "Sakura-GalTransl 7B v3", true, "約 4.3 GB", null, ["不可商用"], "授權 CC BY-NC-SA 4.0", true],
+      [
+        "hy-mt1.5-7b:latest",
+        "hy-mt1.5-7b:latest",
+        false,
+        null,
+        t("common.recommendedFor", { roles: joinList([t("role.fast"), t("role.final")]) }),
+        [t("tr.regionExcluded", { regions: regionNames(["EU", "UK", "KR"]) })],
+        "授權 Tencent HY Community License",
+        false,
+      ],
+    ]);
+    // Only the memory label: the compute host has not measured a translation model's speed.
+    expect(rows.map((r) => r.tags.map((x) => x.text))).toEqual([["記憶體夠"], ["記憶體不夠"], []]);
+  });
+
+  it("shows the pull in flight on its row", () => {
+    const rows = hostTranslationRows(host({ translation_catalog: catalog() }), new Map([[SAKURA, pulling()]]))!;
+    expect(rows.map((r) => r.progress?.downloaded_bytes ?? null)).toEqual([null, 30, null]);
+    expect(downloadText(rows[1]!.progress!)).toBe("運算主機下載中 30%");
+  });
+
+  it("is null for a compute host too old to download translation models", () => {
+    expect(hostTranslationRows(host(), new Map())).toBeNull();
+    expect(catalogBlockedText(host())).toBeNull();
+  });
+
+  it("says why the buttons are off when the translation server cannot download", () => {
+    expect(catalogBlockedText(host({ translation_catalog: catalog() }))).toBeNull();
+    expect(catalogBlockedText(host({ translation_catalog: catalog({ pull: "unreachable" }) }))).toBe(
+      "運算主機連不上它的翻譯伺服器（Ollama），請先在那台啟動 Ollama。",
+    );
+    expect(catalogBlockedText(host({ translation_catalog: catalog({ pull: "auth_failed" }) }))).toBe(
+      t("hostModels.pull.authFailed"),
+    );
+    expect(catalogBlockedText(host({ translation_catalog: catalog({ pull: "not_ollama" }) }))).toBe(
+      t("hostModels.pull.notOllama"),
+    );
+  });
+});
+
 describe("errors from the compute host", () => {
   it("explains the management codes and the connection codes in plain words", () => {
     expect(hostManageErrorText("remote_model_not_downloaded", "x")).toBe(t("hostModels.error.notDownloaded"));
@@ -266,6 +364,10 @@ describe("errors from the compute host", () => {
     expect(hostManageErrorText("remote_download_in_progress", "x")).toBe(t("hostModels.error.downloadInProgress"));
     expect(hostManageErrorText("remote_unknown_model", "x")).toBe(t("hostModels.error.unknownModel"));
     expect(hostManageErrorText("remote_error", "x")).toBe(t("hostModels.error.other"));
+    // host-translation-download: the same words as the disabled buttons.
+    expect(hostManageErrorText("remote_translation_server_unreachable", "x")).toBe(t("hostModels.pull.unreachable"));
+    expect(hostManageErrorText("remote_translation_server_auth_failed", "x")).toBe(t("hostModels.pull.authFailed"));
+    expect(hostManageErrorText("remote_pull_unsupported", "x")).toBe(t("hostModels.pull.notOllama"));
     expect(hostManageErrorText("remote_unreachable", "x")).toBe(describeStatusError("remote_unreachable", null));
     expect(hostManageErrorText("internal_error", "fallback")).toBe("fallback");
     expect(hostManageErrorText(null, "fallback")).toBe("fallback");

@@ -18,8 +18,8 @@
 - **先握手、後佔 GPU**（docs/specs/compute-capacity.md「三」）：`hello {intent: probe}` 只回
   `welcome`（含這台的能力 `host`，見 `remote.capacity`）就關閉，不佔 GPU、忙碌時也回答。
 - **A 管理這台的模型**（compute-capacity「七」）：`hello {intent: manage}` 之後只處理一則
-  `host.set_models`／`host.download` 就關閉，同樣不佔 GPU。這裡只檢查 registry、已下載、
-  翻譯模型已安裝（不看 `fit`：超出負荷由 A 的介面警告，使用者執意要選仍然可以），實際寫設定
+  `host.set_models`／`host.download`／`host.pull_translation` 就關閉，同樣不佔 GPU。這裡只檢查
+  registry、已下載、翻譯模型已安裝、要下載的翻譯模型在內建清單（docs/specs/host-translation-download.md）（不看 `fit`：超出負荷由 A 的介面警告，使用者執意要選仍然可以），實際寫設定
   與下載交給宿主（`remote.manage.HostManager`）；下載是這台自己的，A 斷線不中斷。
 - 每場用的一律是這台設定裡的模型；`session_models()` 記下實際載入的（場中被 A 改了設定
   也一樣），`peers()`／`current_load()` 給這台的畫面顯示「正在替哪些電腦處理」與整台的負荷
@@ -70,13 +70,14 @@ from kikitori.remote.manage import (
     SETTINGS_SAVE_DETAIL,
     HostManageError,
     HostManager,
+    ProgressFn,
     ProgressRelay,
 )
 from kikitori.remote.network import is_allowed_source
 from kikitori.remote.pairing import TrustStore
 from kikitori.remote.sockets import SafeServerConnection
 from kikitori.remote.source import PushSource, PushSourceOverflow
-from kikitori.translate.presets import normalize_model_name
+from kikitori.translate.presets import PRESETS, normalize_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -878,6 +879,9 @@ class RemoteServer:
                 request.model,
                 with_codes=rp.understands_download_codes(hello.app_version),
             )
+        elif isinstance(request, rp.HostPullTranslation):
+            # 只有新版 A 會送這則（它認得下載錯誤代碼）
+            self._pull_translation(link, by, request.model)
         else:
             logger.warning(
                 "remote client sent %s on a manage connection", type(request).__name__
@@ -1016,9 +1020,54 @@ class RemoteServer:
                 )
             )
             return
+        self._start_and_relay(
+            link, by, model, self._manager.start_download, with_codes=with_codes
+        )
+
+    def _pull_translation(self, link: Link, by: str, model: str) -> None:
+        """請宿主的翻譯伺服器下載內建清單裡的 `model`，把進度轉給 A 直到結束。
+
+        只接受內建清單（`PRESETS`）：配對過的電腦也不能叫這台下載任意模型。快取顯示已安裝時
+        直接回 done（不重下）；快取不知道（連不上翻譯伺服器）時交給宿主，由它回報伺服器的問題。
+        """
+        name = normalize_model_name(model)
+        if name not in PRESETS:
+            link.send(
+                rp.host_error(
+                    "unknown_model",
+                    f"this computer does not offer the translation model {model}",
+                )
+            )
+            return
+        if self._manager is None:
+            link.send(
+                rp.host_error(
+                    "settings_error", "this computer cannot download models remotely"
+                )
+            )
+            return
+        if self._missing_translation_models([name], detect=False) == []:
+            logger.info("%s asked for %s, which is already installed", by, name)
+            link.send(rp.host_download_started(name))
+            link.send(rp.host_download_progress(name, 0, 0, "done", None))
+            return
+        self._start_and_relay(
+            link, by, name, self._manager.start_translation_pull, with_codes=True
+        )
+
+    def _start_and_relay(
+        self,
+        link: Link,
+        by: str,
+        model: str,
+        start: Callable[[str, str, ProgressFn], None],
+        *,
+        with_codes: bool,
+    ) -> None:
+        """請宿主開始下載（`start`），回 `host.download_started` 後轉送進度直到結束。"""
         relay = ProgressRelay()
         try:
-            self._manager.start_download(by, model, relay.update)
+            start(by, model, relay.update)
         except HostManageError as exc:
             logger.warning("cannot download %s for %s: %s", model, by, exc.detail)
             link.send(rp.host_error(exc.code, exc.detail))

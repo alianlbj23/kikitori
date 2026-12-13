@@ -1410,5 +1410,10 @@ export const en: Messages = {
   "host.recommendedShort": "recommended",
   "hostModels.lastInfo": "Last known information (the compute host can't be reached, so the menus are locked)",
   "hostModels.translationOnHost": "Translation models are installed on the compute host: download them on that computer's Models page.",
+  "hostModels.catalogHeading": "Translation models not yet installed on the compute host",
+  "hostModels.catalogNone": "The compute host has installed every built-in translation model.",
+  "hostModels.pull.unreachable": "The compute host can't reach its translation server (Ollama). Start Ollama on that computer first.",
+  "hostModels.pull.authFailed": "The compute host's translation server rejected its API key. Check the settings on that computer.",
+  "hostModels.pull.notOllama": "The compute host's translation server isn't Ollama. Install the model on that computer yourself.",
   "ready.translationPullSize": "Translation model {models} (about {size}) is downloaded when you press Start.",
 };

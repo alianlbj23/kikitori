@@ -22,6 +22,8 @@ from kikitori.hardware import (
 from kikitori.hardware.speed import SpeedRecord
 from kikitori.hardware.types import LanguageSelection
 from kikitori.remote import capacity as c
+from kikitori.remote.manage import translation_pull_problem
+from kikitori.translate.presets import PRESETS
 
 MIB = 1024 * 1024
 
@@ -441,6 +443,192 @@ class TranslationModelsTest(unittest.TestCase):
         self.assertEqual(odd_final["current"]["final"], Settings().asr.final_model)
 
 
+class TranslationCatalogTest(unittest.TestCase):
+    """host-translation-download：B 還沒安裝的內建翻譯模型（A 可以請 B 下載）。"""
+
+    LOCAL = "http://127.0.0.1:11434/v1"
+
+    def info(
+        self,
+        installed: tuple[str, ...] | None = ("qwen3.5:4b",),
+        *,
+        vram_mb: int = 11264,
+    ) -> HardwareInfo:
+        return dataclasses.replace(
+            hardware(vram_mb=vram_mb),
+            translation_server=TranslationServerInfo(
+                self.LOCAL, True, installed is not None, installed
+            ),
+        )
+
+    def settings(self, base_url: str = LOCAL) -> Settings:
+        return Settings().merged(
+            {
+                "asr": {
+                    "fast_model": "large-v3-turbo",
+                    "final_model": "large-v3",
+                    "device": "cuda",
+                    "fast_compute_type": "int8_float16",
+                    "final_compute_type": "int8_float16",
+                },
+                "translation": {"base_url": base_url},
+            }
+        )
+
+    def catalog(self, pull: Any = "ok", **kwargs: Any) -> dict[str, Any]:
+        info = kwargs.pop("info", self.info())
+        s = kwargs.pop("settings", self.settings())
+        host = c.build_host_info(s, info, MODELS, pull=pull)
+        return host["translation_catalog"]
+
+    def test_absent_without_a_pull_check_or_a_detection(self) -> None:
+        # 舊的呼叫端（沒有檢查能不能下載）與偵測失敗：A 維持「請到運算主機安裝」的提示
+        self.assertIsNone(
+            c.build_host_info(self.settings(), self.info(), MODELS)[
+                "translation_catalog"
+            ]
+        )
+        self.assertIsNone(
+            c.build_host_info(self.settings(), None, MODELS, pull="ok")[
+                "translation_catalog"
+            ]
+        )
+
+    def test_lists_the_builtin_models_not_installed_yet(self) -> None:
+        catalog = self.catalog(info=self.info(("qwen3.5:4b", "hy-mt1.5-1.8b")))
+        self.assertEqual(catalog["pull"], "ok")
+        names = [m["name"] for m in catalog["models"]]
+        # 內建清單的順序；已安裝的不列（沒有 tag 的名稱視同 :latest）
+        expected = [
+            name
+            for name in PRESETS
+            if name not in ("qwen3.5:4b", "hy-mt1.5-1.8b:latest")
+        ]
+        self.assertEqual(names, expected)
+
+    def test_each_entry_describes_the_model(self) -> None:
+        catalog = self.catalog()
+        by_name = {m["name"]: m for m in catalog["models"]}
+        qwen = by_name["qwen3.5:9b"]
+        self.assertEqual(
+            {
+                k: qwen[k]
+                for k in (
+                    "label",
+                    "approx_gb",
+                    "license",
+                    "commercial_use",
+                    "excluded_regions",
+                )
+            },
+            {
+                "label": "Qwen3.5 9B",
+                "approx_gb": 6.6,
+                "license": "Apache-2.0",
+                "commercial_use": True,
+                "excluded_regions": [],
+            },
+        )
+        sakura = by_name["hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS"]
+        self.assertFalse(sakura["commercial_use"])
+        self.assertEqual(
+            by_name["hy-mt1.5-7b:latest"]["excluded_regions"], ["EU", "UK", "KR"]
+        )
+        for model in catalog["models"]:
+            self.assertEqual(
+                set(model),
+                {
+                    "name",
+                    "label",
+                    "approx_gb",
+                    "license",
+                    "commercial_use",
+                    "excluded_regions",
+                    "recommended_for",
+                    "fit",
+                },
+            )
+
+    def test_recommended_roles_follow_the_hardware_recommendation(self) -> None:
+        info = self.info(installed=())
+        s = self.settings()
+        rec = recommend(
+            info,
+            languages=LanguageSelection(
+                mode=s.mode,
+                source_language=s.source_language,
+                target_language=s.target_language,
+                partner_language=s.partner_language,
+            ),
+        )
+        catalog = self.catalog(info=info, settings=s)
+        roles = {m["name"]: m["recommended_for"] for m in catalog["models"]}
+        for role, model in (
+            ("fast", rec.translation_fast),
+            ("final", rec.translation_final),
+        ):
+            assert model is not None
+            self.assertIn(role, roles[model])
+        self.assertTrue(any(r == [] for r in roles.values()))
+
+    def test_everything_is_listed_when_the_installed_models_are_unknown(self) -> None:
+        catalog = self.catalog(pull="unreachable", info=self.info(installed=None))
+        self.assertEqual(catalog["pull"], "unreachable")
+        self.assertEqual([m["name"] for m in catalog["models"]], list(PRESETS))
+
+    def test_fit_counts_the_model_next_to_the_speech_models(self) -> None:
+        # 8 GB 卡：large-v3＋turbo 約 3.4 GB；qwen3.5:9b 的 6.6 GB 放上去就超出，1.8B 放得下。
+        # 不扣 B 目前的翻譯模型：下載的這個就是要拿來取代它的。
+        catalog = self.catalog(info=self.info(installed=(), vram_mb=8192))
+        fit = {m["name"]: m["fit"] for m in catalog["models"]}
+        self.assertEqual(fit["qwen3.5:9b"], "over")
+        self.assertIn(fit["hy-mt1.5-1.8b:latest"], ("ok", "tight"))
+        big = self.catalog(info=self.info(installed=(), vram_mb=128 * 1024))
+        self.assertTrue(all(m["fit"] == "ok" for m in big["models"]))
+
+    def test_fit_is_unknown_when_the_translation_server_is_elsewhere(self) -> None:
+        catalog = self.catalog(settings=self.settings(REMOTE_TRANSLATION))
+        self.assertTrue(all(m["fit"] is None for m in catalog["models"]))
+
+    def test_every_pull_state_passes_through(self) -> None:
+        for state in c.PULL_STATES:
+            with self.subTest(state=state):
+                self.assertEqual(self.catalog(pull=state)["pull"], state)
+
+
+@dataclasses.dataclass(frozen=True)
+class ServerState:
+    """`engine.services.TranslationServerState` 的必要欄位（capacity 不匯入 engine）。"""
+
+    reachable: bool = True
+    is_ollama: bool = True
+    auth_failed: bool = False
+
+
+class PullStateOfTest(unittest.TestCase):
+    """B 的翻譯伺服器能不能替使用者下載：與真的要求下載時的檢查（`translation_pull_problem`）一致。"""
+
+    def test_states(self) -> None:
+        for state, pull, code in (
+            (ServerState(), "ok", None),
+            (
+                ServerState(reachable=False, is_ollama=False),
+                "unreachable",
+                "translation_server_unreachable",
+            ),
+            (
+                ServerState(is_ollama=False, auth_failed=True),
+                "auth_failed",
+                "translation_server_auth_failed",
+            ),
+            (ServerState(is_ollama=False), "not_ollama", "pull_unsupported"),
+        ):
+            with self.subTest(pull=pull):
+                self.assertEqual(c.pull_state_of(state), pull)
+                problem = translation_pull_problem(state)
+                self.assertEqual(None if problem is None else problem.code, code)
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 100.0
@@ -549,6 +737,24 @@ class HostCapacityTest(unittest.TestCase):
         self.assertIsNone(info["gpu"])
         self.assertIsNone(info["recommended"])
 
+    def test_a_detection_overtaken_by_invalidate_is_not_cached(self) -> None:
+        # 偵測期間有模型下載完（invalidate）：這次偵測的結果可能還沒看到新模型，
+        # 照樣回答這次的請求，但不能留在快取 30 秒蓋掉失效
+        def detect(s: Settings) -> HardwareInfo:
+            self.detections += 1
+            if self.detections == 1:
+                self.capacity.invalidate()
+            return hardware(vram_mb=11264)
+
+        self.capacity = c.HostCapacity(
+            Settings, detect=detect, downloaded=lambda: self.downloaded, clock=self.clock
+        )
+        self.capacity.host_info()
+        self.capacity.host_info()
+        self.assertEqual(self.detections, 2)
+        self.capacity.host_info()
+        self.assertEqual(self.detections, 2)
+
     def test_downloaded_models_is_always_fresh(self) -> None:
         self.assertEqual(self.capacity.downloaded_models(), {"base", "small"})
         self.downloaded = {"base"}
@@ -567,6 +773,60 @@ class HostCapacityTest(unittest.TestCase):
         with self.assertLogs("kikitori.remote.capacity", "ERROR"):
             info = capacity.host_info()
         self.assertFalse(any(m["downloaded"] for m in info["models"]))
+
+
+class HostCapacityPullTest(unittest.TestCase):
+    """能不能下載（連翻譯伺服器，數秒）跟著硬體偵測一起快取、一起丟掉。"""
+
+    def setUp(self) -> None:
+        self.clock = FakeClock()
+        self.pulls = 0
+        self.result: Any = "ok"
+
+        def pull(s: Settings, info: HardwareInfo) -> str:
+            self.pulls += 1
+            if isinstance(self.result, BaseException):
+                raise self.result
+            return self.result
+
+        self.capacity = c.HostCapacity(
+            Settings,
+            detect=lambda s: hardware(vram_mb=11264),
+            downloaded=lambda: set(),
+            clock=self.clock,
+            pull=pull,
+        )
+
+    def test_cached_with_the_detection(self) -> None:
+        self.assertEqual(self.capacity.host_info()["translation_catalog"]["pull"], "ok")
+        self.result = "not_ollama"
+        self.clock.now += 10
+        self.assertEqual(self.capacity.host_info()["translation_catalog"]["pull"], "ok")
+        self.assertEqual(
+            self.capacity.host_info(detect=False)["translation_catalog"]["pull"], "ok"
+        )
+        self.assertEqual(self.pulls, 1)
+        self.capacity.invalidate()
+        self.assertEqual(
+            self.capacity.host_info()["translation_catalog"]["pull"], "not_ollama"
+        )
+        self.assertEqual(self.pulls, 2)
+
+    def test_no_catalog_before_any_detection_when_not_detecting(self) -> None:
+        self.assertIsNone(self.capacity.host_info(detect=False)["translation_catalog"])
+        self.assertEqual(self.pulls, 0)
+
+    def test_a_failing_check_reads_as_unreachable(self) -> None:
+        self.result = RuntimeError("bug")
+        with self.assertLogs("kikitori.remote.capacity", "ERROR"):
+            info = self.capacity.host_info()
+        self.assertEqual(info["translation_catalog"]["pull"], "unreachable")
+
+    def test_without_a_check_there_is_no_catalog(self) -> None:
+        capacity = c.HostCapacity(
+            Settings, detect=lambda s: hardware(vram_mb=11264), downloaded=lambda: set()
+        )
+        self.assertIsNone(capacity.host_info()["translation_catalog"])
 
 
 if __name__ == "__main__":

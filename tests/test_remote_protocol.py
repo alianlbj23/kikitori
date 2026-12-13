@@ -9,6 +9,15 @@ import numpy as np
 
 from kikitori.config import Settings
 from kikitori.engine.download_errors import DOWNLOAD_ERROR_CODES
+from kikitori.hardware import (
+    CpuInfo,
+    CublasInfo,
+    GpuInfo,
+    HardwareInfo,
+    MemoryInfo,
+    TranslationServerInfo,
+)
+from kikitori.remote import capacity
 from kikitori.remote import protocol as rp
 
 
@@ -236,6 +245,51 @@ class ManageMessageTest(unittest.TestCase):
         for fields in ({}, {"model": "../x"}, {"model": 1}, {"model": "a", "url": "x"}):
             with self.subTest(fields=fields), self.assertRaises(rp.ProtocolViolation):
                 rp.parse_client(msg(type="host.download", **fields))
+
+    def test_pull_translation_request(self) -> None:
+        # host-translation-download：A 請 B 的 Ollama 下載翻譯模型（是否在內建清單由 B 判斷）
+        for name in ("qwen3.5:9b", "hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS"):
+            with self.subTest(name=name):
+                m = rp.parse_client(rp.client_pull_translation(name))
+                assert isinstance(m, rp.HostPullTranslation)
+                self.assertEqual(m.model, name)
+        for fields in (
+            {},
+            {"model": ""},
+            {"model": "qwen..x"},
+            {"model": " qwen"},
+            {"model": "qwen 9b"},
+            {"model": "q" * 201},
+            {"model": 1},
+            {"model": "qwen3.5:9b", "url": "http://169.254.169.254/"},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(rp.ProtocolViolation):
+                rp.parse_client(msg(type="host.pull_translation", **fields))
+
+    def test_download_replies_carry_translation_model_names(self) -> None:
+        # 翻譯模型的下載沿用 host.download_started／progress：model 可以是 Ollama 名稱
+        name = "hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS"
+        self.assertEqual(rp.parse_server(rp.host_download_started(name))["model"], name)
+        progress = rp.parse_server(
+            rp.host_download_progress(name, 5, 10, "downloading", None)
+        )
+        self.assertEqual((progress["model"], progress["state"]), (name, "downloading"))
+        # 兩種規則都不收的值（`qwen..x` 這類符合辨識模型 id，照收）
+        for bad in ("qwen 9b", "a/../b", "/x", ""):
+            with self.subTest(bad=bad), self.assertRaises(rp.ProtocolViolation):
+                rp.parse_server(msg(type="host.download_started", model=bad))
+
+    def test_translation_server_errors_are_host_error_codes(self) -> None:
+        for code in (
+            "translation_server_unreachable",
+            "translation_server_auth_failed",
+            "pull_unsupported",
+        ):
+            with self.subTest(code=code):
+                self.assertIn(code, rp.HOST_ERROR_CODES)
+                self.assertEqual(
+                    rp.parse_server(rp.host_error(code, "x"))["code"], code
+                )
 
     def test_replies_round_trip(self) -> None:
         updated = rp.parse_server(rp.host_updated(HOST))
@@ -492,7 +546,34 @@ HOST: dict[str, Any] = {
     ],
     "translation_model": "qwen3.5:9b",
     "translation_models": ["qwen3.5:4b", "qwen3.5:9b", "hf.co/x/y:Q4_K_M"],
+    "translation_catalog": {
+        "pull": "ok",
+        "models": [
+            {
+                "name": "qwen3.5:9b",
+                "label": "Qwen3.5 9B",
+                "approx_gb": 6.6,
+                "license": "Apache-2.0",
+                "commercial_use": True,
+                "excluded_regions": [],
+                "recommended_for": ["final"],
+                "fit": "ok",
+            },
+            {
+                "name": "hy-mt1.5-7b:latest",
+                "label": "Hy-MT1.5 7B",
+                "approx_gb": None,
+                "license": "Tencent HY Community License",
+                "commercial_use": True,
+                "excluded_regions": ["EU", "UK", "KR"],
+                "recommended_for": [],
+                "fit": None,
+            },
+        ],
+    },
 }
+
+CATALOG_ENTRY: dict[str, Any] = HOST["translation_catalog"]["models"][0]
 
 
 def with_host(**changes: Any) -> dict[str, Any]:
@@ -519,10 +600,12 @@ class HostInfoTest(unittest.TestCase):
         # compute-capacity 七之前的 B：沒有翻譯模型的欄位，補成 null
         old = copy.deepcopy(HOST)
         del old["translation_models"]
+        del old["translation_catalog"]
         del old["current"]["translation"]
         parsed = self.parse(old)
         assert isinstance(parsed, dict)
         self.assertIsNone(parsed["translation_models"])
+        self.assertIsNone(parsed["translation_catalog"])
         self.assertIsNone(parsed["current"]["translation"])
         # 翻譯伺服器連不上：清單是 null
         unreachable = with_host(translation_models=None)
@@ -646,6 +729,129 @@ class HostInfoTest(unittest.TestCase):
             parsed = self.parse(with_host(translation_models=listed))
         assert isinstance(parsed, dict)
         self.assertEqual(parsed["translation_models"], ["qwen3.5:4b", "ok:1"])
+
+    def test_every_pull_state_round_trips(self) -> None:
+        self.assertEqual(rp.TRANSLATION_PULL_STATES, capacity.PULL_STATES)
+        for pull in rp.TRANSLATION_PULL_STATES:
+            with self.subTest(pull=pull):
+                catalog = {"pull": pull, "models": []}
+                parsed = self.parse(with_host(translation_catalog=catalog))
+                assert isinstance(parsed, dict)
+                self.assertEqual(parsed["translation_catalog"], catalog)
+
+    def test_a_bad_catalog_is_dropped_alone(self) -> None:
+        # 下載清單只是翻譯的附加功能：整體不合格時只丟這一欄，辨識的部分照常顯示
+        models = HOST["translation_catalog"]["models"]
+        for catalog in (
+            "qwen3.5:9b",
+            {"pull": "maybe", "models": models},
+            {"pull": None, "models": models},
+            {"models": models},
+            {"pull": "ok", "models": "qwen3.5:9b"},
+            {"pull": "ok"},
+            {
+                "pull": "ok",
+                "models": [CATALOG_ENTRY] * (rp.MAX_HOST_TRANSLATION_MODELS + 1),
+            },
+        ):
+            with (
+                self.subTest(catalog=str(catalog)[:60]),
+                self.assertLogs("kikitori.remote.protocol", "WARNING"),
+            ):
+                parsed = self.parse(with_host(translation_catalog=catalog))
+                assert isinstance(parsed, dict)
+                self.assertIsNone(parsed["translation_catalog"])
+                self.assertEqual(parsed["models"], HOST["models"])
+                self.assertEqual(
+                    parsed["translation_models"], HOST["translation_models"]
+                )
+
+    def test_odd_catalog_entries_are_skipped(self) -> None:
+        for change in (
+            {"name": "qwen 9b"},
+            {"name": "qwen..x"},
+            {"name": None},
+            {"label": ""},
+            {"label": "x" * 65},
+            {"label": "Qwen" + chr(0x202E)},
+            {"label": 5},
+            {"approx_gb": -1},
+            {"approx_gb": 1025},
+            {"approx_gb": True},
+            {"approx_gb": "6.6"},
+            {"approx_gb": float("nan")},
+            {"license": ""},
+            {"license": "x" * 65},
+            {"license": "MIT\n"},
+            {"commercial_use": "yes"},
+            {"commercial_use": None},
+            {"excluded_regions": "EU"},
+            {"excluded_regions": ["EU", "<b>"]},
+            {"excluded_regions": ["EU"] * 9},
+            {"recommended_for": ["fast", "slow"]},
+            {"recommended_for": ["fast", "fast"]},
+            {"recommended_for": "fast"},
+            {"fit": "great"},
+        ):
+            with self.subTest(change=change):
+                bad = {**CATALOG_ENTRY, **change}
+                second = HOST["translation_catalog"]["models"][1]
+                catalog = {"pull": "ok", "models": [bad, second]}
+                with self.assertLogs("kikitori.remote.protocol", "WARNING"):
+                    parsed = self.parse(with_host(translation_catalog=catalog))
+                assert isinstance(parsed, dict)
+                self.assertEqual(
+                    parsed["translation_catalog"], {"pull": "ok", "models": [second]}
+                )
+        for entry in ("qwen3.5:9b", None, []):
+            with (
+                self.subTest(entry=entry),
+                self.assertLogs("kikitori.remote.protocol", "WARNING"),
+            ):
+                catalog = {"pull": "ok", "models": [entry, CATALOG_ENTRY]}
+                parsed = self.parse(with_host(translation_catalog=catalog))
+                assert isinstance(parsed, dict)
+                self.assertEqual(
+                    parsed["translation_catalog"]["models"], [CATALOG_ENTRY]
+                )
+        # 同一個名稱出現兩次：只留第一筆（A 的列表以名稱當鍵）
+        twice = {"pull": "ok", "models": [CATALOG_ENTRY, CATALOG_ENTRY]}
+        with self.assertLogs("kikitori.remote.protocol", "WARNING"):
+            parsed = self.parse(with_host(translation_catalog=twice))
+        assert isinstance(parsed, dict)
+        self.assertEqual(parsed["translation_catalog"]["models"], [CATALOG_ENTRY])
+
+    def test_unknown_catalog_fields_are_dropped(self) -> None:
+        entry = {**CATALOG_ENTRY, "url": "http://evil/"}
+        parsed = self.parse(
+            with_host(translation_catalog={"pull": "ok", "models": [entry], "x": 1})
+        )
+        assert isinstance(parsed, dict)
+        self.assertEqual(
+            parsed["translation_catalog"], {"pull": "ok", "models": [CATALOG_ENTRY]}
+        )
+
+    def test_what_the_host_builds_parses(self) -> None:
+        # B 的 capacity 組出來的 HostInfo，A 原樣收得下（兩邊的上限與格式一致）
+        gib = 1024**3
+        info = HardwareInfo(
+            os="linux",
+            os_version="Ubuntu 24.04",
+            machine="aarch64",
+            cpu=CpuInfo("Fake CPU", 20, 20, "aarch64"),
+            memory=MemoryInfo(128 * gib, 100 * gib),
+            gpus=(GpuInfo(0, "NVIDIA GB10", 131072, 500, "580.95", "12.1"),),
+            apple_silicon=False,
+            cublas=CublasInfo(True, True, ("/usr/local/cuda",)),
+            translation_server=TranslationServerInfo(
+                "http://127.0.0.1:11434/v1", True, True, ("qwen3.5:4b",)
+            ),
+        )
+        built = capacity.build_host_info(Settings(), info, ["large-v3"], pull="ok")
+        parsed = rp.parse_host_info(json.loads(json.dumps(built)))
+        assert isinstance(parsed, dict)
+        self.assertEqual(parsed["translation_catalog"], built["translation_catalog"])
+        self.assertEqual(len(built["translation_catalog"]["models"]), 6)
 
     def test_unknown_fields_are_dropped(self) -> None:
         extra = with_host(script="<img onerror=x>")

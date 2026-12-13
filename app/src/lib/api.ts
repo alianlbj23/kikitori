@@ -416,6 +416,11 @@ export const api = {
     const result = (await invoke("remote_host_download", { model })) as Record<string, unknown> | null;
     return result?.started === true;
   },
+  /** `remote_host_pull_translation`: the compute host downloads a built-in translation model into its Ollama. */
+  async remoteHostPullTranslation(model: string): Promise<boolean> {
+    const result = (await invoke("remote_host_pull_translation", { model })) as Record<string, unknown> | null;
+    return result?.started === true;
+  },
   /** Removes a paired computer (`peer`) or compute host (`server`). */
   async remoteUnpair(spki: string, role: UnpairRole): Promise<RemoteStatus> {
     return parseRemoteStatus(await invoke("remote_unpair", { spki, role }));

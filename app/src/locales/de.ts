@@ -1450,5 +1450,10 @@ export const de: Messages = {
   "host.recommendedShort": "empfohlen",
   "hostModels.lastInfo": "Zuletzt bekannte Informationen (Rechenhost nicht erreichbar, Menüs gesperrt)",
   "hostModels.translationOnHost": "Übersetzungsmodelle werden auf dem Rechenhost installiert: Laden Sie sie auf der Seite „Modelle“ jenes Computers herunter.",
+  "hostModels.catalogHeading": "Noch nicht auf dem Rechenhost installierte Übersetzungsmodelle",
+  "hostModels.catalogNone": "Der Rechenhost hat alle mitgelieferten Übersetzungsmodelle installiert.",
+  "hostModels.pull.unreachable": "Der Rechenhost erreicht seinen Übersetzungsserver (Ollama) nicht. Starten Sie zuerst Ollama auf jenem Computer.",
+  "hostModels.pull.authFailed": "Der Übersetzungsserver des Rechenhosts hat den API-Schlüssel abgelehnt. Prüfen Sie die Einstellungen auf jenem Computer.",
+  "hostModels.pull.notOllama": "Der Übersetzungsserver des Rechenhosts ist nicht Ollama. Installieren Sie das Modell selbst auf jenem Computer.",
   "ready.translationPullSize": "Das Übersetzungsmodell {models} (etwa {size}) wird beim Drücken von „Starten“ heruntergeladen.",
 };

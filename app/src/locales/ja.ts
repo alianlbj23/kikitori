@@ -1381,5 +1381,10 @@ export const ja: Messages = {
   "host.recommendedShort": "推奨",
   "hostModels.lastInfo": "前回の情報（処理ホストに接続できないため、メニューは変更できません）",
   "hostModels.translationOnHost": "翻訳モデルは処理ホストにインストールします。そのパソコンの「モデル」ページでダウンロードしてください。",
+  "hostModels.catalogHeading": "処理ホストにまだインストールされていない翻訳モデル",
+  "hostModels.catalogNone": "処理ホストには組み込みの翻訳モデルがすべてインストール済みです。",
+  "hostModels.pull.unreachable": "処理ホストが自分の翻訳サーバー（Ollama）に接続できません。先にそのパソコンで Ollama を起動してください。",
+  "hostModels.pull.authFailed": "処理ホストの翻訳サーバーが API キーを拒否しました。そのパソコンで設定を確認してください。",
+  "hostModels.pull.notOllama": "処理ホストの翻訳サーバーは Ollama ではありません。そのパソコンでモデルを自分でインストールしてください。",
   "ready.translationPullSize": "翻訳モデル {models}（約 {size}）は「開始」を押したときにダウンロードされます。",
 };

@@ -1364,5 +1364,10 @@ export const zhTW = {
   "host.recommendedShort": "建議",
   "hostModels.lastInfo": "上次的資訊（現在連不上運算主機，選單暫時不能改）",
   "hostModels.translationOnHost": "翻譯模型要在運算主機上安裝：到那台電腦的「模型」頁下載。",
+  "hostModels.catalogHeading": "運算主機還沒安裝的翻譯模型",
+  "hostModels.catalogNone": "運算主機已經安裝了所有內建的翻譯模型。",
+  "hostModels.pull.unreachable": "運算主機連不上它的翻譯伺服器（Ollama），請先在那台啟動 Ollama。",
+  "hostModels.pull.authFailed": "運算主機的翻譯伺服器拒絕了金鑰，請在那台檢查設定。",
+  "hostModels.pull.notOllama": "運算主機的翻譯伺服器不是 Ollama，請在那台自行安裝模型。",
   "ready.translationPullSize": "翻譯模型 {models}（約 {size}）會在按「開始」時下載。",
 } as const satisfies Record<string, string | PluralMessage>;

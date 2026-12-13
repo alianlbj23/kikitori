@@ -14,6 +14,9 @@
   伺服器已安裝的模型（偵測時 `GET /models` 的結果），給 A 的翻譯模型選單與 B 檢查 A 要改的模型。
   只放 A 收得下的名稱（`remote.protocol.is_portable_model_name`）：A 選了 B 列出的名稱，
   卻被 A 自己的驗證擋下，使用者會無從理解。
+- `translation_catalog`（host-translation-download）：B 還沒安裝的內建翻譯模型與「能不能替使用者
+  下載」（`pull`），A 據此列出「在運算主機下載」。`pull` 要連翻譯伺服器（數秒），跟著硬體偵測一起
+  快取（`HostCapacity` 的 `pull`）。
 - 本模組不匯入 engine：remote.host 在 engine 載入的途中就會被匯入，反過來匯入會循環。
 """
 
@@ -36,9 +39,15 @@ from kikitori.hardware.recommend import (
 )
 from kikitori.hardware.speed import SpeedRecord, SpeedStore, model_speed
 from kikitori.hardware.translation_server import is_loopback_host
-from kikitori.hardware.types import AsrChoice, HardwareInfo, LanguageSelection
+from kikitori.hardware.types import (
+    AsrChoice,
+    HardwareInfo,
+    LanguageSelection,
+    ModelCombination,
+)
+from kikitori.remote.manage import TranslationServerFacts, translation_pull_problem
 from kikitori.remote.protocol import is_portable_model_name
-from kikitori.translate.presets import normalize_model_name, preset_for_model
+from kikitori.translate.presets import PRESETS, normalize_model_name, preset_for_model
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +64,10 @@ MAX_TRANSLATION_MODELS = 64
 Device = Literal["cuda", "cpu"]
 Fit = Literal["ok", "tight", "over"]
 FITS: tuple[Fit, ...] = ("ok", "tight", "over")
+PullState = Literal["ok", "unreachable", "auth_failed", "not_ollama"]
+PULL_STATES: tuple[PullState, ...] = ("ok", "unreachable", "auth_failed", "not_ollama")
+"""B 的翻譯伺服器能不能替使用者下載模型：可以、連不上、金鑰被拒、不是 Ollama。"""
+PullFn = Callable[[Settings, HardwareInfo], PullState]
 
 DetectFn = Callable[[Settings], HardwareInfo]
 DownloadedFn = Callable[[], Collection[str]]
@@ -214,11 +227,69 @@ def current_translation(settings: Settings) -> dict[str, str] | None:
     return None
 
 
+def _translation_roles(name: str, rec: ModelCombination | None) -> list[str]:
+    """`name` 是硬體建議的哪一路翻譯模型（與 B 本機「模型」頁的「建議」相同）。"""
+    if rec is None:
+        return []
+    return [
+        role
+        for role, model in (
+            ("fast", rec.translation_fast),
+            ("final", rec.translation_final),
+        )
+        if model is not None and normalize_model_name(model) == name
+    ]
+
+
+def translation_catalog(
+    settings: Settings,
+    info: HardwareInfo,
+    pull: PullState,
+    recommendation: ModelCombination | None,
+    device: Device,
+) -> dict[str, Any]:
+    """`translation_catalog`：內建清單（`PRESETS` 的順序）裡 B 還沒安裝的翻譯模型。
+
+    已安裝的不知道（翻譯伺服器連不上）時全部列出：A 照樣看得到有哪些，按鈕由 `pull` 停用。
+    `fit`：B 目前的辨識組合加上這個模型的權重，對照「還沒扣翻譯模型」的可用量（要下載的這個
+    就是要拿來取代 B 目前的翻譯模型）；翻譯伺服器不在 B 本機時記憶體不在這台，判斷不了（null）。
+    """
+    server = info.translation_server
+    installed = (
+        set()
+        if server.models is None
+        else {normalize_model_name(m) for m in server.models}
+    )
+    local = is_loopback_host(urlsplit(settings.translation.base_url).hostname or "")
+    available = available_mb(info, device) if local else None
+    asr_need = combined_need_mb(settings, device)
+    models = []
+    for name, preset in PRESETS.items():
+        if name in installed:
+            continue
+        models.append(
+            {
+                "name": name,
+                "label": preset.label,
+                "approx_gb": preset.approx_vram_gb,
+                "license": preset.license,
+                "commercial_use": preset.commercial_use,
+                "excluded_regions": list(preset.excluded_regions),
+                "recommended_for": _translation_roles(name, recommendation),
+                "fit": None
+                if available is None
+                else fit_for(asr_need + round(preset.loaded_vram_gb * 1024), available),
+            }
+        )
+    return {"pull": pull, "models": models}
+
+
 def build_host_info(
     settings: Settings,
     info: HardwareInfo | None,
     downloaded: Collection[str],
     speed: SpeedLookup | None = None,
+    pull: PullState | None = None,
 ) -> dict[str, Any]:
     """組出 `HostInfo`（JSON 形狀見 docs/specs/compute-capacity.md「二」）。
 
@@ -231,6 +302,8 @@ def build_host_info(
         info: 硬體偵測結果；偵測失敗時 None（`gpu`／`recommended` 為 null、`fit` 為 null）。
         downloaded: B 已下載的 ASR 模型 id。
         speed: B 的實測速度查詢；None 時每個模型都是「尚未實測」。
+        pull: B 的翻譯伺服器能不能替使用者下載；None（沒檢查）或 `info` 為 None 時
+            `translation_catalog` 為 null（A 維持「請到運算主機安裝」的提示）。
     """
     recommendation = (
         None
@@ -294,6 +367,9 @@ def build_host_info(
         if is_portable_model_name(settings.translation.final_model)
         else None,
         "translation_models": installed_translation_models(info),
+        "translation_catalog": None
+        if info is None or pull is None
+        else translation_catalog(settings, info, pull, recommendation, device),
     }
 
 
@@ -325,6 +401,7 @@ class HostCapacity:
         cache_secs: float = CACHE_SECS,
         clock: Callable[[], float] = time.monotonic,
         speed: SpeedStore | None = None,
+        pull: PullFn | None = None,
     ) -> None:
         """
         Args:
@@ -334,21 +411,27 @@ class HostCapacity:
             cache_secs: 偵測結果的重用時間。
             clock: 單調時鐘（測試注入）。
             speed: B 的實測速度（`HostInfo.models[*].speed`）；None 時一律「尚未實測」。
+            pull: 翻譯伺服器能不能替使用者下載（通常是 `pull_state_of(server_state)`；
+                連線，數秒），跟著偵測一起快取；None 時不檢查（`translation_catalog` 為 null）。
         """
         self.speed = speed
         self._settings = settings
         self._detect = detect
         self._downloaded = downloaded
+        self._pull = pull
         self._cache_secs = cache_secs
         self._clock = clock
         self._lock = threading.Lock()
         self._detect_lock = threading.Lock()
-        self._cached: tuple[float, HardwareInfo | None] | None = None
+        self._cached: tuple[float, HardwareInfo | None, PullState | None] | None = None
+        # invalidate() 每次加一：偵測期間若變了，結果可能沒看到剛下載完的模型，不放進快取
+        self._generation = 0
 
     def invalidate(self) -> None:
         """丟掉快取的偵測結果（例如剛下載了模型或裝好 GPU 加速元件）。"""
         with self._lock:
             self._cached = None
+            self._generation += 1
 
     def downloaded_models(self) -> frozenset[str]:
         """B 已下載的 ASR 模型 id（每次重查）。
@@ -367,10 +450,10 @@ class HostCapacity:
         """
         settings = self._settings()
         if detect:
-            info = self._hardware(settings)
+            info, pull = self._hardware(settings)
         else:
             hit = self._fresh()
-            info = None if hit is None else hit[1]
+            info, pull = (None, None) if hit is None else (hit[1], hit[2])
         try:
             downloaded: Collection[str] = self.downloaded_models()
         except OSError as exc:
@@ -378,25 +461,34 @@ class HostCapacity:
             logger.error("cannot list the downloaded ASR models: %s", exc)
             downloaded = ()
         return build_host_info(
-            settings, info, downloaded, None if self.speed is None else self.speed.get
+            settings,
+            info,
+            downloaded,
+            None if self.speed is None else self.speed.get,
+            pull,
         )
 
-    def _fresh(self) -> tuple[float, HardwareInfo | None] | None:
-        """還有效的快取（`(時間, 偵測結果)`；結果為 None＝上次偵測失敗）；沒有時 None。"""
+    def _fresh(self) -> tuple[float, HardwareInfo | None, PullState | None] | None:
+        """還有效的快取（`(時間, 偵測結果, 能不能下載翻譯模型)`；偵測結果為 None＝上次偵測
+        失敗）；沒有時 None。"""
         with self._lock:
             cached = self._cached
         if cached is not None and self._clock() - cached[0] < self._cache_secs:
             return cached
         return None
 
-    def _hardware(self, settings: Settings) -> HardwareInfo | None:
+    def _hardware(
+        self, settings: Settings
+    ) -> tuple[HardwareInfo | None, PullState | None]:
         hit = self._fresh()
         if hit is not None:
-            return hit[1]
+            return hit[1], hit[2]
         with self._detect_lock:
             hit = self._fresh()  # 等鎖的期間別人可能剛偵測完
             if hit is not None:
-                return hit[1]
+                return hit[1], hit[2]
+            with self._lock:
+                generation = self._generation
             try:
                 info: HardwareInfo | None = self._detect(settings)
             except Exception:
@@ -406,9 +498,36 @@ class HostCapacity:
                     "hardware detection for the host info failed", exc_info=True
                 )
                 info = None
+            pull = None if info is None else self._check_pull(settings, info)
             with self._lock:
-                self._cached = (self._clock(), info)
-            return info
+                if self._generation == generation:
+                    self._cached = (self._clock(), info, pull)
+            return info, pull
+
+    def _check_pull(self, settings: Settings, info: HardwareInfo) -> PullState | None:
+        if self._pull is None:
+            return None
+        try:
+            return self._pull(settings, info)
+        except Exception:
+            # 程式錯誤：記下來，A 看到「連不上翻譯伺服器」而不能按下載（不讓整份能力失敗）
+            logger.exception(
+                "checking whether the translation server can download failed"
+            )
+            return "unreachable"
+
+
+_PULL_STATE_OF_CODE: dict[str, PullState] = {
+    "translation_server_unreachable": "unreachable",
+    "translation_server_auth_failed": "auth_failed",
+    "pull_unsupported": "not_ollama",
+}
+
+
+def pull_state_of(state: TranslationServerFacts) -> PullState:
+    """`translation_catalog.pull`：與真的要求下載時的檢查（`translation_pull_problem`）一致。"""
+    problem = translation_pull_problem(state)
+    return "ok" if problem is None else _PULL_STATE_OF_CODE[problem.code]
 
 
 def default_detect(settings: Settings) -> HardwareInfo:

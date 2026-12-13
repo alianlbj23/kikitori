@@ -2,7 +2,8 @@
 
 位於 remote 模組，介於 `remote.server`（協定、驗證 A 的請求）與 B 的兩種宿主之間：
 `RemoteServer` 檢查過模型是否在 registry、是否已下載、翻譯模型是否已安裝之後，交給
-`HostManager` 寫設定或開始下載。兩種宿主用自己的方式做：
+`HostManager` 寫設定或開始下載（辨識模型，或 host-translation-download 的翻譯模型）。兩種宿主
+用自己的方式做：
 
 - GUI 引擎（`engine.remote_service`）：設定走引擎的設定檔，ASR 下載走既有的 `models.download`
   機制（B 的介面也收到 `download_progress`），並送 `remote` 事件 `host_changed` 給 B 的介面。
@@ -50,6 +51,10 @@ ERROR_CODES = frozenset(
         "translation_model_missing",
         "download_in_progress",
         "settings_error",
+        # host-translation-download：只有會送 host.pull_translation 的新版 A 才收到這三個
+        "translation_server_unreachable",
+        "translation_server_auth_failed",
+        "pull_unsupported",
     }
 )
 """`host.error` 的 code（`remote.protocol.HOST_ERROR_CODES` 就是它）；A 只認得這幾種。"""
@@ -63,6 +68,13 @@ SETTINGS_INVALID_DETAIL = (
 DOWNLOAD_START_DETAIL = "cannot start the download on the compute host"
 DOWNLOAD_FAILED_DETAIL = "the download on the compute host failed; see its log"
 LIST_MODELS_DETAIL = "cannot list the downloaded models on the compute host"
+TRANSLATION_UNREACHABLE_DETAIL = "the compute host cannot reach its translation server"
+TRANSLATION_AUTH_DETAIL = (
+    "the compute host's translation server rejected its API key; check it there"
+)
+PULL_UNSUPPORTED_DETAIL = (
+    "the compute host's translation server is not Ollama; install the model there"
+)
 
 
 class HostManageError(Exception):
@@ -78,6 +90,42 @@ class HostManageError(Exception):
         super().__init__(detail)
         self.code = code
         self.detail = detail
+
+
+class TranslationServerFacts(Protocol):
+    """翻譯伺服器的狀態（`engine.services.TranslationServerState` 符合；本模組不匯入 engine）。"""
+
+    @property
+    def reachable(self) -> bool:
+        """有收到 HTTP 回應。"""
+
+    @property
+    def is_ollama(self) -> bool:
+        """是 Ollama（能用 `/api/pull` 下載）。"""
+
+    @property
+    def auth_failed(self) -> bool:
+        """伺服器回 401／403。"""
+
+
+def translation_pull_problem(state: TranslationServerFacts) -> HostManageError | None:
+    """翻譯伺服器不能替別台下載的原因；可以時 None。
+
+    與引擎 `models.pull_translation` 的檢查順序相同：連得上 → 金鑰 → 是不是 Ollama。`detail`
+    是固定字句（伺服器的錯誤訊息可能含網址）。GUI 引擎與無介面主機、以及 `HostInfo` 的
+    `translation_catalog.pull`（`remote.capacity.pull_state_of`）共用這條規則。
+    """
+    if not state.reachable:
+        return HostManageError(
+            "translation_server_unreachable", TRANSLATION_UNREACHABLE_DETAIL
+        )
+    if state.auth_failed:
+        return HostManageError(
+            "translation_server_auth_failed", TRANSLATION_AUTH_DETAIL
+        )
+    if not state.is_ollama:
+        return HostManageError("pull_unsupported", PULL_UNSUPPORTED_DETAIL)
+    return None
 
 
 class HostManager(Protocol):
@@ -107,6 +155,19 @@ class HostManager(Protocol):
         Raises:
             HostManageError: `download_in_progress`（同一個模型已在下載）、`unknown_model`、
                 `settings_error`（下載執行緒開不起來；登記已撤銷）。
+        """
+
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        """在背景請這台的翻譯伺服器（Ollama）下載翻譯模型後立刻返回。
+
+        `model` 已驗證在內建清單（正式名稱）。與 `start_download` 相同：A 斷線不中斷、
+        `progress` 最後一定以 done 或 error 結束。結束後要讓能力快取失效（A 下一次讀
+        `HostInfo` 才看得到新模型）。
+
+        Raises:
+            HostManageError: `download_in_progress`、`translation_server_unreachable`、
+                `translation_server_auth_failed`、`pull_unsupported`（不是 Ollama）、
+                `settings_error`（下載執行緒開不起來）。
         """
 
 

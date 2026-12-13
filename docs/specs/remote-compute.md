@@ -333,6 +333,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 | `remote.host_info` | `{}`：用 `compute.host`／`compute.port` 以 `intent: "probe"` 連一次（不開始字幕、不佔 B 的 GPU、B 忙碌時也回答），逾時 10 秒；在背景工作執行緒上處理（2026-11-24，compute-capacity） | `{host: HostInfo \| null, serving: {computers, others, max} \| null}`（B 沒送或內容不合格時 null；`serving` 見「一對多」第 4 點） | `invalid_params`、`remote_not_configured`、`remote_unreachable`（含逾時）、`remote_not_paired`、`remote_incompatible`（B 是不認得 probe 的舊版）、`remote_identity_error`、`remote_error`（B 的回應不合格） |
 | `remote.host_set_models` | `{asr?: {fast_model?, final_model?}, translation?: {fast_model?, final_model?}}`（至少一個模型；ASR 是 `[A-Za-z0-9._-]{1,100}`，翻譯模型是「可攜的模型名稱」（見下方 `HostInfo`）；其他欄位一律 `invalid_params`）：以 `intent: "manage"` 連一次，改 **B 的設定檔**（持久、下一場生效），逾時 15 秒；背景工作執行緒（2026-11-24，compute-capacity 七）。B 只檢查 registry、已下載、已安裝，**不因 `fit` 拒絕** | `{host: HostInfo \| null}`（B 套用後的能力，`fit` 依新組合重算） | `invalid_params`、`remote_not_configured`、`remote_unreachable`、`remote_not_paired`、`remote_incompatible`（B 不認得 manage）、`remote_identity_error`、`remote_unknown_model`、`remote_model_not_downloaded`、`remote_translation_model_missing`、`remote_error`（B 存不了設定，或回應不合格） |
 | `remote.host_download` | `{model}`（ASR 模型 id）：以 `intent: "manage"` 請 B 下載，等到 B 回「開始」（逾時 15 秒）；之後的進度在回應寫出後以 `remote` 事件 `host_download` 送出。B 的下載是 B 自己的，A 斷線不中斷 | `{model, started: true}` | `invalid_params`、連線錯誤（同上）、`remote_unknown_model`、`remote_download_in_progress`、`remote_error` |
+| `remote.host_pull_translation` | `{model}`（可攜的翻譯模型名稱）：同 `remote.host_download`，但請 B 用它的 Ollama 下載內建清單裡的翻譯模型；只在 B 的 `HostInfo.translation_catalog` 不是 null 時用（2026-12-13，host-translation-download） | `{model, started: true}` | 同 `remote.host_download`，另加 `remote_translation_server_unreachable`、`remote_translation_server_auth_failed`、`remote_pull_unsupported` |
 
 `RemoteStatus`：
 
@@ -361,7 +362,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 - `{kind: "pairing", ...PairingState}`：配對狀態每一步。
 - `{kind: "server", listening: bool, peers: [{name, fingerprint, state}], error: str | null}`（一對多前是單一的 `peer`）：伺服器開關、有電腦連上／斷線／等待續接、一場開始或結束時。
 - `{kind: "host_changed", by: str, asr: {fast, final}, translation: {fast, final}}`（B；compute-capacity 七）：配對過的電腦（`by` 是配對時的名稱）改了這台設定檔裡的模型；值是套用後的設定。介面重讀設定並通知使用者。
-- `{kind: "host_download", model, downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null, code: str | null}`（A；compute-capacity 七）：`remote.host_download` 的進度，約每秒一則，最後一則一定是 done 或 error。`code` 是 B 送來的下載錯誤代碼（`download_progress` 的 network／tls／integrity／disk_full／cancelled／other；0.4 以前的 B 不送，此時 null）。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`code: null`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
+- `{kind: "host_download", model, model_kind: "asr"|"translation", downloaded_bytes, total_bytes, state: "downloading"|"done"|"error", error: str | null, code: str | null}`（A；compute-capacity 七）：`remote.host_download`／`remote.host_pull_translation` 的進度（`model_kind` 2026-12-13 加入，沒有時當 `asr`），約每秒一則，最後一則一定是 done 或 error。`code` 是 B 送來的下載錯誤代碼（`download_progress` 的 network／tls／integrity／disk_full／cancelled／other；0.4 以前的 B 不送，此時 null）。B 超過 60 秒沒有任何訊息、連線中斷或送來不合格的訊息時 `state: "error"`、`code: null`、`error` 以 `lost contact with the host` 或 `unexpected` 開頭（B 那邊的下載可能還在進行）。
 - `{kind: "serving", peers: [{name, fingerprint, state, session: {started_at_ms, sentences, mode} | null}], max_clients: int, metrics: {final_busy, rtf, backlog, gpu} | null}`（B；compute-capacity 八，一對多改成 `peers`）：提供運算時，有電腦連著（或它的 session 等待續接）每 1 秒、沒有時每 5 秒，狀態改變（連上、斷線、一場開始或結束、開始提供運算）時立即送一次；停止提供運算後不再送。`started_at_ms` 是 Unix 毫秒；`sentences` 是這一場送出的完整字幕句數（不含「清掉即時字幕」的空結果）；`mode` 是 `media`／`interpret`；`metrics` 只在有 pipeline 執行中才有，是整台的負荷（`final_busy` 為各場加總、上限 1；`rtf`、`backlog` 取各場最大值），範圍與 `metrics` 事件相同（`gpu` 是最近一次取樣，用 CPU 時 null）。`peers` 最多 8 台、`max_clients` 1–8。**不含字幕內容**。
 
 **遠端 session 在既有事件上的差別**
@@ -402,6 +403,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
   - `translation_model`：B 的完整路徑翻譯模型；B 沒設（空字串）或不是可攜名稱時 null。
   - `current.translation`：B 設定的 `{fast, final}` 翻譯模型，各是可攜名稱或空字串（沒設）；任一個不是時整組 null（不送半組）。compute-capacity 七之前的 B 沒有時也是 null。
   - `translation_models`：B 的翻譯伺服器已安裝的模型中的可攜名稱（≤ 64 筆）；連不上翻譯伺服器、偵測失敗或舊版 B 時 null。
+  - `translation_catalog`（2026-12-13，host-translation-download）：`{pull: "ok"|"unreachable"|"auth_failed"|"not_ollama", models: [{name, label, approx_gb, license, commercial_use, excluded_regions, recommended_for, fit}]}`，B 還沒安裝的內建翻譯模型與 B 能不能用 Ollama 下載；舊版 B 或結構不合格時 null（只丟這一欄，單筆不合格跳過那筆）。欄位與上限見 `host-translation-download.md`。
 - `hello` 新增可選的 `intent: "session" | "probe" | "manage"`（省略＝`session`；A 只在 probe／manage 時送，舊版 B 照樣接受 session 的 hello）。B 先握手、後佔 GPU：`probe` 送 `welcome`（含 `host`）後以 1000 關閉，不呼叫 `_claim`；`manage` 送 `welcome`（不重新偵測）後讀**一則**請求、回覆、以 1000 關閉，同樣不佔 GPU、B 忙碌時也處理；manage 連線上送其他訊息以 1008 關閉。舊版 B 不認得 `intent`，以 1008 `protocol violation` 關閉，A 回 `remote_incompatible`。
 - `welcome` 新增 `host: HostInfo | null`（session 與 probe 都送；B 偵測失敗時照送，`gpu`／`recommended` 為 null）。
 - manage 的請求與回覆（compute-capacity 七；A 逐欄驗證，不合格的回覆是協定錯誤，`host.updated.host` 不合格時當 null）：
@@ -410,8 +412,9 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
   |---|---|
   | `host.set_models {asr?: {fast_model?, final_model?}, translation?: {fast_model?, final_model?}}`（格式同 `remote.host_set_models`） | `host.updated {host: HostInfo \| null}` 或 `host.error {code, detail}` |
   | `host.download {model}` | `host.download_started {model}`，接著 `host.download_progress {model, downloaded_bytes, total_bytes, state, error, code?}`（每秒一則，進度沒變也送；0–2⁵³ 的整數、`error` ≤ 500 字；`code` 是下載錯誤代碼 `[a-z_]{1,32}`，只在 error 時、而且只送給 `hello.app_version` ≥ 0.5 的 A）直到 done／error，然後 1000 關閉；或 `host.error` |
+  | `host.pull_translation {model}`（2026-12-13；只有 B 的 `HostInfo` 有 `translation_catalog` 時才送） | 同 `host.download`（`host.download_progress.model` 是翻譯模型名稱）；已安裝時直接送 done；或 `host.error` |
 
-  `host.error.code`：`unknown_model`、`model_not_downloaded`、`translation_model_missing`、`download_in_progress`、`settings_error`（`detail` ≤ 500 字）。A 的錯誤碼：前四個加 `remote_` 前綴，`settings_error` → `remote_error`。`settings_error` 包括：B 的設定檔壞掉（B 以預設值運作，**不寫入**，免得「預設值＋A 的修改」蓋掉 B 的設定；要在 B 上修好）、存檔失敗、下載執行緒開不起來（登記已撤銷，可以再要求）。`detail` 是固定的英文字句，**不含 B 的檔案路徑或例外原文**（完整內容只寫在 B 的 log）。B 的翻譯模型清單先看偵測快取（30 秒，不偵測）；要求的模型不在清單裡、或沒有快取時重新偵測一次再判斷——一個請求最多偵測一次，套用後的 `host.updated` 用同一份快取（只改 ASR 時，套用後才可能偵測那一次）。B 不因 `fit` 拒絕（超出負荷由 A 的介面警告）。
+  `host.error.code`：`unknown_model`、`model_not_downloaded`、`translation_model_missing`、`download_in_progress`、`settings_error`（`detail` ≤ 500 字）；`host.pull_translation` 另有 `translation_server_unreachable`、`translation_server_auth_failed`、`pull_unsupported`（A 加 `remote_` 前綴；只回給送這個請求的新版 A）。A 的錯誤碼：前四個加 `remote_` 前綴，`settings_error` → `remote_error`。`settings_error` 包括：B 的設定檔壞掉（B 以預設值運作，**不寫入**，免得「預設值＋A 的修改」蓋掉 B 的設定；要在 B 上修好）、存檔失敗、下載執行緒開不起來（登記已撤銷，可以再要求）。`detail` 是固定的英文字句，**不含 B 的檔案路徑或例外原文**（完整內容只寫在 B 的 log）。B 的翻譯模型清單先看偵測快取（30 秒，不偵測）；要求的模型不在清單裡、或沒有快取時重新偵測一次再判斷——一個請求最多偵測一次，套用後的 `host.updated` 用同一份快取（只改 ASR 時，套用後才可能偵測那一次）。B 不因 `fit` 拒絕（超出負荷由 A 的介面警告）。
 - **已移除**（2026-11-24，被上一項取代）：`session.start` 的 `settings.asr`（現在帶了是協定錯誤，B 以 1008 關閉）與設定 `compute.remote_fast_model`／`compute.remote_final_model`（`settings.get` 不再有；開發版寫過的設定檔讀得進來、這兩欄被忽略，`settings.set` 帶了也只是忽略）。遠端 session 一律用 B 設定裡的模型。
 
 **Tauri 指令**（只進 `capabilities/main.json`；Rust 端再驗一次格式才轉給引擎）
@@ -430,6 +433,7 @@ Python 引擎、Rust 橋接與介面三邊照這份實作；改動要三邊一�
 | `remote_host_info` | — | `remote.host_info`（結果再驗證一次 `HostInfo`，規則同上；`serving` 不合格時 null） |
 | `remote_host_set_models` | `asr?: {fastModel?, finalModel?}, translation?: {fastModel?, finalModel?}` | `remote.host_set_models`（結果再驗證 `HostInfo`） |
 | `remote_host_download` | `model: string` | `remote.host_download` |
+| `remote_host_pull_translation` | `model: string` | `remote.host_pull_translation` |
 
 Rust 端驗證：`host` 1–253 字、只有 `[A-Za-z0-9.:-]`；`listenHost` 是 IP 位址；`port` 1024–65534（配對埠是它＋1）；`digits` 去掉空白後 6 個 ASCII 數字（全形由介面先轉）；`spki` 64 個小寫十六進位；`role` 列舉。`remote` 事件：`kind`／`role`／`state`／`code` 列舉或識別字、`digits` 只能是 6 位數字、名稱 ≤ 64 字、`fingerprint` 只有十六進位與空白。
 

@@ -24,7 +24,7 @@ from kikitori.config import SettingsStore, default_settings_path
 from kikitori.config import store as settings_store
 from kikitori.remote import host as h
 from kikitori.remote import pair_net as pn
-from kikitori.remote.client import set_host_models
+from kikitori.remote.client import HostDownload, set_host_models
 from kikitori.remote.identity import IdentityError, load_or_create_identity
 from kikitori.remote.manage import (
     DOWNLOAD_FAILED_DETAIL,
@@ -765,6 +765,37 @@ class Progress:
             self.done.set()
 
 
+class FakeTranslation:
+    """無介面主機的翻譯伺服器（`translation`）：狀態可設定，下載由測試控制何時結束。"""
+
+    def __init__(self) -> None:
+        self.state = SimpleNamespace(
+            reachable=True, is_ollama=True, auth_failed=False, error=None
+        )
+        self.started: queue.Queue[str] = queue.Queue()
+        self.release = threading.Event()
+        self.fail: Exception | None = None
+
+    def server_state(self, settings: Any) -> Any:
+        return self.state
+
+    def pull(
+        self,
+        settings: Any,
+        model: str,
+        progress: Callable[[int, int], None],
+        cancel: threading.Event,
+    ) -> None:
+        self.started.put(model)
+        progress(50, 100)
+        self.release.wait(WAIT)
+        if cancel.is_set():
+            raise RuntimeError("pull cancelled")
+        if self.fail is not None:
+            raise self.fail
+        progress(100, 100)
+
+
 class HeadlessManagerTest(HostCase):
     """compute-capacity 七：別台改無介面主機的模型、請它下載（終端機印出來）。"""
 
@@ -772,13 +803,17 @@ class HeadlessManagerTest(HostCase):
         super().setUp()
         self.download_asr = FakeAsrDownload()
         self.addCleanup(self.download_asr.release.set)
+        self.capacity = FakeCapacity()
+        self.translation = FakeTranslation()
+        self.addCleanup(self.translation.release.set)
         self.host = h.ComputeHost(
             self.store,
             self.identity,
             self.trust,
             "0.3.1",
-            capacity=FakeCapacity(),
+            capacity=self.capacity,
             download_asr=self.download_asr,
+            translation=self.translation,
         )
         self.addCleanup(self.host.stop_server)
         self.manager = self.host.manager(self.out)
@@ -958,6 +993,99 @@ class HeadlessManagerTest(HostCase):
         self.assertTrue(progress.done.wait(WAIT))
         self.assertTrue(self.download_asr.cancelled.is_set())
         self.assertEqual(progress.reports[-1][2], "error")
+
+    def test_a_translation_pull_prints_progress_and_reports_to_the_asker(self) -> None:
+        # host-translation-download：這台的 Ollama 下載，終端機印出誰要求的與進度
+        progress = Progress()
+        self.manager.start_translation_pull("Living room PC", "qwen3.5:9b", progress)
+        self.assertEqual(self.translation.started.get(timeout=WAIT), "qwen3.5:9b")
+        with self.assertRaises(HostManageError) as ctx:
+            self.manager.start_translation_pull("A", "qwen3.5:9b", Progress())
+        self.assertEqual(ctx.exception.code, "download_in_progress")
+        self.translation.release.set()
+        self.assertTrue(progress.done.wait(WAIT))
+        self.assertEqual(progress.reports[-1], (100, 100, "done", None))
+        self.assertTrue(self.said("「Living room PC」要這台下載翻譯模型 qwen3.5:9b"))
+        self.assertTrue(self.said("qwen3.5:9b：50%"))
+        self.assertTrue(self.said("qwen3.5:9b：完成"))
+        # 能力快取已清：那台下一次讀 HostInfo 就看得到新模型
+        self.assertGreaterEqual(self.capacity.invalidated, 1)
+        self.manager.start_translation_pull("A", "qwen3.5:9b", Progress())
+
+    def test_translation_server_problems_are_refused_before_starting(self) -> None:
+        for state, code in (
+            (
+                {"reachable": False, "is_ollama": False},
+                "translation_server_unreachable",
+            ),
+            (
+                {"is_ollama": False, "auth_failed": True},
+                "translation_server_auth_failed",
+            ),
+            ({"is_ollama": False}, "pull_unsupported"),
+        ):
+            with self.subTest(code=code):
+                self.translation.state = SimpleNamespace(
+                    **{
+                        "reachable": True,
+                        "is_ollama": True,
+                        "auth_failed": False,
+                        "error": "http://user:secret@10.0.0.5 said no",
+                        **state,
+                    }
+                )
+                with self.assertRaises(HostManageError) as ctx:
+                    self.manager.start_translation_pull("A", "qwen3.5:9b", Progress())
+                self.assertEqual(ctx.exception.code, code)
+                self.assertNotIn("secret", ctx.exception.detail)
+        self.assertTrue(self.translation.started.empty())
+
+    def test_a_failed_translation_pull(self) -> None:
+        self.translation.fail = OSError(errno.ENOSPC, "no space left on device")
+        progress = Progress()
+        with self.assertLogs("kikitori.remote.host", "ERROR"):
+            self.manager.start_translation_pull("A", "qwen3.5:9b", progress)
+            self.translation.release.set()
+            self.assertTrue(progress.done.wait(WAIT))
+        self.assertEqual(progress.reports[-1][2:], ("error", DOWNLOAD_FAILED_DETAIL))
+        self.assertEqual(progress.codes[-1], "disk_full")
+        self.assertTrue(self.said("qwen3.5:9b：下載失敗"))
+        self.assertGreaterEqual(self.capacity.invalidated, 1)
+
+    def test_the_pull_state_comes_from_the_translation_server(self) -> None:
+        # HostInfo 的 translation_catalog.pull 與真的要求下載時的檢查一致
+        self.assertEqual(self.host.pull_state(self.store.get(), None), "ok")
+        self.translation.state = SimpleNamespace(
+            reachable=True, is_ollama=False, auth_failed=False, error="404"
+        )
+        self.assertEqual(self.host.pull_state(self.store.get(), None), "not_ollama")
+
+    def test_a_paired_computer_pulls_a_translation_model_while_serving(self) -> None:
+        # 端到端：A 用 HostDownload(kind="translation") 請無介面主機的 Ollama 下載
+        port = self.listen_on_loopback()
+        a_id = load_or_create_identity(self.root / "a")
+        self.trust.add(a_id.cert_path.read_bytes(), "Living room PC")
+        servers = TrustStore(self.root / "a" / "servers.json")
+        servers.add(self.identity.cert_path.read_bytes(), "127.0.0.1")
+        self.host.start_server(self.out)
+        download = HostDownload(
+            identity=a_id,
+            servers=servers,
+            host="127.0.0.1",
+            port=port,
+            app_version="0.9.0",
+            model="qwen3.5:9b",
+            kind="translation",
+        )
+        self.addCleanup(download.cancel)
+        download.start()
+        self.translation.release.set()
+        seen: list[dict[str, Any]] = []
+        download.follow(seen.append)
+        self.assertEqual(
+            (seen[-1]["model"], seen[-1]["state"]), ("qwen3.5:9b", "done"), seen
+        )
+        self.assertTrue(self.said("「Living room PC」要這台下載翻譯模型 qwen3.5:9b"))
 
     def test_a_paired_computer_changes_the_model_while_serving(self) -> None:
         # 端到端：真的連線，A 用 set_host_models 改無介面主機的完整辨識模型

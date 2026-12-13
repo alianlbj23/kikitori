@@ -1425,5 +1425,10 @@ export const id: Messages = {
   "host.recommendedShort": "disarankan",
   "hostModels.lastInfo": "Info terakhir (host komputasi tidak terjangkau, jadi menu untuk sementara tidak bisa diubah)",
   "hostModels.translationOnHost": "Model terjemahan dipasang di host komputasi: unduh di halaman Model komputer tersebut.",
+  "hostModels.catalogHeading": "Model terjemahan yang belum dipasang di host komputasi",
+  "hostModels.catalogNone": "Host komputasi sudah memasang semua model terjemahan bawaan.",
+  "hostModels.pull.unreachable": "Host komputasi tidak bisa terhubung ke server terjemahannya (Ollama). Jalankan Ollama di komputer tersebut terlebih dahulu.",
+  "hostModels.pull.authFailed": "Server terjemahan host komputasi menolak kunci API. Periksa pengaturan di komputer tersebut.",
+  "hostModels.pull.notOllama": "Server terjemahan host komputasi bukan Ollama. Pasang modelnya sendiri di komputer tersebut.",
   "ready.translationPullSize": "Model terjemahan {models} (sekitar {size}) akan diunduh saat Anda menekan “Mulai”.",
 };

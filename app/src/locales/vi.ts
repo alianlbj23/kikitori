@@ -1421,5 +1421,10 @@ export const vi: Messages = {
   "host.recommendedShort": "đề xuất",
   "hostModels.lastInfo": "Thông tin lần trước (hiện không kết nối được máy xử lý nên tạm thời không đổi được menu)",
   "hostModels.translationOnHost": "Mô hình dịch phải cài trên máy xử lý: hãy tải ở trang Mô hình của máy đó.",
+  "hostModels.catalogHeading": "Mô hình dịch chưa cài trên máy xử lý",
+  "hostModels.catalogNone": "Máy xử lý đã cài mọi mô hình dịch có sẵn.",
+  "hostModels.pull.unreachable": "Máy xử lý không kết nối được máy chủ dịch của nó (Ollama). Hãy bật Ollama trên máy đó trước.",
+  "hostModels.pull.authFailed": "Máy chủ dịch của máy xử lý đã từ chối khóa API. Hãy kiểm tra cài đặt trên máy đó.",
+  "hostModels.pull.notOllama": "Máy chủ dịch của máy xử lý không phải Ollama. Hãy tự cài mô hình trên máy đó.",
   "ready.translationPullSize": "Mô hình dịch {models} (khoảng {size}) sẽ được tải khi nhấn “Bắt đầu”.",
 };

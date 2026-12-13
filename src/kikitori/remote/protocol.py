@@ -9,13 +9,14 @@
   說話者標籤、切句時間。翻譯伺服器網址、模型、金鑰的環境變數、ASR 的模型、裝置與精度、
   遠端設定都不能在這裡由 A 改（否則能讓 B 的引擎連到任意網址），一律用 B 自己的設定。
 - `hello` 的 `intent`：`probe` 只查 B 的能力（`welcome.host`，見 `remote.capacity`），B 回完就
-  關閉、不佔 GPU；`manage` 之後送一則 `host.set_models`（改 B 設定檔裡的辨識／翻譯模型）或
-  `host.download`（請 B 下載 registry 裡的辨識模型），同樣不佔 GPU
+  關閉、不佔 GPU；`manage` 之後送一則 `host.set_models`（改 B 設定檔裡的辨識／翻譯模型）、
+  `host.download`（請 B 下載 registry 裡的辨識模型）或 `host.pull_translation`（請 B 的 Ollama
+  下載內建清單裡的翻譯模型，docs/specs/host-translation-download.md），同樣不佔 GPU
   （docs/specs/compute-capacity.md「七」）；省略＝`session`（舊版 A）。模型是否已下載、
   翻譯模型是否已安裝由 B（`remote.server`）判斷，這裡只擋不像模型名稱的值。翻譯模型名稱
   一律用 `is_portable_model_name`（與 A 的 Rust／TS 同一條規則）。
 - `welcome.host`、`host.updated.host`（B 的能力）由 A 逐欄驗證（`parse_host_info`）：辨識的
-  欄位不合格整個當 null、翻譯的欄位不合格只丟那一欄，連線照常。
+  欄位不合格整個當 null、翻譯的欄位（含 `translation_catalog`）不合格只丟那一欄，連線照常。
 """
 
 import json
@@ -82,6 +83,14 @@ MAX_HOST_TRANSLATION_MODELS = 64
 _COMPUTE_TYPE = re.compile(r"^[a-z0-9_]{1,32}$")
 _HOST_DEVICES = ("cuda", "cpu")
 _FITS = ("ok", "tight", "over")
+TRANSLATION_PULL_STATES = ("ok", "unreachable", "auth_failed", "not_ollama")
+"""`translation_catalog.pull`（與 `remote.capacity.PULL_STATES` 相同；本模組不匯入 capacity）。"""
+MAX_CATALOG_TEXT_CHARS = 64
+"""`translation_catalog` 每筆的 `label`、`license` 上限。"""
+MAX_CATALOG_GB = 1024.0
+MAX_CATALOG_REGIONS = 8
+_REGION = re.compile(r"^[A-Za-z0-9-]{1,16}$")
+_TRANSLATION_ROLES = ("fast", "final")
 
 _SERVER_EVENTS = frozenset({"subtitle", "metrics", "log"})
 _STATES = frozenset({"loading", "running", "idle", "error"})
@@ -224,6 +233,13 @@ class HostDownload:
     model: str
 
 
+@dataclass(frozen=True)
+class HostPullTranslation:
+    """`manage`：請 B 的翻譯伺服器（Ollama）下載內建清單裡的一個翻譯模型。"""
+
+    model: str
+
+
 ClientMessage = (
     Hello
     | SessionStart
@@ -234,6 +250,7 @@ ClientMessage = (
     | Ping
     | HostSetModels
     | HostDownload
+    | HostPullTranslation
 )
 
 
@@ -352,6 +369,23 @@ def check_download_model(model: object) -> str:
     return str(model)
 
 
+def check_pull_translation_model(model: object) -> str:
+    """`host.pull_translation` 的模型名稱格式（是否在內建清單裡由 B 判斷）。
+
+    Raises:
+        ProtocolViolation: 不是能在 A 與 B 之間傳的翻譯模型名稱。
+    """
+    if not is_portable_model_name(model):
+        raise ProtocolViolation("host.pull_translation model must be a model name")
+    return str(model)
+
+
+def _check_progress_model(model: object) -> None:
+    """`host.download_started`／`progress` 的 model：辨識模型 id 或翻譯模型名稱。"""
+    if not _is_model_id(model) and not is_portable_model_name(model):
+        raise ProtocolViolation("host.download model must be a model name")
+
+
 def parse_client(text: str) -> ClientMessage:
     """B 端：解析並驗證 A 送來的一則文字訊息。
 
@@ -403,6 +437,9 @@ def parse_client(text: str) -> ClientMessage:
     if kind == "host.download":
         _fields(data, ("model",))
         return HostDownload(check_download_model(data.get("model")))
+    if kind == "host.pull_translation":
+        _fields(data, ("model",))
+        return HostPullTranslation(check_pull_translation_model(data.get("model")))
     raise ProtocolViolation(f"unknown message type {kind[:40]!r}")
 
 
@@ -488,6 +525,14 @@ def client_set_models(asr: Mapping[str, str], translation: Mapping[str, str]) ->
 def client_download(model: str) -> str:
     """A 端（`manage`）：請 B 下載一個 ASR 模型。"""
     return json.dumps({"type": "host.download", "model": model})
+
+
+def client_pull_translation(model: str) -> str:
+    """A 端（`manage`）：請 B 的 Ollama 下載一個內建清單裡的翻譯模型。
+
+    只在 B 的 `HostInfo.translation_catalog` 不是 null 時送：舊版 B 不認得這個訊息類型。
+    """
+    return json.dumps({"type": "host.pull_translation", "model": model})
 
 
 # --------------------------------------------------------------------------- B → A
@@ -742,6 +787,99 @@ def _host_translation_models(value: object) -> list[str] | None:
     return names
 
 
+def _catalog_text(value: object, name: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= MAX_CATALOG_TEXT_CHARS
+        or not value.isprintable()
+    ):
+        raise _BadHost(
+            f"{name} must be 1-{MAX_CATALOG_TEXT_CHARS} printable characters"
+        )
+    return value
+
+
+def _catalog_entry(value: object, name: str) -> dict[str, Any]:
+    """`translation_catalog.models[i]`：只留認得的欄位。
+
+    Raises:
+        _BadHost: 任一欄不合格。
+    """
+    entry = _host_object(value, name)
+    model = entry.get("name")
+    if not is_portable_model_name(model):
+        raise _BadHost(f"{name}.name is not a model name")
+    approx = entry.get("approx_gb")
+    if approx is not None and not _host_number(approx, MAX_CATALOG_GB):
+        raise _BadHost(f"{name}.approx_gb is out of range")
+    commercial = entry.get("commercial_use")
+    if not isinstance(commercial, bool):
+        raise _BadHost(f"{name}.commercial_use must be true or false")
+    regions = entry.get("excluded_regions")
+    if (
+        not isinstance(regions, list)
+        or len(regions) > MAX_CATALOG_REGIONS
+        or not all(isinstance(r, str) and _REGION.fullmatch(r) for r in regions)
+    ):
+        raise _BadHost(f"{name}.excluded_regions is not a short list of regions")
+    roles = entry.get("recommended_for")
+    if (
+        not isinstance(roles, list)
+        or not all(_is_one_of(r, _TRANSLATION_ROLES) for r in roles)
+        or len(set(roles)) != len(roles)
+    ):
+        raise _BadHost(f"{name}.recommended_for must list fast and/or final")
+    return {
+        "name": str(model),
+        "label": _catalog_text(entry.get("label"), f"{name}.label"),
+        "approx_gb": approx,
+        "license": _catalog_text(entry.get("license"), f"{name}.license"),
+        "commercial_use": commercial,
+        "excluded_regions": list(regions),
+        "recommended_for": list(roles),
+        "fit": _host_fit(entry.get("fit"), f"{name}.fit"),
+    }
+
+
+def _host_translation_catalog(value: object) -> dict[str, Any] | None:
+    """`translation_catalog`：B 能替 A 下載的內建翻譯模型；舊版 B 或不合格時 None。
+
+    `pull` 或清單本身不合格時整欄 None（A 維持「請到運算主機安裝」的提示）；個別項目不合格
+    時只略過那一筆（與 `translation_models` 相同），名稱重複的只留第一筆。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        _drop_translation_field("translation_catalog", "not an object")
+        return None
+    pull = value.get("pull")
+    if not _is_one_of(pull, TRANSLATION_PULL_STATES):
+        _drop_translation_field("translation_catalog", "pull is not a known state")
+        return None
+    raw = value.get("models")
+    if not isinstance(raw, list) or len(raw) > MAX_HOST_TRANSLATION_MODELS:
+        _drop_translation_field(
+            "translation_catalog",
+            f"models is not a list of at most {MAX_HOST_TRANSLATION_MODELS}",
+        )
+        return None
+    models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        name = f"translation_catalog.models[{i}]"
+        try:
+            entry = _catalog_entry(item, name)
+        except _BadHost as exc:
+            _drop_translation_field(name, str(exc))
+            continue
+        if entry["name"] in seen:
+            _drop_translation_field(name, "repeats a model")
+            continue
+        seen.add(entry["name"])
+        models.append(entry)
+    return {"pull": pull, "models": models}
+
+
 def _host_gpu(value: object) -> dict[str, Any] | None:
     if value is None:
         return None
@@ -887,7 +1025,7 @@ def parse_host_info(value: object) -> dict[str, Any] | None:
 
     不合格不中斷連線：能力只是給使用者參考的資訊，舊版或壞掉的 B 照樣能跑字幕。辨識的欄位
     （顯示卡、模型、fit）全有或全無：半份會把模型標錯。翻譯的欄位（`current.translation`、
-    `translation_model`、`translation_models` 的每一筆）不合格時只丟那一欄：它們不標示任何
+    `translation_model`、`translation_models` 的每一筆、`translation_catalog`）不合格時只丟那一欄：它們不標示任何
     辨識模型，翻譯伺服器上一個怪名稱不該讓辨識模型也看不到（與 A 的 TS `parseHostInfo` 相同）。
     """
     if value is None:
@@ -915,6 +1053,9 @@ def parse_host_info(value: object) -> dict[str, Any] | None:
             "translation_model": _host_translation_model(host.get("translation_model")),
             "translation_models": _host_translation_models(
                 host.get("translation_models")
+            ),
+            "translation_catalog": _host_translation_catalog(
+                host.get("translation_catalog")
             ),
         }
     except _BadHost as exc:
@@ -964,12 +1105,12 @@ def _check_host_reply(data: dict[str, Any]) -> None:
             raise ProtocolViolation("host.error.detail must be a short string")
     elif kind == "host.download_started":
         _fields(data, ("model",))
-        check_download_model(data.get("model"))
+        _check_progress_model(data.get("model"))
     elif kind == "host.download_progress":
         _fields(
             data, ("model", "downloaded_bytes", "total_bytes", "state", "error", "code")
         )
-        check_download_model(data.get("model"))
+        _check_progress_model(data.get("model"))
         _int(data.get("downloaded_bytes"), "downloaded_bytes", 0, _MAX_BYTES)
         _int(data.get("total_bytes"), "total_bytes", 0, _MAX_BYTES)
         if not _is_one_of(data.get("state"), DOWNLOAD_STATES):

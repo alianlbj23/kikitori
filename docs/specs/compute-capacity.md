@@ -124,6 +124,8 @@ B 端組出（`remote/capacity.py`，純函式＋注入硬體偵測，結果快�
 - `remote.host_download {model}` → `{started: true}`；進度以 `remote` 事件 `{kind: "host_download", model, downloaded_bytes, total_bytes, state, error, code}` 送出（`code` 是下載錯誤代碼 network／integrity／disk_full／cancelled／other，只有 error 且 B 有送時才不是 null）。
 - Tauri：`remote_host_set_models`、`remote_host_download`（只進 `main.json`）。
 
+**翻譯模型**（2026-12-13 追加）：A 也能在運算主機下載內建的翻譯模型（`host.pull_translation`、`HostInfo.translation_catalog`），見 `docs/specs/host-translation-download.md`。
+
 **A 的介面**：模型頁在遠端模式改成「運算主機的模型」：主機摘要、即時與完整辨識模型選單（只列 B 已下載的，附「建議／跑得動／可能吃緊／超出負荷」）、B 還沒下載的模型列在下面並附「在運算主機下載」按鈕與進度條、翻譯模型選單（B 已安裝的）。選了就套用到運算主機（「超出負荷」要再確認）。左側欄的模型選單也改成這個行為（改 B 的完整辨識模型）。
 
 ## 八、當運算主機時的畫面（2026-11-24 追加）

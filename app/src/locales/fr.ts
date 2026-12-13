@@ -1472,5 +1472,10 @@ export const fr: Messages = {
   "host.recommendedShort": "recommandé",
   "hostModels.lastInfo": "Dernières informations connues (l’hôte de calcul est injoignable, les menus sont verrouillés)",
   "hostModels.translationOnHost": "Les modèles de traduction s’installent sur l’hôte de calcul\u00A0: téléchargez-les dans la page Modèles de cet ordinateur-là.",
+  "hostModels.catalogHeading": "Modèles de traduction pas encore installés sur l’hôte de calcul",
+  "hostModels.catalogNone": "L’hôte de calcul a installé tous les modèles de traduction intégrés.",
+  "hostModels.pull.unreachable": "L’hôte de calcul n’arrive pas à joindre son serveur de traduction (Ollama). Lancez d’abord Ollama sur cet ordinateur-là.",
+  "hostModels.pull.authFailed": "Le serveur de traduction de l’hôte de calcul a refusé la clé d’API. Vérifiez les réglages sur cet ordinateur-là.",
+  "hostModels.pull.notOllama": "Le serveur de traduction de l’hôte de calcul n’est pas Ollama. Installez vous-même le modèle sur cet ordinateur-là.",
   "ready.translationPullSize": "Le modèle de traduction {models} (environ {size}) sera téléchargé quand vous appuierez sur «\u00A0Démarrer\u00A0».",
 };

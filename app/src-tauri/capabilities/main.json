@@ -47,6 +47,7 @@
     "allow-remote-host-info",
     "allow-remote-host-set-models",
     "allow-remote-host-download",
+    "allow-remote-host-pull-translation",
     "allow-remote-server-set",
     "allow-remote-identity-reset",
     "allow-remote-disconnect",

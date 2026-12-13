@@ -515,7 +515,11 @@ export interface HostDownloadProgress {
   error: string | null;
   /** `error` only: the kind of failure from a 0.5+ compute host (lib/download-error.ts); null otherwise. */
   code: DownloadErrorCode | null;
+  /** A recognition model, or a translation model pulled by the compute host's Ollama (host-translation-download). */
+  model_kind: HostModelKind;
 }
+
+export type HostModelKind = "asr" | "translation";
 
 /** `serving.session`: another computer's subtitles running here; never their text. */
 export interface ServingSession {
@@ -804,14 +808,21 @@ function parseHostDownload(o: Obj, p: string): HostDownloadProgress {
   if (!(DOWNLOAD_STATES as readonly unknown[]).includes(state)) {
     throw new ValidationError(`${p}.state`, "expected downloading, done or error");
   }
+  // An engine older than host-translation-download sends no model_kind: a recognition model.
+  const kind = o.model_kind ?? "asr";
+  if (kind !== "asr" && kind !== "translation") throw new ValidationError(`${p}.model_kind`, "expected asr or translation");
+  if (kind === "translation" && !isTranslationModelName(o.model)) {
+    throw new ValidationError(`${p}.model`, "not a translation model name");
+  }
   return {
-    model: modelId(o, "model", p),
+    model: kind === "translation" ? (o.model as string) : modelId(o, "model", p),
     downloaded_bytes: count(o, "downloaded_bytes", p, Number.MAX_SAFE_INTEGER),
     total_bytes: count(o, "total_bytes", p, Number.MAX_SAFE_INTEGER),
     state: state as HostDownloadProgress["state"],
     error: optBoundedStr(o, "error", p, MAX_ERROR_CHARS),
     // A code from a newer engine, or on another state, is "not said": the download itself is still reported.
     code: state === "error" && isDownloadErrorCode(o.code) ? o.code : null,
+    model_kind: kind,
   };
 }
 
@@ -1328,6 +1339,35 @@ export interface HostInfo {
    * translation server; null when it could not be reached (or an older compute host).
    */
   translation_models: string[] | null;
+  /**
+   * host-translation-download: the built-in translation models the compute host
+   * has not installed and can download for this computer; null from an older
+   * compute host (or when malformed, dropped alone).
+   */
+  translation_catalog: TranslationCatalog | null;
+}
+
+/** Whether the compute host's translation server can download for this computer. */
+export type TranslationPullState = "ok" | "unreachable" | "auth_failed" | "not_ollama";
+export const TRANSLATION_PULL_STATES: readonly TranslationPullState[] = ["ok", "unreachable", "auth_failed", "not_ollama"];
+
+export interface CatalogModel {
+  name: string;
+  label: string;
+  /** Download size in GB; null when the compute host does not know it. */
+  approx_gb: number | null;
+  license: string;
+  commercial_use: boolean;
+  excluded_regions: string[];
+  /** What the compute host's hardware recommends it for. */
+  recommended_for: ("fast" | "final")[];
+  /** Next to its recognition models; null when its translation server runs elsewhere. */
+  fit: ModelFit | null;
+}
+
+export interface TranslationCatalog {
+  pull: TranslationPullState;
+  models: CatalogModel[];
 }
 
 /** Translation models; "" = none set on the compute host. */
@@ -1404,6 +1444,91 @@ function translationModels(v: unknown, path: string): string[] | null {
     dropTranslationField(`${path}[${i}]`, "not a model name");
     return false;
   });
+}
+
+/** Same bounds as the engine (`remote/protocol.py`) and Rust. */
+const MAX_CATALOG_TEXT_CHARS = 64;
+const MAX_CATALOG_GB = 1024;
+const MAX_CATALOG_REGIONS = 8;
+const REGION_PATTERN = /^[A-Za-z0-9-]{1,16}$/;
+/**
+ * Control, format (bidi overrides), unassigned and private-use characters, and line separators.
+ * A second gate: the engine already applied Python's stricter `isprintable()` (protocol.py `_catalog_text`).
+ */
+const UNPRINTABLE = /[\p{C}\p{Zl}\p{Zp}]/u;
+
+function catalogText(o: Obj, key: string, path: string): string {
+  const v = o[key];
+  if (typeof v !== "string" || v === "" || [...v].length > MAX_CATALOG_TEXT_CHARS || UNPRINTABLE.test(v)) {
+    throw new ValidationError(`${path}.${key}`, `expected 1–${MAX_CATALOG_TEXT_CHARS} printable characters`);
+  }
+  return v;
+}
+
+function catalogEntry(v: unknown, path: string): CatalogModel {
+  const o = obj(v, path);
+  if (!isTranslationModelName(o.name)) throw new ValidationError(`${path}.name`, "not a model name");
+  const gb = o.approx_gb;
+  if (gb !== null && gb !== undefined && (typeof gb !== "number" || !Number.isFinite(gb) || gb < 0 || gb > MAX_CATALOG_GB)) {
+    throw new ValidationError(`${path}.approx_gb`, `expected a number in 0–${MAX_CATALOG_GB}`);
+  }
+  const regions = o.excluded_regions;
+  if (
+    !Array.isArray(regions) ||
+    regions.length > MAX_CATALOG_REGIONS ||
+    !regions.every((r) => typeof r === "string" && REGION_PATTERN.test(r))
+  ) {
+    throw new ValidationError(`${path}.excluded_regions`, "expected a short list of regions");
+  }
+  const roles = o.recommended_for;
+  if (
+    !Array.isArray(roles) ||
+    !roles.every((r) => r === "fast" || r === "final") ||
+    new Set(roles).size !== roles.length
+  ) {
+    throw new ValidationError(`${path}.recommended_for`, "expected fast and/or final");
+  }
+  // A missing fit is unknown (null), as in the engine and Rust.
+  return {
+    name: o.name,
+    label: catalogText(o, "label", path),
+    approx_gb: typeof gb === "number" ? gb : null,
+    license: catalogText(o, "license", path),
+    commercial_use: flag(o, "commercial_use", path),
+    excluded_regions: regions as string[],
+    recommended_for: roles as CatalogModel["recommended_for"],
+    fit: modelFit(o, "fit", path),
+  };
+}
+
+/**
+ * The models the compute host can download; null (dropped alone) when the
+ * catalog itself is malformed. A malformed or repeated entry is skipped.
+ */
+function translationCatalog(v: unknown, path: string): TranslationCatalog | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== "object" || Array.isArray(v)) return dropTranslationField(path, "expected an object");
+  const o = v as Obj;
+  if (!(TRANSLATION_PULL_STATES as readonly unknown[]).includes(o.pull)) {
+    return dropTranslationField(`${path}.pull`, "not a known state");
+  }
+  const entries = o.models;
+  if (!Array.isArray(entries) || entries.length > MAX_HOST_TRANSLATION_MODELS) {
+    return dropTranslationField(`${path}.models`, `expected an array of at most ${MAX_HOST_TRANSLATION_MODELS}`);
+  }
+  const models: CatalogModel[] = [];
+  entries.forEach((e, i) => {
+    const at = `${path}.models[${i}]`;
+    try {
+      const entry = catalogEntry(e, at);
+      if (models.some((m) => m.name === entry.name)) dropTranslationField(at, "repeats a model");
+      else models.push(entry);
+    } catch (err) {
+      if (!(err instanceof ValidationError)) throw err;
+      dropTranslationField(at, err.message);
+    }
+  });
+  return { pull: o.pull as TranslationPullState, models };
 }
 
 /** Missing (an older compute host) or null reads as null (無法判斷). */
@@ -1485,6 +1610,7 @@ function hostInfoStrict(v: unknown): HostInfo {
     models: models.map((m, i) => hostModel(m, `${p}.models[${i}]`)),
     translation_model: hostTranslationModel(o.translation_model, `${p}.translation_model`),
     translation_models: translationModels(o.translation_models, `${p}.translation_models`),
+    translation_catalog: translationCatalog(o.translation_catalog, `${p}.translation_catalog`),
   };
 }
 

@@ -14,7 +14,8 @@
 
 「選擇模型」與連進來的電腦看到的是同一份能力（`remote.capacity`，docs/specs/compute-capacity.md
 「六」）。提供運算中，配對過的電腦也可以改這台的模型、請這台下載（「七」，`_HeadlessManager`）：
-寫進同一個設定檔、直接用 ASR 的下載函式，並在終端機印出誰改了什麼與下載進度。
+寫進同一個設定檔、直接用 ASR 的下載函式（翻譯模型用這台 Ollama 的下載，
+docs/specs/host-translation-download.md），並在終端機印出誰改了什麼與下載進度。
 """
 
 import json
@@ -24,7 +25,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, Protocol
 
 from kikitori.config import (
     Settings,
@@ -36,8 +37,10 @@ from kikitori.hardware.speed import SpeedStore, speed_path_for
 from kikitori.remote.capacity import (
     HostCapacity,
     HostCapacitySource,
+    PullState,
     default_detect,
     default_downloaded,
+    pull_state_of,
 )
 from kikitori.remote.identity import (
     Identity,
@@ -52,6 +55,8 @@ from kikitori.remote.manage import (
     SETTINGS_SAVE_DETAIL,
     HostManageError,
     ProgressFn,
+    TranslationServerFacts,
+    translation_pull_problem,
 )
 from kikitori.remote.network import is_allowed_listen_host, is_allowed_source
 from kikitori.remote.pair_net import (
@@ -112,6 +117,34 @@ def default_download_asr(
     from kikitori.pipeline.factory import download_asr_model
 
     download_asr_model(model_id, on_bytes, cancel)
+
+
+class TranslationServer(Protocol):
+    """這台的翻譯伺服器（`engine.services.DefaultTranslationModels` 符合）：狀態與下載。"""
+
+    def server_state(self, settings: Settings) -> TranslationServerFacts:
+        """連線檢查（最久數秒）；任何錯誤都放進結果，不丟例外。"""
+        ...
+
+    def pull(
+        self,
+        settings: Settings,
+        model: str,
+        progress: Callable[[int, int], None],
+        cancel: threading.Event,
+    ) -> None:
+        """請 Ollama 下載模型（阻塞）；失敗時丟例外。"""
+        ...
+
+
+def default_translation() -> TranslationServer:
+    """真的翻譯伺服器（與 GUI 引擎同一份實作）。
+
+    延後匯入：kikitori.engine 套件匯入時會回頭匯入本模組（engine.remote_service）。
+    """
+    from kikitori.engine.services import DefaultTranslationModels
+
+    return DefaultTranslationModels()
 
 
 def fingerprint(spki: bytes) -> str:
@@ -267,6 +300,7 @@ class ComputeHost:
         capacity: HostCapacitySource | None = None,
         vram: VramFn = query_vram,
         download_asr: DownloadFn = default_download_asr,
+        translation: TranslationServer | None = None,
     ) -> None:
         """
         Args:
@@ -278,6 +312,8 @@ class ComputeHost:
                 硬體偵測與模型快取。
             vram: 目前顯示卡記憶體（「目前負荷」用）。
             download_asr: 別台請這台下載 ASR 模型時用的下載函式。
+            translation: 這台的翻譯伺服器（別台請這台下載翻譯模型、`HostInfo` 的
+                `translation_catalog.pull`）；None 時第一次用到才建立真的實作。
         """
         self.store = store
         self.identity = identity
@@ -285,11 +321,13 @@ class ComputeHost:
         self.app_version = app_version
         # 與 GUI 共用同一個設定資料夾，所以實測速度也共用同一份 speed.json
         self.speed = SpeedStore(speed_path_for(store.path))
+        self._translation = translation
         self.capacity: HostCapacitySource = capacity or HostCapacity(
             self.reload_settings,
             detect=default_detect,
             downloaded=default_downloaded,
             speed=self.speed,
+            pull=self.pull_state,
         )
         self.vram = vram
         self.download_asr = download_asr
@@ -301,6 +339,17 @@ class ComputeHost:
         self._downloads_lock = threading.Lock()
         self._downloads: dict[str, threading.Event] = {}
         """別台請這台下載、還在進行的 ASR 模型 → 取消用的事件。"""
+
+    @property
+    def translation(self) -> TranslationServer:
+        """這台的翻譯伺服器。"""
+        if self._translation is None:
+            self._translation = default_translation()
+        return self._translation
+
+    def pull_state(self, settings: Settings, info: object) -> PullState:
+        """`HostInfo.translation_catalog.pull`：與別台真的要求下載時的檢查一致。"""
+        return pull_state_of(self.translation.server_state(settings))
 
     @property
     def settings(self) -> Settings:
@@ -460,20 +509,72 @@ class _HeadlessManager:
             HostManageError: `download_in_progress`；`settings_error`（下載執行緒開不起來，
                 登記已撤銷）。
         """
-        cancel = self._host.begin_download(model)
+        self._start(
+            by,
+            model,
+            model,
+            progress,
+            lambda report, cancel: self._host.download_asr(model, report, cancel),
+        )
+        self._say(f"「{by}」要這台下載辨識模型 {model}…")
+
+    def start_translation_pull(self, by: str, model: str, progress: ProgressFn) -> None:
+        """請這台的翻譯伺服器（Ollama）在背景下載翻譯模型；進度印在終端機並回報給 `progress`。
+
+        要連線檢查翻譯伺服器（數秒）。下載結束（成功或失敗）後清掉能力快取，那台下一次讀
+        `HostInfo` 就看得到新模型。
+
+        Raises:
+            HostManageError: `translation_server_unreachable`、`translation_server_auth_failed`、
+                `pull_unsupported`、`download_in_progress`、`settings_error`。
+        """
+        settings = self._host.reload_settings()
+        translation = self._host.translation
+        state = translation.server_state(settings)
+        problem = translation_pull_problem(state)
+        if problem is not None:
+            logger.warning(
+                "cannot download %s for %s: %s", model, by, getattr(state, "error", "")
+            )
+            raise problem
+
+        def pull(report: Callable[[int, int], None], cancel: threading.Event) -> None:
+            try:
+                translation.pull(settings, model, report, cancel)
+            finally:
+                self._host.capacity.invalidate()
+
+        # 登記的鍵加前綴：與辨識模型的 id 分開（兩邊的名稱規則不同，但不要依賴這一點）
+        self._start(by, model, f"translation:{model}", progress, pull)
+        self._say(f"「{by}」要這台下載翻譯模型 {model}…")
+
+    def _start(
+        self,
+        by: str,
+        model: str,
+        key: str,
+        progress: ProgressFn,
+        download: Callable[[Callable[[int, int], None], threading.Event], None],
+    ) -> None:
+        """登記並在背景執行 `download`。
+
+        Raises:
+            HostManageError: `download_in_progress`；`settings_error`（下載執行緒開不起來，
+                登記已撤銷）。
+        """
+        cancel = self._host.begin_download(key)
         try:
             threading.Thread(
                 target=self._run,
-                args=(model, progress, cancel),
+                args=(model, key, progress, cancel, download),
                 name=f"host-download-{model}",
                 daemon=True,
             ).start()
         except RuntimeError as exc:
             # 開不了執行緒（資源耗盡）：不撤銷登記的話，這個模型之後永遠是「已在下載」
             logger.error("cannot start downloading %s for %s: %s", model, by, exc)
-            self._host.end_download(model)
+            self._host.end_download(key)
             raise HostManageError("settings_error", DOWNLOAD_START_DETAIL) from exc
-        self._say(f"「{by}」要這台下載辨識模型 {model}…")
 
     def _say(self, line: str) -> None:
         """印到終端機；終端機壞掉（例如 SSH 斷了）只記 log，不能讓提出要求的電腦收不到結果。"""
@@ -482,7 +583,14 @@ class _HeadlessManager:
         except Exception:
             logger.exception("cannot print to the terminal: %s", line)
 
-    def _run(self, model: str, progress: ProgressFn, cancel: threading.Event) -> None:
+    def _run(
+        self,
+        model: str,
+        key: str,
+        progress: ProgressFn,
+        cancel: threading.Event,
+        download: Callable[[Callable[[int, int], None], threading.Event], None],
+    ) -> None:
         last_relay = 0.0
         last_percent = -10
         total = 0
@@ -500,10 +608,10 @@ class _HeadlessManager:
                 self._say(f"  {model}：{percent}%")
 
         try:
-            self._host.download_asr(model, report, cancel)
+            download(report, cancel)
         except Exception as exc:
             logger.exception("downloading %s for another computer failed", model)
-            self._host.end_download(model)
+            self._host.end_download(key)
             self._say(f"  {model}：下載失敗（{exc}）")
             # 例外原文可能含這台的檔案路徑：回給那台只用通用字句（完整原因在上面的 log）；
             # 代碼不含個資，讓那台說得出下一步（清出空間、重新下載…）
@@ -513,7 +621,7 @@ class _HeadlessManager:
             code = classify_download_error(exc, cancelled=cancel.is_set())
             progress(0, total, "error", DOWNLOAD_FAILED_DETAIL, code)
             return
-        self._host.end_download(model)
+        self._host.end_download(key)
         self._say(f"  {model}：完成")
         progress(total, total, "done", None)
 

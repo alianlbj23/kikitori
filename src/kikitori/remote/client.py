@@ -34,7 +34,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -84,6 +84,9 @@ _HOST_TO_LOCAL_ERROR = {
     "translation_model_missing": "remote_translation_model_missing",
     "download_in_progress": "remote_download_in_progress",
     "settings_error": "remote_error",
+    "translation_server_unreachable": "remote_translation_server_unreachable",
+    "translation_server_auth_failed": "remote_translation_server_auth_failed",
+    "pull_unsupported": "remote_pull_unsupported",
 }
 """B 的 `host.error.code` → A 的錯誤碼（`settings_error` 是 B 那邊的問題，A 的使用者無從處理）。"""
 READ_TIMEOUT = 0.1
@@ -1211,8 +1214,15 @@ ProgressSink = Callable[[dict[str, Any]], None]
 """`{model, downloaded_bytes, total_bytes, state, error}`（已驗證）。"""
 
 
+HostDownloadKind = Literal["asr", "translation"]
+
+
 class HostDownload:
-    """請運算主機下載一個 ASR 模型並追蹤進度（compute-capacity 七）。
+    """請運算主機下載一個模型並追蹤進度（compute-capacity 七）。
+
+    `kind="asr"`：registry 裡的辨識模型（`host.download`）；`kind="translation"`：B 的翻譯伺服器
+    下載內建清單裡的翻譯模型（`host.pull_translation`，docs/specs/host-translation-download.md，
+    只在 B 的 `HostInfo.translation_catalog` 不是 null 時用）。兩種的回覆與進度相同。
 
     `start()` 連線並等 B 回「開始下載」（錯誤以 `RemoteError` 回報），`follow()` 在呼叫端的
     背景執行緒上讀進度直到結束。中途斷線不影響 B 的下載（那是 B 自己的），只是 A 看不到進度。
@@ -1229,14 +1239,17 @@ class HostDownload:
         model: str,
         timeout: float = MANAGE_TIMEOUT,
         silence: float | None = None,
+        kind: HostDownloadKind = "asr",
     ) -> None:
         """
         Args:
-            model: registry 裡的 ASR 模型 id（是否認得由 B 判斷）。
+            model: registry 裡的 ASR 模型 id，或內建清單裡的翻譯模型名稱（是否認得由 B 判斷）。
             timeout: `start()` 的上限（連線、握手、等 B 回覆）。
             silence: `follow()` 時多久沒收到任何訊息就當作斷線；None 用 `DOWNLOAD_SILENCE_SECS`。
+            kind: 辨識模型（`asr`）或翻譯模型（`translation`）。
         """
         self.model = model
+        self.kind: HostDownloadKind = kind
         self._client = _connection_only(
             identity=identity,
             servers=servers,
@@ -1255,13 +1268,19 @@ class HostDownload:
 
         Raises:
             RemoteError: 連線錯誤、`remote_unknown_model`、`remote_download_in_progress`、
-                `remote_error`。
+                `remote_error`；翻譯模型另有 `remote_translation_server_unreachable`、
+                `remote_translation_server_auth_failed`、`remote_pull_unsupported`。
         """
         deadline = time.monotonic() + self._timeout
         conn = self._client._open("manage", deadline)
         self._conn = conn
+        request = (
+            rp.client_pull_translation(self.model)
+            if self.kind == "translation"
+            else rp.client_download(self.model)
+        )
         try:
-            conn.link.send(rp.client_download(self.model))
+            conn.link.send(request)
             reply = self._client._recv_handshake(conn, _left(deadline))
             if reply["type"] == "host.error":
                 raise _host_error(reply)

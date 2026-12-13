@@ -128,6 +128,7 @@ import {
 import { applyLoad, emptyLoad, loadView, type LoadState, type LoadView } from "../lib/load";
 import {
   applyHostDownload,
+  catalogBlockedText,
   comboWarning,
   currentTranslation,
   downloadPercent,
@@ -135,6 +136,7 @@ import {
   hostDownloadRows,
   hostManageErrorText,
   hostSlotOptions,
+  hostTranslationRows,
   needsOverConfirm,
   overConfirmText,
   setModelArgs,
@@ -598,7 +600,8 @@ interface RowNote {
 /** The second "yes" a 超出負荷 choice needs (lib/host-models.ts). */
 type HostConfirm =
   | { kind: "set"; model: ModelKind; slot: ModelSlot; id: string }
-  | { kind: "download"; id: string };
+  | { kind: "download"; id: string }
+  | { kind: "pull"; id: string };
 
 /** `remote_host_info` as the screens need it: never asked, in flight, answered or failed. */
 interface HostInfoState {
@@ -6583,8 +6586,7 @@ function drawHostModels(): void {
           field("translation", "final", "hostModels.translationFinal", null, trFinal),
         )
       : h("p", { class: "field-help" }, t("hostModels.translationNone")),
-    // M13: the compute host's translation models are installed there, not from this computer.
-    h("p", { class: "field-help" }, t("hostModels.translationOnHost")),
+    ...hostTranslationCatalog(host, locked),
     hostStatusLine(false),
     h("h3", { class: "host-subhead" }, t("hostModels.more")),
     hostDownloadList(host, locked),
@@ -6597,45 +6599,12 @@ function hostDownloadList(host: HostInfo, locked: boolean): HTMLElement {
   if (!rows.length) return h("p", { class: "field-help" }, t("hostModels.moreNone"));
   const list = h("ul", { class: "host-downloads" });
   for (const row of rows) {
-    const p = row.progress;
-    let action: HTMLElement;
-    if (p && p.state === "downloading") {
-      action = h(
-        "div",
-        { class: "progress" },
-        h("progress", { max: 100, value: downloadPercent(p) ?? 0, "aria-label": t("asr.progressLabel", { model: row.id }) }),
-        h("span", {}, downloadText(p)),
-      );
-    } else {
-      const failed = p?.state === "error";
-      // After a failure the sentence says 「重新下載」: the button is called that too (N3).
-      const button = h(
-        "button",
-        { type: "button", class: "ghost", "aria-label": t(failed ? "asr.redownloadLabel" : "asr.downloadLabel", { model: row.id }) },
-        failed ? t("common.redownload") : t("hostModels.download"),
-      );
-      button.disabled = locked || hostLocked();
-      button.addEventListener("click", () => void downloadOnHost(row.id, false));
-      action = h("div", {}, p?.state === "error" ? h("p", { class: "field-error" }, downloadText(p)) : null, button);
-    }
+    const action = hostDownloadAction(row.id, row.progress, locked, () => void downloadOnHost(row.id, false));
     const pending = state.hostConfirm;
-    let confirm: HTMLElement | null = null;
-    if (pending?.kind === "download" && pending.id === row.id) {
-      const yes = h("button", { type: "button", class: "danger" }, t("hostModels.downloadYes"));
-      yes.disabled = hostLocked();
-      yes.addEventListener("click", () => void downloadOnHost(row.id, true));
-      const no = h("button", { type: "button", class: "ghost" }, t("host.overNo"));
-      no.addEventListener("click", () => {
-        state.hostConfirm = null;
-        renderHostInfo();
-      });
-      confirm = h(
-        "div",
-        { class: "delete-confirm host-confirm", role: "alertdialog" },
-        h("p", {}, t("hostModels.downloadHeavy", { model: row.id })),
-        h("div", { class: "gpu-actions" }, yes, no),
-      );
-    }
+    const confirm =
+      pending?.kind === "download" && pending.id === row.id
+        ? hostDownloadConfirm(row.id, () => void downloadOnHost(row.id, true))
+        : null;
     list.append(
       h(
         "li",
@@ -6656,6 +6625,136 @@ function hostDownloadList(host: HostInfo, locked: boolean): HTMLElement {
     );
   }
   return list;
+}
+
+/**
+ * A download's progress bar while it runs; otherwise 在運算主機下載 (重新下載
+ * after a failure, under the reason). Shared by speech and translation models.
+ */
+function hostDownloadAction(
+  model: string,
+  p: HostDownloadProgress | null,
+  locked: boolean,
+  start: () => void,
+): HTMLElement {
+  if (p && p.state === "downloading") {
+    return h(
+      "div",
+      { class: "progress" },
+      h("progress", { max: 100, value: downloadPercent(p) ?? 0, "aria-label": t("asr.progressLabel", { model }) }),
+      h("span", {}, downloadText(p)),
+    );
+  }
+  const failed = p?.state === "error";
+  // After a failure the sentence says 「重新下載」: the button is called that too (N3).
+  const button = h(
+    "button",
+    { type: "button", class: "ghost", "aria-label": t(failed ? "asr.redownloadLabel" : "asr.downloadLabel", { model }) },
+    failed ? t("common.redownload") : t("hostModels.download"),
+  );
+  button.disabled = locked || hostLocked();
+  button.addEventListener("click", start);
+  return h("div", {}, p?.state === "error" ? h("p", { class: "field-error" }, downloadText(p)) : null, button);
+}
+
+/** 「這個模型超出負荷，仍要下載？」 under a 超出負荷 model's row. */
+function hostDownloadConfirm(model: string, yesClick: () => void): HTMLElement {
+  const yes = h("button", { type: "button", class: "danger" }, t("hostModels.downloadYes"));
+  yes.disabled = hostLocked();
+  yes.addEventListener("click", yesClick);
+  const no = h("button", { type: "button", class: "ghost" }, t("host.overNo"));
+  no.addEventListener("click", () => {
+    state.hostConfirm = null;
+    renderHostInfo();
+  });
+  return h(
+    "div",
+    { class: "delete-confirm host-confirm", role: "alertdialog" },
+    h("p", {}, t("hostModels.downloadHeavy", { model })),
+    h("div", { class: "gpu-actions" }, yes, no),
+  );
+}
+
+/**
+ * The built-in translation models the compute host has not installed, each
+ * with 在運算主機下載 or its progress (docs/specs/host-translation-download.md).
+ * An older compute host sends no list: the page then says to install them there.
+ */
+function hostTranslationCatalog(host: HostInfo, locked: boolean): HTMLElement[] {
+  const rows = hostTranslationRows(host, state.hostDownloads);
+  // M13: an older compute host installs its translation models itself.
+  if (rows === null) return [h("p", { class: "field-help" }, t("hostModels.translationOnHost"))];
+  const blocked = catalogBlockedText(host);
+  const out: HTMLElement[] = [h("h4", { class: "host-subhead" }, t("hostModels.catalogHeading"))];
+  if (blocked) out.push(h("p", { class: "field-error" }, blocked));
+  if (!rows.length) {
+    out.push(h("p", { class: "field-help" }, t("hostModels.catalogNone")));
+    return out;
+  }
+  const list = h("ul", { class: "host-downloads" });
+  for (const row of rows) {
+    const action = hostDownloadAction(row.name, row.progress, locked || blocked !== null, () => void pullOnHost(row.name, false));
+    const pending = state.hostConfirm;
+    const confirm =
+      pending?.kind === "pull" && pending.id === row.name ? hostDownloadConfirm(row.label, () => void pullOnHost(row.name, true)) : null;
+    list.append(
+      h(
+        "li",
+        {},
+        h("span", { class: "model-id" }, row.label),
+        row.showName ? h("span", { class: "field-help" }, row.name) : null,
+        row.size ? h("span", { class: "field-help" }, row.size) : null,
+        h(
+          "span",
+          { class: "perf-tags" },
+          ...row.tags.map((tag) =>
+            h("span", { class: "perf-tag", "data-kind": tag.kind, "data-tone": tag.tone }, (tag.tone === "over" ? "⚠ " : "") + tag.text),
+          ),
+          row.recommended ? h("span", { class: "tag" }, row.recommended) : null,
+          ...row.notes.map((note) => h("span", { class: "tag tag-warn" }, note)),
+        ),
+        h("span", { class: "field-help" }, row.license),
+        action,
+        confirm,
+      ),
+    );
+  }
+  out.push(list);
+  return out;
+}
+
+/** 在運算主機下載 a translation model: a 超出負荷 one asks once (downloading it is still allowed). */
+async function pullOnHost(name: string, confirmed: boolean): Promise<void> {
+  const host = state.hostInfo.host;
+  if (!host) return;
+  if (!confirmed && host.translation_catalog?.models.find((m) => m.name === name)?.fit === "over") {
+    state.hostConfirm = { kind: "pull", id: name };
+    renderHostInfo();
+    el.modelsHostBody.querySelector<HTMLButtonElement>(".host-confirm .ghost")?.focus();
+    return;
+  }
+  state.hostConfirm = null;
+  // Shown at once; the compute host's events take over from here.
+  state.hostDownloads = applyHostDownload(state.hostDownloads, {
+    model: name,
+    model_kind: "translation",
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    state: "downloading",
+    error: null,
+    code: null,
+  });
+  renderHostInfo();
+  try {
+    await api.remoteHostPullTranslation(name);
+  } catch (e) {
+    console.error("remote_host_pull_translation failed:", describeError(e), e);
+    const next = new Map(state.hostDownloads);
+    next.delete(name);
+    state.hostDownloads = next;
+    notices.add(failureNotice("error.hostDownload", () => hostManageErrorText(engineCode(e), describeError(e))));
+    renderHostInfo();
+  }
 }
 
 /**
@@ -6727,6 +6826,7 @@ async function downloadOnHost(id: string, confirmed: boolean): Promise<void> {
   // Shown at once; the compute host's events take over from here.
   state.hostDownloads = applyHostDownload(state.hostDownloads, {
     model: id,
+    model_kind: "asr",
     downloaded_bytes: 0,
     total_bytes: 0,
     state: "downloading",
