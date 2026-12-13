@@ -1272,6 +1272,8 @@ class KeepWarmTest(unittest.TestCase):
         self.assertIsNotNone(keep)
         self.assertEqual(keep.interval, 240.0)
         self.assertFalse(keep.is_running)  # pipeline.start() 才啟動
+        # 先閒置一段明顯的時間：只差幾微秒時，CI 的排程抖動會讓翻譯後的閒置反而比較長
+        time.sleep(0.05)
         before = keep.idle_for()
         request = TranslationRequest("はい。", "ja", "zh-TW")
         self.assertEqual(result.final_translator.translate(request), "好")
