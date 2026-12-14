@@ -386,3 +386,26 @@
 
 **下一步**
 - 7B 下載完 → 測翻譯 → push `release/v0.10.0`、開 PR、CI 通過後合併 → 確認 Release 與 `latest.json` → 更新 GX10。
+
+## 2026-12-14 19:05 — HY-MT1.5 7B 在 GX10 下載成功，發布 v0.10.0，GX10 更新
+
+**完成**
+- GX10 用新版下載流程裝好 `hy-mt1.5-7b:latest`（18:14 開始、18:58 完成，約 44 分鐘）：模型 ID `9069cca2b3dd`，與開發機手動建的版本相同；暫用的 hf.co 名稱已刪。GX10 現在有 HY-MT1.5 1.8B 與 7B。
+- 發布 PR #31（版號 0.10.0、發布說明、README 連結、上一筆進度紀錄）合併為 `c3914f5`，release workflow（run 49271445460）全部成功，Release v0.10.0 為 Latest。
+- GX10 更新到 `c3914f5`（`uv sync` 把 kikitori 0.9.0 → 0.10.0），19:14 重開 kikitori server，`100.112.132.126:47100` 提供運算中。
+
+**指令與結果**
+- GX10 `/api/chat` 用 `hy-mt1.5-7b:latest` 翻「みんな、今日も配信に来てくれてありがとう！スパチャもありがとうね。」→「大家，感謝你們今天還來參加直播！也感謝斯帕查。」：模型正常。スパチャ 音譯成「斯帕查」是 HY-MT 7B 已知的弱點（`translate/glossary.py`），字幕裡由術語表處理；這次直接呼叫模型，沒經過術語表。
+- 7B 下載過程：前 40 分鐘走走停停（Ollama 一直 `part N stalled; retrying`），最後約 1 分鐘抓完剩下的 1.6 GB；每次停頓都不到 5 分鐘且之後有增加，沒觸發新的逾時（符合設計）。
+- PR #31 CI → 20 項通過、6 項發布專用工作跳過
+- release workflow（run 49271445460）→ gate、三個平台的 build／Python 測試／engine bundle／app、licenses、assemble、publish 全部成功
+- `gh release view v0.10.0` → 非 draft、非 prerelease，10 個附檔（exe、dmg、app.tar.gz、AppImage、deb、4 個 .sig、latest.json）；`releases/latest` 為 v0.10.0；`latest.json` 版本 0.10.0、7 個平台
+- GX10 重開前確認 47100 沒有連線；重開後只有一組 19:14:05 啟動的 server 行程，`importlib.metadata` 版本 0.10.0
+
+**未完成 / 卡住**
+- Ollama 從 hf.co 下載在 GX10 上很慢、時快時慢，原因未查明（curl 16 條並行約 68 MB/s）。
+- 介面上翻譯模型介紹的排版還沒實機看過；Sakura 的 HF repo 改名（307）未驗證。
+
+**下一步**
+- Windows 端更新到 v0.10.0（app 內更新或下載安裝檔）。
+- 從 Windows 實機看翻譯模型介紹，並在運算主機的選單選用 HY-MT1.5 7B 跑一場字幕。
