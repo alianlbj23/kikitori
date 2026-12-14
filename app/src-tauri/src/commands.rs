@@ -21,6 +21,7 @@ use crate::output::{self, OutputFolder};
 use crate::overlay::{
     MAX_LOCALE_LEN, OVERLAY_LABEL, OverlaySnapshot, OverlayState, OverlayStatus, OverlayStyle,
 };
+use crate::secrets::{self, KeyStatus, KeyStoreState};
 
 type CmdResult<T> = Result<T, RequestError>;
 
@@ -587,6 +588,70 @@ pub fn remote_unpair_params(spki: &str, role: &str) -> Result<Value, RequestErro
         return Err(invalid("role must be \"peer\" or \"server\""));
     }
     Ok(json!({ "spki": spki, "role": role }))
+}
+
+// --- Translation API key (docs/specs/translation-api-key.md) ---------------
+
+/// Whether a translation API key is stored in the keychain, and its last four
+/// characters. Never returns the key.
+#[tauri::command]
+pub async fn translation_key_status(store: State<'_, KeyStoreState>) -> CmdResult<KeyStatus> {
+    let store = store.0.clone();
+    tokio::task::spawn_blocking(move || secrets::status(store.as_ref()))
+        .await
+        .map_err(|e| invalid(format!("reading the keychain failed: {e}")))
+}
+
+/// Saves the key in the keychain and hands it to the running engine.
+#[tauri::command]
+pub async fn translation_key_set(
+    bridge: State<'_, EngineBridge>,
+    store: State<'_, KeyStoreState>,
+    key: String,
+) -> CmdResult<KeyStatus> {
+    let key = secrets::check_key(&key).map_err(invalid)?;
+    let writer = store.0.clone();
+    let saved = key.clone();
+    tokio::task::spawn_blocking(move || writer.set(&saved))
+        .await
+        .map_err(|e| invalid(format!("writing the keychain failed: {e}")))?
+        .map_err(keychain_error)?;
+    hand_key_to_engine(&bridge, Some(&key)).await;
+    Ok(KeyStatus::of(Some(&key)))
+}
+
+/// Removes the key from the keychain and from the running engine.
+#[tauri::command]
+pub async fn translation_key_clear(
+    bridge: State<'_, EngineBridge>,
+    store: State<'_, KeyStoreState>,
+) -> CmdResult<KeyStatus> {
+    let writer = store.0.clone();
+    tokio::task::spawn_blocking(move || writer.delete())
+        .await
+        .map_err(|e| invalid(format!("writing the keychain failed: {e}")))?
+        .map_err(keychain_error)?;
+    hand_key_to_engine(&bridge, None).await;
+    Ok(KeyStatus::of(None))
+}
+
+fn keychain_error(e: secrets::StoreError) -> RequestError {
+    log::warn!("keychain: {}", e.detail());
+    RequestError::Engine {
+        code: e.code().to_string(),
+        message: e.detail().to_string(),
+    }
+}
+
+/// The keychain is the source of truth: when the engine is not running (or
+/// restarting) it reads the key at its next start, so a failure here is only logged.
+async fn hand_key_to_engine(bridge: &EngineBridge, key: Option<&str>) {
+    if let Err(e) = bridge
+        .request("secrets.set_translation_key", json!({ "key": key }), QUICK)
+        .await
+    {
+        log::warn!("the engine did not take the new translation API key: {e}");
+    }
 }
 
 /// This computer's identity, compute-host server state, trusted computers and
