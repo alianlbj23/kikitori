@@ -14,6 +14,7 @@ import { NVIDIA_EULA_URL, canOpenTranslationLicense } from "./combination";
 import { MACOS_PRIVACY_SETTINGS_URLS } from "./format";
 import { t, tp, type StringKey } from "./i18n";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
+import { parseKeyStatus, type KeyStatus } from "./translation-service";
 import type {
   AboutInfo,
   AppliedRecommendation,
@@ -210,6 +211,18 @@ export const api = {
    */
   async sessionSetFurigana(enabled: boolean): Promise<SettingsResult> {
     return parseSettingsResult(await invoke("session_set_furigana", { enabled }));
+  },
+  /** Whether a translation API key is in the system keychain (never the key itself). */
+  async translationKeyStatus(): Promise<KeyStatus> {
+    return parseKeyStatus(await invoke("translation_key_status"));
+  },
+  /** Saves the key in the system keychain and hands it to the running engine. */
+  async translationKeySet(key: string): Promise<KeyStatus> {
+    return parseKeyStatus(await invoke("translation_key_set", { key }));
+  },
+  /** Removes the key from the system keychain and from the running engine. */
+  async translationKeyClear(): Promise<KeyStatus> {
+    return parseKeyStatus(await invoke("translation_key_clear"));
   },
   async about(): Promise<AboutInfo> {
     return parseAbout(await invoke("app_about"));
@@ -494,6 +507,9 @@ const ENGINE_CODES: Readonly<Record<string, StringKey>> = {
   remote_identity_error: "error.code.remote_identity_error",
   remote_pairing_closed: "error.code.remote_pairing_closed",
   remote_not_found: "error.code.remote_not_found",
+  // Raised by the app itself (src-tauri/src/secrets.rs), not the engine, in the same shape.
+  keychain_unavailable: "error.code.keychain_unavailable",
+  keychain_failed: "error.code.keychain_failed",
 };
 
 /** User-facing explanation for any error thrown by the wrappers above. */

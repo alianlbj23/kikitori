@@ -318,6 +318,15 @@ import { applySubtitle, emptySubtitles, lineDisplay, type SubtitleLine, type Sub
 import { isTranslationServerLog, translationGuide, type GuideView } from "../lib/translation-guide";
 import { CUSTOM_TRANSLATION_MODEL, translationPicker } from "../lib/translation-picker";
 import { setShowTranslation } from "../lib/translation-toggle";
+import {
+  baseUrlFor,
+  checkKeyInput,
+  keyField,
+  sendsTextAway,
+  serviceOf,
+  type KeyStatus,
+  type TranslationService,
+} from "../lib/translation-service";
 import type {
   AboutInfo,
   AppliedRecommendation,
@@ -420,6 +429,18 @@ const CHECK_DEBOUNCE_MS = 350;
 const GPU_RUNTIME_ID = "gpu-runtime";
 
 type Page = "transcript" | "models" | "settings";
+
+/** Settings → 翻譯服務: what is known about the stored API key (never the key itself). */
+interface TranslationKeyView {
+  status: KeyStatus | null;
+  /** Reading the status failed (shown under the field). */
+  statusError: unknown;
+  /** The last save or delete failed, or what was typed is not a key. */
+  actionError: unknown;
+  busy: boolean;
+  /** 刪除金鑰 is asking to confirm. */
+  confirmClear: boolean;
+}
 
 interface State {
   bridge: BridgeStatus | null;
@@ -539,6 +560,8 @@ interface State {
   identityReset: "idle" | "confirm" | "busy";
   /** 恢復預設外觀 is asking to confirm / being applied. */
   appearanceConfirm: boolean;
+  /** The translation API key in the system keychain (Settings → 翻譯服務). */
+  translationKey: TranslationKeyView;
   appearanceBusy: boolean;
   /** 術語表「還原」 is asking to confirm (S13). */
   glossaryResetConfirm: boolean;
@@ -715,6 +738,7 @@ const state: State = {
   identityReset: "idle",
   appearanceConfirm: false,
   appearanceBusy: false,
+  translationKey: { status: null, statusError: null, actionError: null, busy: false, confirmClear: false },
   glossaryResetConfirm: false,
   multiRole: null,
   rttMs: null,
@@ -915,6 +939,15 @@ const el = {
   comboReset: byId<HTMLButtonElement>("combo-reset"),
   comboStatus: byId("combo-status"),
   settingsForm: byId<HTMLFormElement>("settings-form"),
+  translationService: byId<HTMLSelectElement>("f-translation-service"),
+  translationCloudNote: byId("translation-cloud-note"),
+  apiKeyField: byId("api-key-field"),
+  apiKey: byId<HTMLInputElement>("f-api-key"),
+  apiKeySave: byId<HTMLButtonElement>("api-key-save"),
+  apiKeyError: byId("api-key-error"),
+  apiKeyStatus: byId("api-key-status"),
+  apiKeyClear: byId("api-key-clear"),
+  apiKeyHttps: byId("api-key-https"),
   settingsPath: byId("settings-path"),
   uiLocale: byId<HTMLSelectElement>("f-ui-locale"),
   settingsNav: byId("settings-nav"),
@@ -4887,6 +4920,7 @@ function fillForm(settings: Settings, force: readonly (keyof SettingsForm)[] = [
     showSettingsError(name, null);
   }
   renderPreview();
+  renderTranslationService();
 }
 
 function showSettingsError(field: keyof SettingsForm, message: string | null): void {
@@ -5116,6 +5150,194 @@ function wireSettingsForm(): void {
     commitSettingsField(input.name);
   });
   el.settingsForm.addEventListener("submit", (e) => e.preventDefault());
+}
+
+// ---------------------------------------------------------------- settings page: translation service and API key
+
+/**
+ * 其他 was picked while the address still points at a known service: the menu
+ * keeps saying 其他 while the address is edited, until another service is picked.
+ */
+let customServiceChosen = false;
+
+/** The service menu, the cloud note and the key field follow the address on screen. */
+function renderTranslationService(): void {
+  const baseUrl = settingsInput("base_url").value;
+  const service = customServiceChosen ? "custom" : serviceOf(baseUrl);
+  if (el.translationService.value !== service) el.translationService.value = service;
+  el.translationCloudNote.hidden = !sendsTextAway(baseUrl);
+  const field = keyField(baseUrl);
+  el.apiKeyField.hidden = field === "hidden";
+  el.apiKeyHttps.hidden = field !== "needs_https";
+}
+
+function pickTranslationService(service: TranslationService): void {
+  customServiceChosen = service === "custom";
+  const input = settingsInput("base_url");
+  if (service === "custom") {
+    renderTranslationService();
+    input.focus();
+    return;
+  }
+  const next = baseUrlFor(service, input.value);
+  if (input.value !== next) {
+    input.value = next;
+    // Saved like a typed address (lib/autosave.ts); its 已儲存 / 重試 shows next to the address.
+    commitSettingsField("base_url");
+  }
+  renderTranslationService();
+}
+
+function keychainReason(code: string): string {
+  return code === "keychain_unavailable" ? t("error.code.keychain_unavailable") : t("error.code.keychain_failed");
+}
+
+/** `force` rebuilds the delete button or question (the language changed). */
+function renderTranslationKey(force = false): void {
+  const k = state.translationKey;
+  const s = k.status;
+  let status = "";
+  if (k.statusError !== null) status = t("settings.apiKeyStatusFailed", { reason: describeError(k.statusError) });
+  else if (s?.error) status = t("settings.apiKeyStatusFailed", { reason: keychainReason(s.error) });
+  else if (s?.stored) status = s.hint ? t("settings.apiKeyStored", { hint: s.hint }) : t("settings.apiKeyStoredNoHint");
+  else if (s) status = t("settings.apiKeyNone");
+  setIfChanged(el.apiKeyStatus, "textContent", status);
+  let error = "";
+  if (k.actionError === "empty") error = t("settings.apiKeyEmpty");
+  else if (k.actionError === "invalid") error = t("settings.apiKeyInvalid");
+  else if (k.actionError !== null) error = describeError(k.actionError);
+  setIfChanged(el.apiKeyError, "textContent", error);
+  el.apiKeyField.classList.toggle("has-error", error !== "");
+  setAttributeIfChanged(el.apiKey, "aria-invalid", error !== "" ? "true" : "false");
+  el.apiKeySave.disabled = k.busy;
+  renderTranslationKeyClear(force);
+}
+
+/** 刪除金鑰 and its in-place question (the 恢復預設外觀 pattern). */
+function renderTranslationKeyClear(force: boolean): void {
+  const k = state.translationKey;
+  if (!k.confirmClear) {
+    if (!k.status?.stored) {
+      replace(el.apiKeyClear);
+      return;
+    }
+    const shown = el.apiKeyClear.querySelector<HTMLButtonElement>("#api-key-clear-open");
+    if (shown && !force) {
+      shown.disabled = k.busy;
+      return;
+    }
+    const open = h("button", { type: "button", class: "ghost", id: "api-key-clear-open" }, t("settings.apiKeyClear"));
+    open.disabled = k.busy;
+    open.addEventListener("click", () => {
+      k.confirmClear = true;
+      renderTranslationKey();
+      el.apiKeyClear.querySelector<HTMLButtonElement>(".delete-confirm .ghost")?.focus();
+    });
+    replace(el.apiKeyClear, open);
+    return;
+  }
+  if (el.apiKeyClear.querySelector(".delete-confirm") && !force) return;
+  const yes = h("button", { type: "button", class: "danger" }, t("settings.apiKeyClearYes"));
+  yes.addEventListener("click", () => void clearTranslationKey());
+  const no = h("button", { type: "button", class: "ghost" }, t("settings.apiKeyClearNo"));
+  no.addEventListener("click", () => closeTranslationKeyConfirm());
+  const box = h(
+    "div",
+    { class: "delete-confirm", role: "group" },
+    h("p", {}, t("settings.apiKeyClearConfirm")),
+    h("div", { class: "gpu-actions" }, yes, no),
+  );
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeTranslationKeyConfirm();
+  });
+  replace(el.apiKeyClear, box);
+}
+
+function closeTranslationKeyConfirm(): void {
+  state.translationKey.confirmClear = false;
+  renderTranslationKey();
+  el.apiKeyClear.querySelector<HTMLButtonElement>("#api-key-clear-open")?.focus();
+}
+
+async function refreshTranslationKey(): Promise<void> {
+  const k = state.translationKey;
+  try {
+    k.status = await api.translationKeyStatus();
+    k.statusError = null;
+  } catch (e) {
+    console.error("translation_key_status failed:", describeError(e), e);
+    k.status = null;
+    k.statusError = e;
+  }
+  renderTranslationKey();
+}
+
+async function saveTranslationKey(): Promise<void> {
+  const k = state.translationKey;
+  if (k.busy) return;
+  const { key, problem } = checkKeyInput(el.apiKey.value);
+  if (problem !== null) {
+    k.actionError = problem;
+    renderTranslationKey();
+    el.apiKey.focus();
+    return;
+  }
+  k.busy = true;
+  k.actionError = null;
+  renderTranslationKey();
+  try {
+    k.status = await api.translationKeySet(key);
+    k.statusError = null;
+    el.apiKey.value = "";
+    el.settingsAnnounce.textContent = t("settings.apiKeySaved");
+  } catch (e) {
+    // The error never carries the key (secrets.rs); the typed key stays in the field to retry.
+    console.error("translation_key_set failed:", describeError(e), e);
+    k.actionError = e;
+  } finally {
+    k.busy = false;
+    renderTranslationKey();
+  }
+}
+
+async function clearTranslationKey(): Promise<void> {
+  const k = state.translationKey;
+  k.confirmClear = false;
+  k.busy = true;
+  k.actionError = null;
+  renderTranslationKey();
+  try {
+    k.status = await api.translationKeyClear();
+    k.statusError = null;
+    el.settingsAnnounce.textContent = t("settings.apiKeyCleared");
+  } catch (e) {
+    console.error("translation_key_clear failed:", describeError(e), e);
+    k.actionError = e;
+  } finally {
+    k.busy = false;
+    renderTranslationKey();
+    el.apiKey.focus();
+  }
+}
+
+function wireTranslationService(): void {
+  el.translationService.addEventListener("change", () => {
+    pickTranslationService(el.translationService.value as TranslationService);
+  });
+  settingsInput("base_url").addEventListener("input", () => renderTranslationService());
+  el.apiKeySave.addEventListener("click", () => void saveTranslationKey());
+  el.apiKey.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    void saveTranslationKey();
+  });
+  el.apiKey.addEventListener("input", () => {
+    if (state.translationKey.actionError === null) return;
+    state.translationKey.actionError = null;
+    renderTranslationKey();
+  });
 }
 
 // ---------------------------------------------------------------- settings page: glossary
@@ -7839,6 +8061,7 @@ function onLocaleChanged(): void {
   renderPairDialog();
   fieldStatus.redraw();
   renderAppearanceReset();
+  renderTranslationKey(true);
   el.glossaryActions.querySelector(".delete-confirm")?.remove();
   renderGlossaryResetConfirm();
   if (el.leaveDialog.open) renderLeaveDialog();
@@ -7897,6 +8120,8 @@ function openPage(page: Page): Promise<void> {
   if (page === "settings" && !state.hardware && engineReady()) void detectHardwareQuietly();
   // The remote sections show who is connected and paired; that changes behind our back.
   if (page === "settings" && engineReady()) void refreshRemote();
+  // The keychain belongs to the app, not the engine: read it whatever the engine is doing.
+  if (page === "settings") void refreshTranslationKey();
   // The 遠端運算 section shows what the compute host can run.
   if (page === "settings" && engineReady()) void refreshHostInfo();
   // The models page manages the compute host's models while another computer computes.
@@ -8631,6 +8856,7 @@ function wire(): void {
     scheduleCheck(0);
   });
   wireSettingsForm();
+  wireTranslationService();
   wireSettingsPage();
   wireQuitDialog();
   el.openAppLicenses.addEventListener("click", () => void openLicenses("app"));
