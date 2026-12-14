@@ -122,6 +122,19 @@ kikitori écrase `Documents/kikitori/obs/subtitle.txt` avec les phrases affiché
 dans OBS, ajoutez une source « Texte (GDI+) », cochez « Lire à partir d’un fichier » et pointez-la vers ce fichier. Le fichier est vidé quand les sous-titres s’arrêtent, s’estompent après inactivité ou sont effacés.
 Aucun port réseau n’est ouvert, il n’y a donc pas de méthode passant par une source OBS « Navigateur web ».
 
+### Emplacement des téléchargements
+
+Les modèles de reconnaissance vocale, le modèle de locuteurs, le dictionnaire de furigana et le composant d’accélération GPU peuvent occuper plusieurs Go. Par défaut, ils sont conservés dans `%LOCALAPPDATA%\kikitori` sous Windows, `~/Library/Caches/kikitori` sous macOS et `~/.cache/kikitori` sous Linux.
+
+Pour les mettre sur un autre disque, ouvrez « Emplacement des téléchargements » sur la page Paramètres, cliquez sur « Changer d’emplacement… » et choisissez un dossier ; kikitori y crée un dossier `kikitori`. Avant tout changement, il indique combien de données seraient déplacées et combien d’espace reste libre sur ce disque. Ensuite :
+
+- « Déplacer les fichiers (recommandé) » déplace ce qui est déjà téléchargé, avec une barre de progression et un bouton pour arrêter. Un arrêt ou un échec laisse chaque fichier là où il était.
+- « Changer seulement l’emplacement » place les nouveaux téléchargements dans le nouveau dossier et laisse les anciens fichiers là où ils sont. Une ligne propose ensuite « Supprimer les anciens fichiers ».
+
+« Revenir à l’emplacement par défaut » fonctionne de la même façon. Pendant le déplacement des fichiers, les sous-titres et les téléchargements attendent. Si le disque choisi n’est pas branché (par exemple un disque externe débranché), kikitori le signale et attend ; il ne retélécharge pas plusieurs Go sur le disque par défaut.
+
+Les modèles de traduction sont conservés par Ollama, pas par kikitori. « Où sont conservés les modèles de traduction (Ollama) », dans la même section, donne les étapes propres à Ollama pour les déplacer (le réglage `OLLAMA_MODELS`) et renvoie vers la documentation d’Ollama ; kikitori ne modifie pas ce réglage à votre place. L’installateur Windows vous permet de choisir où kikitori lui-même est installé.
+
 ### Raccourcis globaux
 
 | Windows / Linux | macOS | Action |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Ensuite, dans le menu de l’hôte de calcul**
 
-1. `6` choisit l’adresse d’écoute (votre réseau local ou Tailscale).
+1. `7` choisit l’adresse d’écoute (votre réseau local ou Tailscale).
 2. `4` prépare les modèles : il télécharge les modèles de reconnaissance recommandés pour le matériel ; les modèles de traduction sont téléchargés avec Ollama.
 3. `1` démarre le service. L’écran affiche l’adresse et le port (47100 par défaut).
 
@@ -234,6 +247,7 @@ Si le serveur a un pare-feu, ouvrez les ports 47100 et 47101 (le 47101 sert à l
 
 **Bon à savoir**
 
+- `9` dans le menu de l’hôte de calcul change l’endroit où les modèles sont conservés (sur le serveur, uniquement par le menu, avec les mêmes choix que dans l’application) et indique comment déplacer les modèles d’Ollama. Arrêtez d’abord le service.
 - Il ne démarre pas au démarrage du serveur. Après un redémarrage, relancez `./server.sh`, choisissez `2`, puis `1` dans le menu de l’hôte de calcul.
 - Ne le lancez pas avec `nohup` ou `&` : le script refuse, car l’hôte de calcul a besoin d’un terminal pour l’association.
 - Le même menu fonctionne sous Windows et macOS : double-cliquez sur `server.cmd` (Windows) ou `server.command` (macOS). Les choix `2` à `4` ont besoin de tmux (macOS : `brew install tmux`). Windows n’a pas tmux : utilisez `1` et laissez la fenêtre ouverte.

@@ -122,6 +122,19 @@ kikitori overwrites `Documents/kikitori/obs/subtitle.txt` with the lines current
 in OBS, add a "Text (GDI+)" source, tick "Read from file" and point it at this file. The file is emptied when subtitles end, fade out when idle, or are cleared.
 No network port is opened, so there is no approach using an OBS "Browser" source.
 
+### Download location
+
+Speech recognition models, the speaker model, the furigana dictionary and the GPU component can take several GB. By default they are kept in `%LOCALAPPDATA%\kikitori` on Windows, `~/Library/Caches/kikitori` on macOS and `~/.cache/kikitori` on Linux.
+
+To keep them on another drive, open Settings → "Download location", press "Change location…" and pick a folder; kikitori makes a `kikitori` folder inside it. Before anything changes it shows how much would move and how much room that drive has. Then:
+
+- "Move the files (recommended)" moves what is already downloaded, with progress and a button to stop. Stopping or a failure leaves every file where it was.
+- "Only change the location" puts new downloads in the new folder and leaves the old files where they are. A line then offers "Delete old files".
+
+"Back to the default location" works the same way. While files are moving, subtitles and downloads wait. If the chosen drive is not connected (for example an unplugged external drive), kikitori says so and waits; it does not download several GB again to the default drive.
+
+Translation models are kept by Ollama, not kikitori. "Where translation models (Ollama) are kept" in the same section lists Ollama's own steps for moving them (the `OLLAMA_MODELS` setting) and links to Ollama's documentation; kikitori does not change that setting for you. The Windows installer lets you choose where kikitori itself is installed.
+
 ### Global shortcuts
 
 | Windows / Linux | macOS | Action |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Then, in the compute host menu**
 
-1. `6` chooses the address to listen on (your local network, or Tailscale).
+1. `7` chooses the address to listen on (your local network, or Tailscale).
 2. `4` prepares the models: it downloads the recognition models recommended for the hardware; translation models are downloaded with Ollama.
 3. `1` starts serving. The screen shows the address and the port (47100 by default).
 
@@ -234,6 +247,7 @@ If the server has a firewall, open ports 47100 and 47101 (47101 is used for pair
 
 **Good to know**
 
+- `9` in the compute host menu changes where the models are kept (on the server, menu only, the same choices as in the app) and shows how to move Ollama's models. Stop serving first.
 - It does not start at boot. After a restart, run `./server.sh` again, choose `2`, then `1` in the compute host menu.
 - Do not start it with `nohup` or `&`: the script refuses, because the compute host needs a terminal to pair.
 - The same menu runs on Windows and macOS: double-click `server.cmd` (Windows) or `server.command` (macOS). Items `2` to `4` need tmux (macOS: `brew install tmux`). Windows has no tmux, so use `1` and keep the window open.

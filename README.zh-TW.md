@@ -120,6 +120,19 @@ kikitori 把字幕視窗目前的句子覆寫到 `文件/kikitori/obs/subtitle.t
 在 OBS 新增「文字 (GDI+)」來源並勾「從檔案讀取」指到這個檔案。字幕結束、閒置淡出或清除字幕時檔案會清空。
 不開任何網路埠，所以沒有用 OBS「瀏覽器」來源的做法。
 
+### 下載位置
+
+語音辨識模型、說話者模型、振假名辭典與 GPU 加速元件可能有好幾 GB。預設放在 Windows 的 `%LOCALAPPDATA%\kikitori`、macOS 的 `~/Library/Caches/kikitori`、Linux 的 `~/.cache/kikitori`。
+
+想放到別顆磁碟：設定頁「下載位置」按「變更位置…」選一個資料夾，kikitori 會在裡面建立 `kikitori` 資料夾。改動之前會先顯示要搬多少、那顆磁碟還剩多少，然後：
+
+- 「搬過去（建議）」：已下載的檔案搬到新位置，有進度條，可以停止。停止或失敗時所有檔案都留在原位置。
+- 「只改位置」：之後的下載放新位置，已下載的留在原處；之後會出現「刪除舊檔案」。
+
+「改回預設位置」也是同樣的流程。搬移中不能開始字幕或下載。選的磁碟沒接上（例如外接硬碟拔掉了）時，kikitori 會說明並等你處理，不會改把好幾 GB 重新下載到預設的磁碟。
+
+翻譯模型由 Ollama 保管，不歸 kikitori 管。同一區的「翻譯模型（Ollama）放在哪裡」列出 Ollama 官方的搬移步驟（`OLLAMA_MODELS` 設定）並連到 Ollama 的說明；kikitori 不會替你改這個設定。Windows 安裝程式可以選 kikitori 本身要裝在哪裡。
+
 ### 全域快速鍵
 
 | Windows／Linux | macOS | 動作 |
@@ -211,7 +224,7 @@ cd kikitori
 
 **接著在運算主機選單**
 
-1. `6` 選擇監聽位址（區域網路，或 Tailscale）。
+1. `7` 選擇監聽位址（區域網路，或 Tailscale）。
 2. `4` 準備模型：下載依硬體建議的辨識模型；翻譯模型用 Ollama 下載。
 3. `1` 開始提供運算。畫面會顯示位址與埠（預設 47100）。
 
@@ -232,6 +245,7 @@ cd kikitori
 
 **注意事項**
 
+- 運算主機選單的 `9` 變更模型存放位置（伺服器上只有選單，選項與 app 相同），並說明怎麼搬 Ollama 的模型。要先停止提供運算。
 - 開機不會自動啟動。重新開機後要再執行 `./server.sh` 選 `2`，然後在運算主機選單選 `1`。
 - 不要用 `nohup` 或 `&` 啟動：腳本會拒絕，因為運算主機需要終端機才能配對。
 - 同一個選單在 Windows 和 macOS 上也能用：雙擊 `server.cmd`（Windows）或 `server.command`（macOS）。`2` 到 `4` 需要 tmux（macOS：`brew install tmux`）。Windows 沒有 tmux：請用 `1`，並讓視窗保持開啟。
