@@ -139,7 +139,7 @@ Atalhos ocupados por outros programas aparecem na página Transcrição como ind
 
 - Áudio, resultados do reconhecimento e traduções são processados só no seu computador. Por padrão, a tradução vai para o Ollama local (`http://localhost:11434/v1`); se você trocar o serviço de tradução por outro endereço, o texto das legendas é enviado para lá.
 - O acesso à rede acontece só para: baixar modelos (modelos de reconhecimento do Hugging Face, modelos de tradução pelo Ollama, componentes de GPU do PyPI, sempre só quando você clica em iniciar ou baixar) e verificar atualizações ao iniciar (GitHub Releases). Com todos os modelos baixados, as legendas em si funcionam totalmente offline.
-- As chaves de API são lidas só de variáveis de ambiente (as configurações guardam só o nome da variável, por padrão `KIKITORI_TRANSLATE_API_KEY`) e não são gravadas em nenhum arquivo.
+- A chave de API de um serviço de tradução na nuvem (como o DeepSeek) é informada em Configurações → Tradução e fica guardada só no chaveiro do sistema (num host de computação sem interface, em `secrets.json` na pasta de configurações dele, legível só pelo dono). Ela nunca é gravada no arquivo de configurações e só é enviada ao endereço https do serviço. Você também pode defini-la como variável de ambiente (por padrão `KIKITORI_TRANSLATE_API_KEY`).
 - "Copiar diagnóstico", na página Sobre, copia só para a área de transferência; oculta chaves, credenciais em URLs e nomes de usuário, e do glossário só informa o número de termos.
 - O mecanismo e o app desktop se comunicam só pela entrada e saída padrão, sem abrir portas de rede.
 

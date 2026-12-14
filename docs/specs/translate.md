@@ -83,7 +83,7 @@ translator = OpenAICompatibleTranslator(
 translator.translate(TranslationRequest("おはよう", "ja"))
 ```
 
-- 建構時驗證設定（型別、範圍、`base_url` 必須是 http/https、有主機、沒有 query；`api_key_env` 必須是合法環境變數名稱），不合法丟 `ValueError`／`TypeError`。錯誤訊息與 `repr()` 中的 `base_url` 經 `redact_url()` 遮蔽帳密（`http://user:pass@host` → `http://***@host`）：帳密不使用（金鑰只從環境變數讀），而訊息會回到 UI 與 log。
+- 建構時驗證設定（型別、範圍、`base_url` 必須是 http/https、有主機、沒有 query；`api_key_env` 必須是合法環境變數名稱），不合法丟 `ValueError`／`TypeError`。錯誤訊息與 `repr()` 中的 `base_url` 經 `redact_url()` 遮蔽帳密（`http://user:pass@host` → `http://***@host`）：帳密不使用（金鑰另外存放，見「API key」），而訊息會回到 UI 與 log。
 - 提示詞格式與取樣參數由 `presets.py` 的 `ModelPreset` 決定：已知模型用專屬預設組（模型名稱不帶 tag 時自動補 `:latest` 再查），未知模型用通用預設組（`generic`）。也可在建構時明確傳入 `preset=`。
 - **`localhost` 先連 IPv4**：Windows 上 `localhost` 先解析成 `::1`，而 Ollama 預設只聽 `127.0.0.1`；被拒的 IPv6 連線在 Windows 要約 2 秒才失敗，實測**每個請求**都因此多等 2.06 秒。所以 `http://localhost` 依序試 `127.0.0.1`、`::1`，`Host` 標頭仍寫 `localhost:<port>`。HTTPS 不改寫（避免憑證主機名稱比對失敗）。
 
@@ -340,7 +340,7 @@ en 與其他目標「Terminology (use these translations when the terms appear):
 
 ## API key
 
-- 只從環境變數讀；設定只存變數名稱（預設 `KIKITORI_TRANSLATE_API_KEY`）。
+- 解析順序（`kikitori.config.secrets.resolve_api_key`，docs/specs/translation-api-key.md）：`base_url` 是 https 時先用存起來的金鑰（app 從系統鑰匙圈交給引擎的、或運算主機 `secrets.json` 的），沒有才讀環境變數；設定檔只存變數名稱（預設 `KIKITORI_TRANSLATE_API_KEY`），從不存金鑰。存起來的金鑰不送往 http。
 - 每次請求時才讀；有值才送 `Authorization: Bearer <key>`，沒值或只有空白就不送（Ollama 不需要）。
 - 金鑰含換行等控制字元或非 ASCII 時丟 `TranslationError`（訊息不含金鑰），避免標頭注入。
 - 不存進物件屬性、不出現在 `repr`、log 或例外訊息。

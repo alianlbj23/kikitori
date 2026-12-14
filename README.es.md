@@ -139,7 +139,7 @@ Si otro programa ocupa un atajo, la página Transcripción indica que no se pued
 
 - El audio, los resultados del reconocimiento y las traducciones se procesan solo en tu computadora. Por defecto, la traducción se envía al Ollama local (`http://localhost:11434/v1`); si cambias el servicio de traducción a otra URL, el texto de los subtítulos se envía allí.
 - Solo se conecta a la red para: descargar modelos (los de reconocimiento desde Hugging Face, los de traducción mediante Ollama, los componentes de GPU desde PyPI; siempre solo cuando pulsas Iniciar o descargar) y comprobar actualizaciones al iniciar (GitHub Releases). Una vez descargados los modelos, los subtítulos funcionan completamente sin conexión.
-- La clave de API solo se lee de una variable de entorno (la configuración guarda solo el nombre de la variable, `KIKITORI_TRANSLATE_API_KEY` por defecto) y no se escribe en ningún archivo.
+- La clave de API de un servicio de traducción en la nube (como DeepSeek) se introduce en Configuración → Traducción y se guarda solo en el llavero del sistema (en un host de cómputo sin interfaz, en `secrets.json` dentro de su carpeta de configuración, legible solo por su propietario). Nunca se escribe en el archivo de configuración y solo se envía a la dirección https del servicio. También puedes definirla como variable de entorno (`KIKITORI_TRANSLATE_API_KEY` por defecto).
 - «Copiar diagnóstico» en la página «Acerca de» solo copia al portapapeles; oculta las claves, las credenciales de las URL y los nombres de usuario, y del glosario solo indica el número de entradas.
 - El motor y la aplicación de escritorio se comunican solo por la entrada y salida estándar; no se abre ningún puerto de red.
 

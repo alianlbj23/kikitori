@@ -139,7 +139,7 @@ A shortcut taken by another program is marked as unavailable on the Transcript p
 
 - Audio, recognition results and translations are processed only on your computer. Translation goes to local Ollama by default (`http://localhost:11434/v1`); if you change the translation service to another URL, the subtitle text is sent there.
 - The only network access is: downloading models (speech recognition models from Hugging Face, translation models via Ollama, GPU components from PyPI, all only when you press Start or download), and checking for updates at startup (GitHub Releases). Once all models are downloaded, subtitles themselves work fully offline.
-- The API key is read only from an environment variable (the settings store only the variable name, `KIKITORI_TRANSLATE_API_KEY` by default) and is never written to any file.
+- An API key for a cloud translation service (such as DeepSeek) is entered under Settings → Translation and kept only in your system's keychain (on a headless compute host, in `secrets.json` in its settings folder, readable only by its owner). It is never written to the settings file and is sent only to the service's https address. You can set it as an environment variable instead (`KIKITORI_TRANSLATE_API_KEY` by default).
 - "Copy diagnostics" on the "About" page only copies to the clipboard; it masks keys, credentials in URLs and user names, and lists only the number of glossary entries.
 - The engine and the desktop app communicate only through standard input/output; no network port is opened.
 

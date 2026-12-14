@@ -139,7 +139,7 @@ Tastenkürzel, die von anderen Programmen belegt sind, werden auf der Seite „T
 
 - Ton, Erkennungsergebnisse und Übersetzungen werden nur auf Ihrem Computer verarbeitet. Die Übersetzung geht standardmäßig an das lokale Ollama (`http://localhost:11434/v1`); stellen Sie den Übersetzungsdienst auf eine andere URL um, wird der Untertiteltext dorthin gesendet.
 - Netzwerkzugriffe gibt es nur für: Modell-Downloads (Erkennungsmodelle von Hugging Face, Übersetzungsmodelle über Ollama, GPU-Komponenten von PyPI; jeweils erst, wenn Sie auf Starten oder Herunterladen klicken) und die Update-Prüfung beim Start (GitHub Releases). Sind alle Modelle heruntergeladen, funktionieren die Untertitel selbst vollständig offline.
-- API-Schlüssel werden nur aus Umgebungsvariablen gelesen (in den Einstellungen wird nur der Variablenname gespeichert, standardmäßig `KIKITORI_TRANSLATE_API_KEY`) und in keine Datei geschrieben.
+- Der API-Schlüssel für einen Cloud-Übersetzungsdienst (etwa DeepSeek) wird unter Einstellungen → Übersetzung eingegeben und nur im Schlüsselbund des Systems aufbewahrt (auf einem Rechenhost ohne Oberfläche in `secrets.json` in dessen Einstellungsordner, nur für den Besitzer lesbar). Er wird nie in die Einstellungsdatei geschrieben und nur an die https-Adresse des Dienstes gesendet. Alternativ können Sie ihn als Umgebungsvariable setzen (standardmäßig `KIKITORI_TRANSLATE_API_KEY`).
 - „Diagnose kopieren“ auf der Seite „Über“ kopiert nur in die Zwischenablage; Schlüssel, Zugangsdaten in URLs und Benutzernamen werden maskiert, vom Glossar wird nur die Anzahl der Einträge angegeben.
 - Engine und Desktop-App kommunizieren nur über Standardein- und -ausgabe; es wird kein Netzwerkport geöffnet.
 

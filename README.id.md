@@ -139,7 +139,7 @@ Pintasan yang sudah dipakai program lain akan ditandai tidak bisa digunakan di h
 
 - Suara, hasil pengenalan, dan terjemahan hanya diproses di komputer Anda. Secara default, terjemahan dikirim ke Ollama lokal (`http://localhost:11434/v1`); bila Anda mengganti layanan terjemahan ke alamat lain, teks subtitle akan dikirim ke sana.
 - Yang terhubung ke jaringan hanya: mengunduh model (model pengenalan dari Hugging Face, model terjemahan lewat Ollama, komponen GPU dari PyPI; semuanya hanya terjadi saat Anda menekan mulai atau unduh) dan pemeriksaan pembaruan saat dijalankan (GitHub Releases). Setelah semua model terunduh, subtitle itu sendiri bisa dipakai sepenuhnya secara luring.
-- API key hanya dibaca dari variabel lingkungan (pengaturan hanya menyimpan nama variabelnya, default `KIKITORI_TRANSLATE_API_KEY`) dan tidak ditulis ke file mana pun.
+- Kunci API layanan terjemahan cloud (misalnya DeepSeek) dimasukkan di Pengaturan → Terjemahan dan hanya disimpan di keychain sistem (di host komputasi tanpa antarmuka, di `secrets.json` dalam folder pengaturannya, hanya bisa dibaca pemiliknya). Kunci tidak pernah ditulis ke file pengaturan dan hanya dikirim ke alamat https layanan itu. Anda juga bisa memakai variabel lingkungan (default `KIKITORI_TRANSLATE_API_KEY`).
 - "Salin info diagnostik" di halaman "Tentang" hanya menyalin ke papan klip, menyamarkan kunci, kredensial di URL, dan nama pengguna; glosarium hanya dicantumkan jumlah entrinya.
 - Engine dan aplikasi desktop berkomunikasi hanya lewat input/output standar, tanpa membuka port jaringan.
 
