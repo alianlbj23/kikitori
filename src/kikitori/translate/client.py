@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from kikitori.config import secrets
 from kikitori.https import create_https_context
 from kikitori.translate.errors import (
     TranslationConnectionError,
@@ -693,19 +694,24 @@ class OpenAICompatibleTranslator:
     # --- 金鑰 ---------------------------------------------------------------
 
     def _api_key(self) -> str | None:
-        # 每次請求才讀，讓使用者改了環境變數不必重建翻譯器；金鑰不存進屬性。
-        key = os.environ.get(self.config.api_key_env, "").strip()
-        if not key:
-            return None
-        if not key.isprintable() or not key.isascii():
-            raise TranslationError(
-                f"environment variable {self.config.api_key_env} contains invalid characters"
+        # 每次請求才讀，讓使用者換了金鑰（app、主機選單或環境變數）不必重建翻譯器；
+        # 金鑰不存進屬性。https 時先用存起來的金鑰（config.secrets.resolve_api_key）。
+        try:
+            return secrets.resolve_api_key(
+                os.environ, self.config.api_key_env, base_url=self.config.base_url
             )
-        return key
+        except ValueError as exc:
+            raise TranslationError(str(exc)) from None
 
     def _redact(self, text: str) -> str:
-        key = os.environ.get(self.config.api_key_env, "").strip()
-        return text.replace(key, "***") if key else text
+        # 兩個來源都遮：錯誤訊息可能來自任一把金鑰被拒絕的請求。
+        for key in (
+            secrets.STORE.stored_key(),
+            os.environ.get(self.config.api_key_env, "").strip(),
+        ):
+            if key:
+                text = text.replace(key, "***")
+        return text
 
     def _describe_error(self, body: bytes) -> str:
         text = body.decode("utf-8", errors="replace")

@@ -178,7 +178,8 @@ def _headers(
     root: NativeRoot, api_key_env: str, env: Mapping[str, str]
 ) -> dict[str, str]:
     headers = {"Accept": "application/json", "User-Agent": "kikitori"}
-    key = read_api_key(env, api_key_env) if api_key_env else None
+    # 只看 scheme：存起來的金鑰只送往 https（見 read_api_key）
+    key = read_api_key(env, api_key_env, base_url=f"{root.scheme}://{root.host}")
     if key:
         headers["Authorization"] = f"Bearer {key}"
     if root.host.lower() == "localhost":
