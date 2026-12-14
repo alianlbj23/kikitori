@@ -124,10 +124,13 @@ class SecretStoreTest(unittest.TestCase):
 
     def test_broken_file_is_ignored_and_logged_once(self):
         self.path.write_text('{"translation_api_key": ', encoding="utf-8")
+        # 權限設成 save_file_key 寫出的 0600：否則 POSIX 上另有一則「別人讀得到」的警告
+        # （test_world_readable_file_is_used_with_a_warning 專門測那一則）
+        self.path.chmod(0o600)
         with self.assertLogs("kikitori.config.secrets", logging.WARNING) as logs:
             self.assertIsNone(self.store.file_key())
             self.assertIsNone(self.store.file_key())
-        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(len(logs.output), 1, logs.output)
 
     def test_invalid_key_in_the_file_is_ignored_without_logging_it(self):
         self.path.write_text(
