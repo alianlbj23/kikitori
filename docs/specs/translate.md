@@ -11,7 +11,7 @@
 1. 對外介面完全照架構規格：`TranslationRequest`（凍結 dataclass）與 `Translator`（`typing.Protocol`），放在 `src/kikitori/translate/types.py`。
 2. 翻譯後端是 OpenAI 相容的 Chat Completions API（`POST {base_url}/chat/completions`）；預設 `base_url = http://localhost:11434/v1`（本機 Ollama）。也能接其他相容服務（llama.cpp server、vLLM、LM Studio、雲端服務）。本機服務改走 Ollama 原生的 `/api/chat`、固定 context 長度（2026-12-12，見「Ollama 原生端點」與 ADR 0011）。
 3. API 為同步呼叫；執行緒安排留給 pipeline。翻譯器不保存跨請求的狀態（前文由呼叫端放在 `context`），同一個實例可以被多個執行緒同時使用。
-4. 模型權重由使用者自行安裝（例如 `ollama pull`）；本專案只以名稱引用，不散布權重。仍記錄每個模型的授權並標出限制。
+4. 模型權重由使用者的 Ollama 從官方來源下載（介面的下載按鈕或 `ollama pull`）；本專案不散布權重。Ollama registry 沒有的預設組（HY-MT1.5）從官方 GGUF 建（見「預設組」表後的說明）。仍記錄每個模型的授權並標出限制。
 5. HTTP 只用標準庫（`http.client` + `json`）：只需要一個 POST 端點與 SSE 解析，而且標準庫能分開設定連線與讀取 timeout（`urllib` 只有一個共用 timeout），不值得為此加依賴。
 
 ## Objective
@@ -356,6 +356,16 @@ en 與其他目標「Terminology (use these translations when the terms appear):
 | `hy-mt1.5-7b:latest`（Q4_K_M） | `hunyuan_mt` | 清單 20 種任意方向 | 否 | **temperature 0**（translate_eval）；top_p 0.6（model card） | 4.6 GB | Tencent HY Community License ⚠ |
 | `hy-mt1.5-1.8b:latest`（Q8_0） | `hunyuan_mt` | 清單 20 種任意方向 | 否 | 同上 | 1.9 GB | Tencent HY Community License ⚠ |
 | `hf.co/SakuraLLM/Sakura-GalTransl-7B-v3:IQ4_XS` | `sakura` | 只有 `ja → zh-TW`／`zh-CN` | 否 | temperature 0.3、top_p 0.8（model card） | 4.3 GB | CC BY-NC-SA 4.0 ⚠ |
+
+**HY-MT1.5 的下載（2026-12-14）**：`hy-mt1.5-*` 不在 Ollama 的 registry（`/api/pull` 回 `pull model manifest: file does not
+exist`），原本只有開發機上手動建的版本，介面按下載必定失敗。現在 `ModelPreset.ollama_build` 記錄怎麼建：先 pull 騰訊官方 GGUF
+（`hf.co/tencent/HY-MT1.5-1.8B-GGUF:Q8_0`、`hf.co/tencent/HY-MT1.5-7B-GGUF:Q4_K_M`；sha256 與開發機評測用的權重相同），再
+`/api/create` 從它建出預設組的名稱，套上評測時的範本（`<|startoftext|>{{ .Prompt }}<|extra_0|>`…）與 model card 的參數，最後刪掉
+暫用的 hf.co 名稱（使用者原本就有則保留；兩個名稱共用權重）。不用 Ollama 從 GGUF 自動產生的範本：Hy-MT3 1.8B 實測自動範本是壞的。
+其他預設組的名稱都能直接 pull（2026-12-14 逐一查過 registry）。實作：`hardware.ollama.install_model()`。
+
+**介面上的一行介紹**：每個預設組在介面語系檔有 `tr.desc.<名稱>`（13 種語言），內容只寫本文件與 `presets.py` 記錄的評測結論
+（例如 1.8B 會幻覺、HY-MT1.5 不帶前文、Sakura 只做日 → 中）；評測結論改了要一起改。不認得的名稱不顯示介紹。
 
 **溫度（Milestone 16）**：Qwen3.5 與 HY-MT 一律 0（greedy）。translate_eval（有參考譯文、paired bootstrap 1,000 次）：Qwen3.5
 溫度 0 讓 ja→zh 兩個資料集的 chrF 都顯著提高（speech +0.65～+0.75，p ≤ 0.002；social +2.1～+2.3，p < 0.001），social 的

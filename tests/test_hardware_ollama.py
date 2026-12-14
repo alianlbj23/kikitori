@@ -27,6 +27,7 @@ from kikitori.hardware.ollama import (
     PullError,
     UnloadError,
     _PollingSocket,
+    install_model,
     native_root,
     ollama_version,
     pull_model,
@@ -35,6 +36,7 @@ from kikitori.hardware.ollama import (
 )
 from kikitori.hardware.translation_server import default_connection
 from kikitori.translate import redact_url
+from kikitori.translate.presets import OllamaBuild
 
 WAIT = 10.0
 DIGEST_A = "sha256:" + "a" * 64
@@ -162,6 +164,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
         srv.requests.append(("POST", self.path, body, dict(self.headers)))
+        if self.path == "/api/show":
+            name = json.loads(body).get("model")
+            if srv.show_status != 200:
+                self._json(srv.show_status, b'{"error":"boom"}', srv.extra_headers)
+            elif name in srv.installed:
+                self._json(200, b'{"template":"","parameters":""}', srv.extra_headers)
+            else:
+                self._json(404, b'{"error":"model not found"}', srv.extra_headers)
+            return
+        if self.path == "/api/create":
+            if srv.create_status == 200:
+                srv.installed.add(json.loads(body)["model"])
+                self._json(200, b'{"status":"success"}', srv.extra_headers)
+            else:
+                self._json(srv.create_status, b'{"error":"boom"}', srv.extra_headers)
+            return
         if self.path == "/api/generate":
             if srv.unload_stall:
                 srv.stalled.set()
@@ -174,6 +192,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if srv.pull_status != 200:
             self._json(srv.pull_status, srv.pull_error_body, srv.extra_headers)
             return
+        if srv.lines and srv.lines[-1] == b'{"status": "success"}\n':
+            srv.installed.add(json.loads(body)["model"])
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.send_header("Transfer-Encoding", "chunked")
@@ -190,6 +210,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
         except OSError:
             pass  # 用戶端取消或逾時後關閉了連線
+
+    def do_DELETE(self) -> None:
+        srv = self.server
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        srv.requests.append(("DELETE", self.path, body, dict(self.headers)))
+        name = json.loads(body).get("model")
+        if self.path != "/api/delete":
+            self._json(404, b'{"error":"not found"}')
+        elif srv.delete_status != 200:
+            self._json(srv.delete_status, b'{"error":"boom"}', srv.extra_headers)
+        elif name in srv.installed:
+            srv.installed.discard(name)
+            self._json(200, b"", srv.extra_headers)
+        else:
+            self._json(404, b'{"error":"model not found"}', srv.extra_headers)
 
 
 class _Server(http.server.ThreadingHTTPServer):
@@ -208,6 +244,10 @@ class _Server(http.server.ThreadingHTTPServer):
     unload_status: int
     unload_body: bytes
     unload_stall: bool
+    show_status: int
+    create_status: int
+    delete_status: int
+    installed: set[str]
     lines: list[bytes]
     stall_before: int | None
     stalled: threading.Event
@@ -215,7 +255,7 @@ class _Server(http.server.ThreadingHTTPServer):
     requests: list[tuple[str, str, bytes, dict[str, str]]]
 
 
-class OllamaServerTest(unittest.TestCase):
+class _FakeOllamaCase(unittest.TestCase):
     server: ClassVar[_Server]
 
     @classmethod
@@ -243,6 +283,10 @@ class OllamaServerTest(unittest.TestCase):
             b'"response":"","done":true,"done_reason":"unload"}'
         )
         srv.unload_stall = False
+        srv.show_status = 200
+        srv.create_status = 200
+        srv.delete_status = 200
+        srv.installed = set()
         srv.lines = ndjson(
             {"status": "pulling manifest"},
             {"status": "pulling a", "digest": DIGEST_A, "total": 1000, "completed": 0},
@@ -282,6 +326,8 @@ class OllamaServerTest(unittest.TestCase):
         )
         return seen
 
+
+class OllamaServerTest(_FakeOllamaCase):
     def test_version_detects_ollama_at_the_native_root(self) -> None:
         self.assertEqual(ollama_version(self.base, env={}), "0.12.3")
         self.assertEqual(self.server.requests[0][1], "/api/version")
@@ -711,6 +757,127 @@ class OllamaServerTest(unittest.TestCase):
         self.assertEqual(
             str(ctx.exception), "HTTP 400 from /api/pull: invalid model name"
         )
+
+
+BUILD = OllamaBuild(
+    source="hf.co/org/Model-GGUF:Q8_0",
+    template="{{ .Prompt }}<|extra_0|>",
+    parameters=(("temperature", 0.7), ("stop", ("<|eos|>",))),
+)
+
+
+class InstallModelTest(_FakeOllamaCase):
+    """`install_model()`：registry 沒有的名稱先下載官方權重、再用已知範本建出這個名稱。"""
+
+    def install(
+        self, model: str = "hy:latest", build: OllamaBuild | None = BUILD, **kw: Any
+    ) -> list[tuple[int, int]]:
+        seen: list[tuple[int, int]] = []
+        install_model(
+            self.base,
+            model,
+            build=build,
+            progress=lambda done, total: seen.append((done, total)),
+            cancel=kw.pop("cancel", threading.Event()),
+            env={},
+            **kw,
+        )
+        return seen
+
+    def calls(self) -> list[tuple[str, str, Any]]:
+        return [
+            (method, path, json.loads(body) if body else None)
+            for method, path, body, _ in self.server.requests
+        ]
+
+    def test_without_a_build_it_is_a_plain_pull(self) -> None:
+        seen = self.install("qwen3.5:9b", build=None)
+        self.assertEqual(seen[-1], (1010, 1010))
+        self.assertEqual(
+            self.calls(),
+            [("POST", "/api/pull", {"model": "qwen3.5:9b", "stream": True})],
+        )
+
+    def test_pulls_the_source_creates_the_name_and_drops_the_source(self) -> None:
+        seen = self.install()
+        self.assertEqual(seen[-1], (1010, 1010))
+        self.assertEqual(
+            self.calls(),
+            [
+                ("POST", "/api/show", {"model": "hy:latest"}),
+                ("POST", "/api/show", {"model": BUILD.source}),
+                ("POST", "/api/pull", {"model": BUILD.source, "stream": True}),
+                (
+                    "POST",
+                    "/api/create",
+                    {
+                        "model": "hy:latest",
+                        "from": BUILD.source,
+                        "template": BUILD.template,
+                        "parameters": {"temperature": 0.7, "stop": ["<|eos|>"]},
+                        "stream": False,
+                    },
+                ),
+                ("DELETE", "/api/delete", {"model": BUILD.source}),
+            ],
+        )
+        self.assertEqual(self.server.installed, {"hy:latest"})
+
+    def test_an_installed_name_downloads_nothing(self) -> None:
+        self.server.installed = {"hy:latest"}
+        self.assertEqual(self.install(), [])
+        self.assertEqual(self.calls(), [("POST", "/api/show", {"model": "hy:latest"})])
+
+    def test_a_source_the_user_already_had_is_kept(self) -> None:
+        self.server.installed = {BUILD.source}
+        self.install()
+        self.assertNotIn("/api/delete", [path for _, path, _ in self.calls()])
+        self.assertEqual(self.server.installed, {BUILD.source, "hy:latest"})
+
+    def test_create_failure_fails_and_removes_the_fresh_source(self) -> None:
+        self.server.create_status = 500
+        with self.assertRaises(PullError) as ctx:
+            self.install()
+        self.assertIn("HTTP 500 from /api/create", str(ctx.exception))
+        self.assertEqual(self.server.installed, set())
+
+    def test_a_failed_cleanup_does_not_fail_the_install(self) -> None:
+        self.server.delete_status = 500
+        with self.assertLogs("kikitori.hardware.ollama", "WARNING") as logs:
+            self.install()
+        self.assertIn("hy:latest", self.server.installed)
+        self.assertIn("HTTP 500 from /api/delete", "\n".join(logs.output))
+
+    def test_pull_failure_creates_nothing(self) -> None:
+        self.server.lines = REAL_PULL_MISSING
+        with self.assertRaises(PullError):
+            self.install()
+        self.assertNotIn("/api/create", [path for _, path, _ in self.calls()])
+
+    def test_cancel_after_the_download_creates_nothing(self) -> None:
+        # 最後一筆進度時按取消：不論下載本身先看到取消、還是下載完才看到，都不能建立模型
+        cancel = threading.Event()
+        with self.assertRaises(PullCancelledError):
+            install_model(
+                self.base,
+                "hy:latest",
+                build=BUILD,
+                progress=lambda done, total: done == total and cancel.set(),
+                cancel=cancel,
+                env={},
+            )
+        self.assertNotIn("/api/create", [path for _, path, _ in self.calls()])
+
+    def test_auth_failure_is_reported_as_auth(self) -> None:
+        self.server.show_status = 401
+        with self.assertRaises(OllamaAuthError):
+            self.install()
+
+    def test_other_show_failures_fail_the_install(self) -> None:
+        self.server.show_status = 500
+        with self.assertRaises(PullError) as ctx:
+            self.install()
+        self.assertIn("HTTP 500 from /api/show", str(ctx.exception))
 
 
 class _RawServer:

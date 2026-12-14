@@ -30,7 +30,7 @@
 |---|---|---|
 | `types.py` | 凍結 dataclass 與 `to_dict()` | `HardwareInfo`、`CpuInfo`、`MemoryInfo`、`GpuInfo`、`CublasInfo`、`TranslationServerInfo`、`LanguageSelection`、`AsrChoice`、`ModelCombination`、`ValidationResult` |
 | `messages.py` | 結構化訊息與訊息碼表（唯一來源） | `Message`、`message()`、`CATALOG` |
-| `ollama.py` | Ollama 原生 API：判斷是不是 Ollama、`/api/pull` 下載翻譯模型、`/api/generate` 卸載模型 | `ollama_version()`、`pull_model()`、`unload_model()`、`native_root()`、`validate_pull_model_name()`、`OllamaUnreachableError`、`NotOllamaError`、`OllamaAuthError`、`PullError`、`PullCancelledError`、`UnloadError` |
+| `ollama.py` | Ollama 原生 API：判斷是不是 Ollama、`/api/pull` 下載翻譯模型（registry 沒有的再 `/api/create`）、`/api/generate` 卸載模型 | `ollama_version()`、`pull_model()`、`install_model()`、`unload_model()`、`native_root()`、`validate_pull_model_name()`、`OllamaUnreachableError`、`NotOllamaError`、`OllamaAuthError`、`PullError`、`PullCancelledError`、`UnloadError` |
 | `system.py` | OS、CPU、RAM（各平台） | `detect_cpu()`、`detect_memory()`、`detect_apple_silicon()`、解析器 |
 | `nvidia.py` | `nvidia-smi` 與 cuBLAS 搜尋 | `query_nvidia_gpus()`、`find_cublas()`、`NvidiaSmiError` |
 | `translation_server.py` | `GET {base_url}/models` | `probe_translation_server()`、`is_listed_model_name()`（寬鬆：伺服器列出的名稱，只用來顯示與比對） |
@@ -534,7 +534,8 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
   模式）；回傳推薦、`patch`、每個模型的安裝狀態與下載大小（ASR 取 `ModelCatalog` 的大小；翻譯模型取預設組 `approx_vram_gb` × 10⁹ 的約略值，
   不認得的模型為 null）、`messages`。不存檔、不下載。協定細節見 `pipeline-engine.md`。
 - `models.pull_translation`（Milestone 13）→ `EngineServices.translation_models.server_state()`（`probe_translation_server()` + `ollama_version()`）
-  確認是可連的 Ollama 後，在背景執行緒呼叫 `pull_model()`；結束（成功或失敗）時清掉偵測快取。`ollama_version()` 丟
+  確認是可連的 Ollama 後，在背景執行緒呼叫 `install_model()`（預設組有 `ollama_build` 時先 pull 官方權重再 `/api/create`，
+  其他名稱就是 `pull_model()`；見 `translate.md`「HY-MT1.5 的下載」）；結束（成功或失敗）時清掉偵測快取。`ollama_version()` 丟
   `OllamaAuthError` 時 `server_state()` 回 `auth_failed=True`，引擎回 `translation_server_auth_failed`。
 - `session.start` 的翻譯模型檢查（Milestone 13）：同一個 `server_state()`，伺服器是可連的 Ollama 而設定的翻譯模型沒裝時，session 以
   `translation_model_missing` 結束（見 `pipeline-engine.md`）。

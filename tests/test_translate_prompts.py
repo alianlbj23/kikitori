@@ -729,6 +729,27 @@ class PresetsTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(preset_for_model(name).model, name)
 
+    def test_hy_mt15_builds_from_the_official_gguf(self) -> None:
+        # Ollama 的 registry 沒有 hy-mt1.5-*（pull 回 "file does not exist"）：從騰訊官方
+        # GGUF 下載，再套上實測過的範本建出這個名稱。量化與原本評測用的權重相同
+        # （sha256 6789b06d…＝1.8B Q8_0、fc87637e…＝7B Q4_K_M，2026-12-14 比對）。
+        for name, source in [
+            ("hy-mt1.5-1.8b:latest", "hf.co/tencent/HY-MT1.5-1.8B-GGUF:Q8_0"),
+            ("hy-mt1.5-7b:latest", "hf.co/tencent/HY-MT1.5-7B-GGUF:Q4_K_M"),
+        ]:
+            with self.subTest(name=name):
+                build = PRESETS[name].ollama_build
+                assert build is not None
+                self.assertEqual(build.source, source)
+                self.assertIn("{{ .Prompt }}<|extra_0|>", build.template)
+                self.assertEqual(dict(build.parameters)["stop"], ("<|eos|>",))
+
+    def test_registry_names_need_no_build(self) -> None:
+        for name, preset in PRESETS.items():
+            if not name.startswith("hy-mt1.5-"):
+                with self.subTest(name=name):
+                    self.assertIsNone(preset.ollama_build)
+
     def test_lookup_tolerates_missing_latest_tag(self) -> None:
         self.assertEqual(preset_for_model("hy-mt1.5-7b").model, "hy-mt1.5-7b:latest")
 

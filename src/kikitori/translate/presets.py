@@ -2,8 +2,8 @@
 
 數值來源是各模型官方 model card；推薦順序依 `experiments/translate_benchmark/`
 的實測決定。hardware 模組用 `recommend_translation_models()` 挑預設模型，
-UI 用 `ModelPreset` 的授權欄位顯示限制。本專案只以名稱引用使用者自行安裝的
-模型，不散布權重。
+UI 用 `ModelPreset` 的授權欄位顯示限制。本專案不散布權重：使用者按下載時由
+使用者的 Ollama 從官方來源取得（registry 沒有的名稱照 `OllamaBuild` 從官方 GGUF 建）。
 """
 
 import math
@@ -17,6 +17,27 @@ from kikitori.translate.languages import (
     normalize_pair,
 )
 from kikitori.translate.prompts import PromptStyle
+
+OllamaParameter = float | int | str | tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class OllamaBuild:
+    """Ollama registry 沒有這個名稱時，怎麼在使用者的 Ollama 建出它。
+
+    先 `/api/pull` 官方權重（`source`），再 `/api/create` 從它建出預設組的名稱，套上
+    `template` 與 `parameters`。範本不交給 Ollama 從 GGUF 自動產生：Hy-MT3 1.8B 實測自動
+    範本是壞的（模型收不到輸入），用評測時實測過的範本，下載的模型才與評測的一致。
+
+    Attributes:
+        source: 官方權重的 Ollama 名稱（例如 `hf.co/org/Model-GGUF:Q8_0`）。
+        template: Ollama 的 Go 範本。
+        parameters: 模型檔的參數（名稱, 值）；多個值的參數（例如 `stop`）用 tuple。
+    """
+
+    source: str
+    template: str
+    parameters: tuple[tuple[str, OllamaParameter], ...]
 
 
 @dataclass(frozen=True)
@@ -44,6 +65,8 @@ class ModelPreset:
         excluded_regions: 授權不適用的地區（"EU"、"UK"、"KR"）。
         pairs: 只支援特定方向時的（Whisper 原文, 清單譯文）組合（例如 Sakura 只做
             日 → 中）；None 表示 `languages` 內任兩個不同語言之間都可以翻。
+        ollama_build: `model` 不在任何 registry、要從官方權重建出來時的配方；None 表示
+            直接 `/api/pull` 這個名稱。
     """
 
     model: str
@@ -63,6 +86,7 @@ class ModelPreset:
     excluded_regions: tuple[str, ...] = ()
     pairs: frozenset[tuple[str, str]] | None = None
     vram_gb: float | None = None
+    ollama_build: OllamaBuild | None = None
 
     @property
     def loaded_vram_gb(self) -> float:
@@ -106,8 +130,32 @@ _HY_LICENSE = "Tencent HY Community License"
 _HY_REGIONS = ("EU", "UK", "KR")
 
 
+# HY-MT1.5 不在 Ollama 的 registry（`/api/pull hy-mt1.5-1.8b` 回 "file does not exist"）。
+# 評測與開發機用的是騰訊官方 GGUF（sha256 與 HF 的 1.8B Q8_0、7B Q4_K_M 相同，
+# 2026-12-14 比對）加上這個手寫範本：官方範本是 `<|startoftext|>…<|extra_0|>`，
+# 不使用 system prompt（見 `prompts._hunyuan`）。參數是 model card 的建議值；溫度、top_p
+# 由每個請求帶（`_hunyuan()` 的 temperature 0），這裡只是 Ollama 模型檔的預設。
+_HY_TEMPLATE = (
+    "{{ if .System }}<|startoftext|>{{ .System }}<|extra_4|>{{ end }}"
+    "{{ if .Prompt }}<|startoftext|>{{ .Prompt }}<|extra_0|>{{ end }}"
+    "{{ .Response }}<|eos|>"
+)
+_HY_PARAMETERS: tuple[tuple[str, OllamaParameter], ...] = (
+    ("temperature", 0.7),
+    ("top_k", 20),
+    ("top_p", 0.6),
+    ("repeat_penalty", 1.05),
+    ("stop", ("<|eos|>",)),
+)
+
+
 def _hunyuan(
-    model: str, label: str, vram: float, repo: str, supports_context: bool
+    model: str,
+    label: str,
+    vram: float,
+    repo: str,
+    supports_context: bool,
+    quant: str,
 ) -> ModelPreset:
     # model card 建議 top_k 20、top_p 0.6、repetition_penalty 1.05、temperature 0.7；
     # OpenAI 相容 API 沒有 top_k／repetition_penalty，由 Ollama 模型檔的預設值負責。
@@ -130,6 +178,11 @@ def _hunyuan(
         license_url=f"https://huggingface.co/tencent/{repo}/blob/main/License.txt",
         commercial_use=True,
         excluded_regions=_HY_REGIONS,
+        ollama_build=OllamaBuild(
+            source=f"hf.co/tencent/{repo}-GGUF:{quant}",
+            template=_HY_TEMPLATE,
+            parameters=_HY_PARAMETERS,
+        ),
     )
 
 
@@ -230,8 +283,12 @@ PRESETS: dict[str, ModelPreset] = {
     for p in [
         # 實測：1.8B 用官方前文範本時 11/12 次把前文或指令一起輸出；7B 在實測句組中
         # 也重現把前一句一起翻出來（ja17），所以兩者都不帶前文。
-        _hunyuan("hy-mt1.5-1.8b:latest", "HY-MT1.5 1.8B", 1.9, "HY-MT1.5-1.8B", False),
-        _hunyuan("hy-mt1.5-7b:latest", "HY-MT1.5 7B", 4.6, "HY-MT1.5-7B", False),
+        _hunyuan(
+            "hy-mt1.5-1.8b:latest", "HY-MT1.5 1.8B", 1.9, "HY-MT1.5-1.8B", False, "Q8_0"
+        ),
+        _hunyuan(
+            "hy-mt1.5-7b:latest", "HY-MT1.5 7B", 4.6, "HY-MT1.5-7B", False, "Q4_K_M"
+        ),
         _qwen("qwen3.5:4b", "Qwen3.5 4B", 3.3, "Qwen3.5-4B"),
         _qwen("qwen3.5:9b", "Qwen3.5 9B", 6.6, "Qwen3.5-9B"),
         _gemma4_e4b(),
