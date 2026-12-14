@@ -65,6 +65,14 @@ fn main() {
             "update_check",
             "update_download",
             "update_install",
+            "storage_info",
+            "storage_check",
+            "storage_move",
+            "storage_reset",
+            "storage_cancel",
+            "storage_delete_old",
+            "storage_pick_folder",
+            "storage_open_folder",
         ]),
     ))
     .expect("failed to run tauri-build");

@@ -154,6 +154,10 @@
 
 1. **選資料夾的對話框**：加 `tauri-plugin-dialog`（Tauri 官方外掛，固定版本）與對應的 npm 套件
    `@tauri-apps/plugin-dialog`。不加的話只能讓使用者貼上路徑（較不友善）。決定：加。
+   實作時（任務 7）的調整：對話框由 Rust 開（`storage_pick_folder` 命令，`DialogExt::blocking_pick_folder`），
+   webview 不拿任何 `dialog:` 權限、只能要「選一個資料夾」，所以不需要 npm 套件，只加了 Rust crate。
+   版本固定 `=2.8.4`：最新的 2.9.0 要求 `tauri ^2.13`，本專案固定 `tauri =2.12.5`（升 Tauri 另案處理）；
+   它帶進 `rfd 0.17.2`（MIT）與 `tauri-plugin-fs 2.7.1`（Apache-2.0 OR MIT），都在 `deny.toml` 允許清單內。
 2. **一律在選的資料夾底下建 `kikitori` 子資料夾**：決定：這樣做（安全，也能一眼看出是什麼）。
 3. **Ollama 只做說明、不自動改**：決定：這樣做（理由見「四」）。
 

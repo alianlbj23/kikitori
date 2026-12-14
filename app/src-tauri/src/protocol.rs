@@ -60,7 +60,63 @@ pub enum EngineEvent {
     Log(LogPayload),
     Metrics(MetricsPayload),
     Remote(RemotePayload),
+    StorageProgress(StorageProgressPayload),
+    StorageDone(StorageDonePayload),
     Unknown { name: String },
+}
+
+/// `storage_progress` event: moving the data folder
+/// (docs/specs/model-storage-location.md). `phase` is a checked identifier
+/// (`copying`, `removing`), forwarded as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageProgressPayload {
+    pub phase: String,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+}
+
+/// `storage_done` event: the move ended. `ok` carries `root` (the new data
+/// folder) and `left_behind_bytes`; a failure carries `code` (`cancelled`,
+/// `storage_busy`, `storage_invalid_dir`, `storage_no_space`,
+/// `storage_failed`, or one added later) and maybe `message`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageDonePayload {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_behind_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+fn validate_storage_done(p: &StorageDonePayload) -> Result<(), ParseError> {
+    if p.ok {
+        let root = p
+            .root
+            .as_deref()
+            .ok_or_else(|| shape("storage_done: ok without root"))?;
+        check_non_empty_len("storage_done.root", root, MAX_TEXT_CHARS)?;
+        if p.left_behind_bytes.is_none() {
+            return Err(shape("storage_done: ok without left_behind_bytes"));
+        }
+    } else {
+        let code = p
+            .code
+            .as_deref()
+            .ok_or_else(|| shape("storage_done: failure without code"))?;
+        if !is_identifier(code) {
+            return Err(shape(format!(
+                "storage_done.code is not an identifier: {code:?}"
+            )));
+        }
+    }
+    if let Some(m) = &p.message {
+        check_len("storage_done.message", m, MAX_TEXT_CHARS)?;
+    }
+    Ok(())
 }
 
 /// `subtitle` event: one `SubtitleUpdate` plus the session it belongs to.
@@ -651,6 +707,21 @@ fn parse_event(mut obj: Map<String, Value>) -> Result<EngineEvent, ParseError> {
                 )));
             }
             EngineEvent::DownloadProgress(p)
+        }
+        "storage_progress" => {
+            let p: StorageProgressPayload = serde_json::from_value(data).map_err(ctx)?;
+            if !is_identifier(&p.phase) {
+                return Err(shape(format!(
+                    "storage_progress.phase is not an identifier: {:?}",
+                    p.phase
+                )));
+            }
+            EngineEvent::StorageProgress(p)
+        }
+        "storage_done" => {
+            let p: StorageDonePayload = serde_json::from_value(data).map_err(ctx)?;
+            validate_storage_done(&p)?;
+            EngineEvent::StorageDone(p)
         }
         "log" => {
             let p: LogPayload = serde_json::from_value(data).map_err(ctx)?;
@@ -2000,5 +2071,64 @@ mod tests {
         let p = preview(long.as_bytes());
         assert!(p.chars().count() <= 161);
         assert!(p.ends_with('…'));
+    }
+
+    #[test]
+    fn storage_progress() {
+        let got = parse(r#"{"event":"storage_progress","data":{"phase":"copying","done_bytes":10,"total_bytes":30}}"#)
+            .unwrap()
+            .unwrap();
+        let Incoming::Event(EngineEvent::StorageProgress(p)) = got else {
+            panic!("expected storage_progress");
+        };
+        assert_eq!(p.phase, "copying");
+        assert_eq!((p.done_bytes, p.total_bytes), (10, 30));
+        for bad in [
+            json!({"phase": "Copying!", "done_bytes": 0, "total_bytes": 0}),
+            json!({"phase": "copying", "done_bytes": -1, "total_bytes": 0}),
+            json!({"phase": "copying", "done_bytes": 0}),
+        ] {
+            let line = json!({"event": "storage_progress", "data": bad});
+            assert!(parse(&line.to_string()).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn storage_done() {
+        let got = parse(r#"{"event":"storage_done","data":{"ok":true,"root":"D:\\Models\\kikitori","left_behind_bytes":0}}"#)
+            .unwrap()
+            .unwrap();
+        let Incoming::Event(EngineEvent::StorageDone(p)) = got else {
+            panic!("expected storage_done");
+        };
+        assert!(p.ok);
+        assert_eq!(p.root.as_deref(), Some(r"D:\Models\kikitori"));
+        assert_eq!(p.left_behind_bytes, Some(0));
+        // Fields that do not apply are not forwarded.
+        let sent = serde_json::to_value(&p).unwrap();
+        assert!(
+            sent.get("code").is_none() && sent.get("message").is_none(),
+            "{sent}"
+        );
+
+        let got = parse(r#"{"event":"storage_done","data":{"ok":false,"code":"storage_no_space","message":"too small"}}"#)
+            .unwrap()
+            .unwrap();
+        let Incoming::Event(EngineEvent::StorageDone(p)) = got else {
+            panic!("expected storage_done");
+        };
+        assert_eq!(p.code.as_deref(), Some("storage_no_space"));
+        assert_eq!(p.message.as_deref(), Some("too small"));
+
+        for bad in [
+            json!({"ok": true}),
+            json!({"ok": false}),
+            json!({"ok": false, "code": "No Space"}),
+            json!({"ok": true, "root": "", "left_behind_bytes": 0}),
+            json!({"ok": false, "code": "storage_failed", "message": "x".repeat(MAX_TEXT_CHARS + 1)}),
+        ] {
+            let line = json!({"event": "storage_done", "data": bad});
+            assert!(parse(&line.to_string()).is_err(), "{line}");
+        }
     }
 }

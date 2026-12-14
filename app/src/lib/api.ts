@@ -14,6 +14,20 @@ import { NVIDIA_EULA_URL, canOpenTranslationLicense } from "./combination";
 import { MACOS_PRIVACY_SETTINGS_URLS } from "./format";
 import { t, tp, type StringKey } from "./i18n";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
+import {
+  parseDeleteOldResult,
+  parseStorageCancel,
+  parseStorageCheck,
+  parseStorageDone,
+  parseStorageInfo,
+  parseStorageProgress,
+  parseStorageStarted,
+  type StorageCheck,
+  type StorageDone,
+  type StorageInfo,
+  type StorageMode,
+  type StorageProgress,
+} from "./storage";
 import { parseKeyStatus, type KeyStatus } from "./translation-service";
 import type {
   AboutInfo,
@@ -106,6 +120,9 @@ export const EVENTS = {
   overlayNotice: "overlay://notice",
   /** Remote compute: pairing steps and the compute host's state (main window only; remote-compute.md T13). */
   remote: "engine://remote",
+  /** Moving the data folder (docs/specs/model-storage-location.md; main window only). */
+  storageProgress: "engine://storage-progress",
+  storageDone: "engine://storage-done",
   /** The main window was asked to close while it guards unsaved work (Rust close_guard.rs); payload: request number. */
   closeRequested: "app://close-requested",
 } as const;
@@ -434,6 +451,42 @@ export const api = {
     const result = (await invoke("remote_host_pull_translation", { model })) as Record<string, unknown> | null;
     return result?.started === true;
   },
+  /** Where kikitori keeps its downloads: place, sizes, free space, leftovers in old places. */
+  async storageInfo(): Promise<StorageInfo> {
+    return parseStorageInfo(await invoke("storage_info"));
+  },
+  /** What moving to `dir` would take and what is in the way (`""` = the default place). */
+  async storageCheck(dir: string): Promise<StorageCheck> {
+    return parseStorageCheck(await invoke("storage_check", { dir }));
+  },
+  /** Starts moving; progress and the result arrive as `storageProgress` / `storageDone` events. */
+  async storageMove(dir: string, mode: StorageMode): Promise<boolean> {
+    return parseStorageStarted(await invoke("storage_move", { dir, mode }));
+  },
+  /** Back to the default place, moving the files or not. */
+  async storageReset(mode: StorageMode): Promise<boolean> {
+    return parseStorageStarted(await invoke("storage_reset", { mode }));
+  },
+  /** Whether a move was running (it ends with `storageDone` `code: "cancelled"`). */
+  async storageCancel(): Promise<boolean> {
+    return parseStorageCancel(await invoke("storage_cancel"));
+  },
+  /** Removes kikitori's files from places no longer used; resolves to what is still left. */
+  async storageDeleteOld(): Promise<number> {
+    return parseDeleteOldResult(await invoke("storage_delete_old"));
+  },
+  /** The system's folder picker (run by the app); null when the user closes it. */
+  async storagePickFolder(title: string): Promise<string | null> {
+    const picked = await invoke("storage_pick_folder", { title });
+    if (picked === null) return null;
+    if (typeof picked !== "string" || picked.length === 0 || picked.length > 4096) {
+      throw new ValidationError("storage_pick_folder", "expected a folder path or null");
+    }
+    return picked;
+  },
+  async storageOpenFolder(): Promise<void> {
+    await invoke("storage_open_folder");
+  },
   /** Removes a paired computer (`peer`) or compute host (`server`). */
   async remoteUnpair(spki: string, role: UnpairRole): Promise<RemoteStatus> {
     return parseRemoteStatus(await invoke("remote_unpair", { spki, role }));
@@ -470,6 +523,8 @@ export const events = {
   overlayAction: (h: (v: ShortcutAction) => void) => on(EVENTS.overlayAction, parseShortcutAction, h),
   overlayNotice: (h: (v: OverlayNotice) => void) => on(EVENTS.overlayNotice, parseOverlayNotice, h),
   remote: (h: (v: RemoteEvent) => void) => on(EVENTS.remote, parseRemoteEvent, h),
+  storageProgress: (h: (v: StorageProgress) => void) => on(EVENTS.storageProgress, parseStorageProgress, h),
+  storageDone: (h: (v: StorageDone) => void) => on(EVENTS.storageDone, parseStorageDone, h),
   closeRequested: (h: (request: number) => void) => on(EVENTS.closeRequested, parseCloseRequest, h),
 };
 
