@@ -15,6 +15,8 @@ import { MACOS_PRIVACY_SETTINGS_URLS } from "./format";
 import { t, tp, type StringKey } from "./i18n";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
 import {
+  OLLAMA_FAQ_URL,
+  OLLAMA_WINDOWS_DOCS_URL,
   parseDeleteOldResult,
   parseStorageCancel,
   parseStorageCheck,
@@ -288,6 +290,11 @@ export const api = {
   /** Opens a translation preset's license page; anything else is refused here, before the opener. */
   async openTranslationLicense(url: string): Promise<void> {
     if (!canOpenTranslationLicense(url)) throw new Error(`not an allowed license page: ${url}`);
+    await openUrl(url);
+  },
+  /** Opens Ollama's own steps for keeping its models elsewhere (lib/storage.ts ollamaGuide); nothing else. */
+  async openOllamaDocs(url: string): Promise<void> {
+    if (url !== OLLAMA_WINDOWS_DOCS_URL && url !== OLLAMA_FAQ_URL) throw new Error(`not an allowed Ollama page: ${url}`);
     await openUrl(url);
   },
   /** Opens a macOS 「隱私權與安全性」 pane for a permission error (lib/format.ts privacySettingsUrl). */
@@ -565,6 +572,11 @@ const ENGINE_CODES: Readonly<Record<string, StringKey>> = {
   // Raised by the app itself (src-tauri/src/secrets.rs), not the engine, in the same shape.
   keychain_unavailable: "error.code.keychain_unavailable",
   keychain_failed: "error.code.keychain_failed",
+  storage_busy: "error.code.storage_busy",
+  storage_unavailable: "error.code.storage_unavailable",
+  storage_invalid_dir: "error.code.storage_invalid_dir",
+  storage_no_space: "error.code.storage_no_space",
+  storage_failed: "error.code.storage_failed",
 };
 
 /** User-facing explanation for any error thrown by the wrappers above. */

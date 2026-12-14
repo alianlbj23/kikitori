@@ -8,6 +8,9 @@
  * `"other"`) instead of failing the whole page.
  */
 
+import { formatBytes } from "./format";
+import type { StringKey } from "./i18n";
+import type { AppPlatform } from "./types";
 import { ValidationError } from "./validate";
 
 export type StorageMode = "move" | "switch";
@@ -181,4 +184,207 @@ export function parseStorageCancel(v: unknown): boolean {
 /** `storage_delete_old` result: what is still left in old places. */
 export function parseDeleteOldResult(v: unknown): number {
   return uint(obj(v, "storage.delete_old"), "old_root_bytes", "storage.delete_old");
+}
+
+// --- What Settings › Storage location shows (pure; main.ts renders it) ---------
+
+/** Room the engine keeps free on another drive on top of what it moves (`storage.MOVE_MARGIN_BYTES`). */
+export const STORAGE_MARGIN_BYTES = 1024 ** 3;
+
+/** A sentence to show: a dictionary key and its parameters. */
+export interface Line {
+  key: StringKey;
+  params?: Record<string, string>;
+}
+
+export interface PlanAction {
+  mode: StorageMode;
+  label: StringKey;
+  primary: boolean;
+  disabled: boolean;
+}
+
+export interface PlanView {
+  /** What choosing this folder will do. */
+  detail: Line;
+  /** Why it cannot (or can only partly) be used. */
+  problems: Line[];
+  actions: PlanAction[];
+}
+
+/** The check of a folder the user picked, as a short plan with its buttons. */
+export function planView(check: StorageCheck): PlanView {
+  const problems: Line[] = check.problems.map((problem) =>
+    problem === "no_space"
+      ? {
+          key: "storage.problem.no_space",
+          params: {
+            needed: formatBytes(check.needed_bytes + STORAGE_MARGIN_BYTES),
+            free: formatBytes(check.free_bytes),
+          },
+        }
+      : { key: `storage.problem.${problem}` },
+  );
+  if (check.unknownProblems) problems.push({ key: "storage.problem.unknown" });
+  const blocking = check.unknownProblems || check.problems.some((p) => p !== "no_space");
+  const noSpace = check.problems.includes("no_space");
+
+  // Nothing to carry over: one button, the engine just changes the place.
+  if (check.existing || check.needed_bytes === 0) {
+    return {
+      detail: { key: check.existing ? "storage.planExisting" : "storage.planNothing" },
+      problems,
+      actions: [
+        {
+          mode: "move",
+          label: check.existing ? "storage.useExisting" : "storage.changeOnly",
+          primary: true,
+          disabled: blocking,
+        },
+      ],
+    };
+  }
+  const size = formatBytes(check.needed_bytes);
+  return {
+    detail: check.same_volume
+      ? { key: "storage.planSameDrive", params: { size } }
+      : { key: "storage.planMove", params: { size, free: formatBytes(check.free_bytes) } },
+    problems,
+    actions: [
+      { mode: "move", label: "storage.moveButton", primary: true, disabled: blocking || noSpace },
+      { mode: "switch", label: "storage.switchButton", primary: false, disabled: blocking },
+    ],
+  };
+}
+
+export interface ProgressView extends Line {
+  /** 0..1 for the bar. */
+  fraction: number;
+}
+
+export function progressView(progress: StorageProgress): ProgressView {
+  const { done_bytes: done, total_bytes: total } = progress;
+  const fraction = total > 0 ? Math.min(1, done / total) : 0;
+  if (progress.phase === "removing") return { fraction: 1, key: "storage.removing" };
+  if (progress.phase === "other") return { fraction, key: "storage.working" };
+  return { fraction, key: "storage.copying", params: { done: formatBytes(done), total: formatBytes(total) } };
+}
+
+/** Engine codes whose sentence explains a failed move. */
+const FAILURE_REASONS: Readonly<Record<string, StringKey>> = {
+  storage_busy: "error.code.storage_busy",
+  storage_invalid_dir: "error.code.storage_invalid_dir",
+  storage_no_space: "error.code.storage_no_space",
+  storage_failed: "error.code.storage_failed",
+  storage_unavailable: "error.code.storage_unavailable",
+};
+
+/** The sentence for a storage engine code; null for codes the general error text explains. */
+export function storageFailureReason(code: string | null): StringKey | null {
+  return code === null ? null : (FAILURE_REASONS[code] ?? null);
+}
+
+export interface DoneView extends Line {
+  /** For a failure: the sentence (key) that says why. */
+  reason: StringKey | null;
+  tone: "ok" | "error";
+}
+
+export function doneView(done: StorageDone): DoneView {
+  if (done.ok) {
+    return done.left_behind_bytes > 0
+      ? {
+          key: "storage.doneLeftBehind",
+          params: { path: done.root, size: formatBytes(done.left_behind_bytes) },
+          reason: null,
+          tone: "ok",
+        }
+      : { key: "storage.done", params: { path: done.root }, reason: null, tone: "ok" };
+  }
+  if (done.code === "cancelled") return { key: "storage.cancelled", reason: null, tone: "ok" };
+  return { key: "storage.failed", reason: storageFailureReason(done.code) ?? "error.code.storage_failed", tone: "error" };
+}
+
+export interface StorageControlsInput {
+  engineReady: boolean;
+  /** The last `storage_info`, or null before it was read. */
+  info: StorageInfo | null;
+  /** A move this window started or was told about (`storage_progress`). */
+  moving: boolean;
+  /** A check, start, reset or delete request is waiting for the engine. */
+  busy: boolean;
+}
+
+export type Offer = "hidden" | "disabled" | "enabled";
+
+export interface StorageControls {
+  /** 變更位置… */
+  change: boolean;
+  /** 改回預設位置: only while a chosen folder is used. */
+  reset: Offer;
+  /** 開啟資料夾 */
+  open: boolean;
+  /** The chosen folder is missing (an unplugged drive). */
+  unavailable: boolean;
+  /** The line about kikitori files still in an old place, with 刪除舊檔案. */
+  oldFiles: Offer;
+}
+
+/**
+ * Which of Settings › Storage location's buttons work now. One move or request
+ * at a time: the engine would refuse a second one (`storage_busy`) anyway.
+ */
+export function storageControls(input: StorageControlsInput): StorageControls {
+  const { info } = input;
+  const moving = input.moving || info?.moving === true;
+  const free = input.engineReady && info !== null && !moving && !input.busy;
+  const ready = input.engineReady && info !== null;
+  return {
+    change: free,
+    reset: info?.custom ? (free ? "enabled" : "disabled") : "hidden",
+    open: ready && info.available,
+    unavailable: info !== null && !info.available,
+    oldFiles: info !== null && info.old_root_bytes > 0 && !moving ? (free ? "enabled" : "disabled") : "hidden",
+  };
+}
+
+/** Ollama's own instructions (checked 2026-12-15). */
+export const OLLAMA_WINDOWS_DOCS_URL = "https://docs.ollama.com/windows";
+export const OLLAMA_FAQ_URL = "https://docs.ollama.com/faq";
+
+export interface OllamaGuide {
+  steps: StringKey[];
+  /** One more line after the steps (Windows: installing Ollama itself elsewhere). */
+  extra: StringKey | null;
+  docsUrl: string;
+}
+
+/**
+ * How to keep Ollama's translation models elsewhere: Ollama's official steps
+ * for this platform. kikitori only explains them; it never sets
+ * `OLLAMA_MODELS` itself (it affects every program using Ollama, and Ollama
+ * must be restarted by the user).
+ */
+export function ollamaGuide(platform: AppPlatform | null): OllamaGuide {
+  switch (platform) {
+    case "macos":
+      return {
+        steps: ["storage.ollama.mac1", "storage.ollama.mac2", "storage.ollama.mac3", "storage.ollama.mac4"],
+        extra: null,
+        docsUrl: OLLAMA_FAQ_URL,
+      };
+    case "linux":
+      return {
+        steps: ["storage.ollama.linux1", "storage.ollama.linux2", "storage.ollama.linux3"],
+        extra: null,
+        docsUrl: OLLAMA_FAQ_URL,
+      };
+    case "windows":
+    case null:
+      return {
+        steps: ["storage.ollama.win1", "storage.ollama.win2", "storage.ollama.win3", "storage.ollama.win4"],
+        extra: "storage.ollama.winInstall",
+        docsUrl: platform === "windows" ? OLLAMA_WINDOWS_DOCS_URL : OLLAMA_FAQ_URL,
+      };
+  }
 }

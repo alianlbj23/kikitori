@@ -17,11 +17,29 @@ function input(extra: Partial<StartReadinessInput> = {}): StartReadinessInput {
     compute: local,
     servingOther: false,
     hostInfoCode: null,
+    storageMoving: false,
+    storageUnavailable: false,
     ...extra,
   };
 }
 
 describe("startReadiness", () => {
+  it("waits for a move of the downloads, which ends by itself", () => {
+    expect(startReadiness(input({ storageMoving: true }))).toEqual({ canPress: false, reason: "storage_moving", action: null });
+    // Stopping is never blocked.
+    expect(startReadiness(input({ storageMoving: true, sessionActive: true })).canPress).toBe(true);
+  });
+
+  it("points to the storage settings when the chosen folder is missing", () => {
+    expect(startReadiness(input({ storageUnavailable: true }))).toEqual({
+      canPress: false,
+      reason: "storage_unavailable",
+      action: "open_storage_settings",
+    });
+    // Another computer does the work: this computer's folder does not matter.
+    expect(startReadiness(input({ storageUnavailable: true, compute: remote("gpu.local") })).reason).not.toBe("storage_unavailable");
+  });
+
   it("can start when the engine is ready and nothing is in the way", () => {
     expect(startReadiness(input())).toEqual({ canPress: true, reason: null, action: null });
   });

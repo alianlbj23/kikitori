@@ -320,6 +320,9 @@
             </div>
           </header>
 
+          <!-- While the download folder moves (Settings › 下載位置), downloads and deletes wait. -->
+          <p class="storage-models-note" id="models-storage-note" role="status" data-i18n="storage.modelsNote" hidden></p>
+
           <!-- M1: what is in use now, the recommendation in one click, and 「自己選…」 for the custom combination.
                Suggestions (a better combination, the GPU component) are cards inside it, counted by the 「模型」
                navigation dot (main/notice-bar.ts). -->
@@ -525,6 +528,7 @@
               <li><a href="#settings-subtitle" data-i18n="settings.anchor.subtitle"></a></li>
               <li><a href="#settings-glossary" data-i18n="settings.anchor.glossary"></a></li>
               <li><a href="#settings-output" data-i18n="settings.anchor.output"></a></li>
+              <li><a href="#settings-storage" data-i18n="settings.anchor.storage"></a></li>
               <li><a href="#settings-multi" data-i18n="settings.anchor.multi"></a></li>
               <li><a href="#settings-about" data-i18n="settings.anchor.about"></a></li>
             </ul>
@@ -947,6 +951,62 @@
               </div>
             </fieldset>
           </form>
+
+          <!-- Where the downloads live (docs/specs/model-storage-location.md, lib/storage.ts): the engine moves them. -->
+          <fieldset class="block" id="settings-storage" tabindex="-1">
+            <legend data-i18n="storage.legend"></legend>
+            <p class="block-lede" data-i18n="storage.lede"></p>
+            <dl class="storage-summary">
+              <dt data-i18n="storage.location"></dt>
+              <dd><span class="url" id="storage-root"></span> <span class="rail-hint" id="storage-default-tag" data-i18n="storage.defaultTag" hidden></span></dd>
+              <dt data-i18n="storage.used"></dt>
+              <dd id="storage-used"></dd>
+            </dl>
+            <p class="field-help" id="storage-free"></p>
+            <p class="field-error" id="storage-load-error" role="alert"></p>
+            <div class="storage-alert" id="storage-unavailable" role="alert" hidden>
+              <p id="storage-unavailable-text"></p>
+              <div class="form-actions">
+                <button type="button" class="primary" id="storage-retry" data-i18n="storage.retry"></button>
+              </div>
+            </div>
+            <div class="storage-old" id="storage-old" hidden>
+              <p id="storage-old-text"></p>
+              <div class="form-actions" id="storage-old-actions"></div>
+            </div>
+            <div class="form-actions" id="storage-actions">
+              <button type="button" class="ghost" id="storage-change" data-i18n="storage.change"></button>
+              <button type="button" class="ghost" id="storage-reset" data-i18n="storage.reset" hidden></button>
+              <button type="button" class="ghost" id="storage-open" data-i18n="storage.open"></button>
+            </div>
+            <!-- The checked folder: what choosing it does, then 搬過去 / 只改位置 / 取消. -->
+            <div class="storage-plan" id="storage-plan" role="group" aria-labelledby="storage-plan-target" hidden>
+              <p class="storage-plan-target url" id="storage-plan-target"></p>
+              <p id="storage-plan-detail"></p>
+              <ul class="storage-problems" id="storage-plan-problems"></ul>
+              <div class="form-actions" id="storage-plan-actions"></div>
+              <p class="field-help" id="storage-plan-help" data-i18n="storage.modeHelp"></p>
+            </div>
+            <div class="storage-progress" id="storage-progress" hidden>
+              <progress id="storage-progress-bar" max="1" value="0" aria-labelledby="storage-progress-text"></progress>
+              <p id="storage-progress-text"></p>
+              <p class="field-help" data-i18n="storage.busyNote"></p>
+              <div class="form-actions">
+                <button type="button" class="ghost" id="storage-cancel" data-i18n="storage.cancel"></button>
+              </div>
+            </div>
+            <p class="form-status" id="storage-status" role="status" aria-live="polite"></p>
+            <details class="advanced storage-ollama" id="storage-ollama">
+              <summary data-i18n="storage.ollamaTitle"></summary>
+              <p class="field-help" data-i18n="storage.ollamaLede"></p>
+              <ol class="storage-ollama-steps" id="storage-ollama-steps"></ol>
+              <p class="field-help" id="storage-ollama-extra" hidden></p>
+              <p class="field-help" data-i18n="storage.ollamaNote"></p>
+              <div class="form-actions">
+                <button type="button" class="ghost" id="storage-ollama-docs" data-i18n="storage.ollamaDocs"></button>
+              </div>
+            </details>
+          </fieldset>
 
           <!-- S8/R11: both remote sections, folded; open by default when this computer is not on its own (main.ts). -->
           <details class="block multi-block" id="settings-multi">

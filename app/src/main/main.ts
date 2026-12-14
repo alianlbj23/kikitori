@@ -329,6 +329,7 @@ import {
 } from "../lib/translation-service";
 import type {
   AboutInfo,
+  AppPlatform,
   AppliedRecommendation,
   AsrChoice,
   AsrModel,
@@ -413,6 +414,21 @@ import {
   type StartNoteAction,
   type StartReadiness,
 } from "../lib/start-readiness";
+import {
+  doneView,
+  ollamaGuide,
+  planView,
+  progressView,
+  storageControls,
+  storageFailureReason,
+  type Line,
+  type StorageCheck,
+  type StorageControls,
+  type StorageDone,
+  type StorageInfo,
+  type StorageMode,
+  type StorageProgress,
+} from "../lib/storage";
 import { updateNotesBlocks } from "../lib/update-notes";
 import { NoticeBar } from "./notice-bar";
 import { asCommandError } from "../lib/validate";
@@ -440,6 +456,25 @@ interface TranslationKeyView {
   busy: boolean;
   /** 刪除金鑰 is asking to confirm. */
   confirmClear: boolean;
+}
+
+/** Settings › 下載位置: what the engine said and what the user is doing there. */
+interface StorageUi {
+  /** The last `storage.info`; null before it was read. */
+  info: StorageInfo | null;
+  loadError: NoticeText | null;
+  /** The checked folder ("" = the default place) and what choosing it would do. */
+  plan: { dir: string; check: StorageCheck } | null;
+  /** A move this window started or heard about; `info.moving` covers one already running. */
+  moving: boolean;
+  progress: StorageProgress | null;
+  /** A check, start or delete request is waiting for the engine. */
+  busy: boolean;
+  cancelling: boolean;
+  /** 刪除舊檔案 is asking to confirm. */
+  deleteConfirm: boolean;
+  /** The result of the last action, under the buttons. */
+  status: { text: NoticeText; tone: "ok" | "error" } | null;
 }
 
 interface State {
@@ -558,6 +593,8 @@ interface State {
   confirmUnpair: string | null;
   /** 重設配對: false, asking to confirm, or the reset in flight. */
   identityReset: "idle" | "confirm" | "busy";
+  /** Settings › 下載位置 (lib/storage.ts). */
+  storage: StorageUi;
   /** 恢復預設外觀 is asking to confirm / being applied. */
   appearanceConfirm: boolean;
   /** The translation API key in the system keychain (Settings → 翻譯服務). */
@@ -736,6 +773,17 @@ const state: State = {
   pairDialog: null,
   confirmUnpair: null,
   identityReset: "idle",
+  storage: {
+    info: null,
+    loadError: null,
+    plan: null,
+    moving: false,
+    progress: null,
+    busy: false,
+    cancelling: false,
+    deleteConfirm: false,
+    status: null,
+  },
   appearanceConfirm: false,
   appearanceBusy: false,
   translationKey: { status: null, statusError: null, actionError: null, busy: false, confirmClear: false },
@@ -1046,6 +1094,36 @@ const el = {
   serveBlock: byId("serve-block"),
   serveIdentity: byId("serve-identity"),
   serveIdentityActions: byId("serve-identity-actions"),
+  storageBlock: byId("settings-storage"),
+  storageRoot: byId("storage-root"),
+  storageDefaultTag: byId("storage-default-tag"),
+  storageUsed: byId("storage-used"),
+  storageFree: byId("storage-free"),
+  storageLoadError: byId("storage-load-error"),
+  storageUnavailable: byId("storage-unavailable"),
+  storageUnavailableText: byId("storage-unavailable-text"),
+  storageRetry: byId<HTMLButtonElement>("storage-retry"),
+  storageOld: byId("storage-old"),
+  storageOldText: byId("storage-old-text"),
+  storageOldActions: byId("storage-old-actions"),
+  storageChange: byId<HTMLButtonElement>("storage-change"),
+  storageReset: byId<HTMLButtonElement>("storage-reset"),
+  storageOpen: byId<HTMLButtonElement>("storage-open"),
+  storagePlan: byId("storage-plan"),
+  storagePlanTarget: byId("storage-plan-target"),
+  storagePlanDetail: byId("storage-plan-detail"),
+  storagePlanProblems: byId("storage-plan-problems"),
+  storagePlanActions: byId("storage-plan-actions"),
+  storagePlanHelp: byId("storage-plan-help"),
+  storageProgress: byId("storage-progress"),
+  storageProgressBar: byId<HTMLProgressElement>("storage-progress-bar"),
+  storageProgressText: byId("storage-progress-text"),
+  storageCancel: byId<HTMLButtonElement>("storage-cancel"),
+  storageStatus: byId("storage-status"),
+  storageOllamaSteps: byId("storage-ollama-steps"),
+  storageOllamaExtra: byId("storage-ollama-extra"),
+  storageOllamaDocs: byId<HTMLButtonElement>("storage-ollama-docs"),
+  modelsStorageNote: byId("models-storage-note"),
   serveHost: byId<HTMLSelectElement>("f-serve-host"),
   serveHostError: byId("serve-host-error"),
   servePort: byId<HTMLInputElement>("f-serve-port"),
@@ -1230,6 +1308,8 @@ function currentStartReadiness(): StartReadiness {
     // Another computer holds this one's GPU (compute-capacity.md 八): starting here would only fail.
     servingOther: startBlocked(state.serving, state.remote?.server ?? null),
     hostInfoCode: state.hostInfo.code,
+    storageMoving: storageMoving(),
+    storageUnavailable: storageUnavailable(),
   });
 }
 
@@ -1253,6 +1333,9 @@ function runStartNoteAction(): void {
       break;
     case "pair":
       void startClientPairing();
+      break;
+    case "open_storage_settings":
+      void openStorageSettings();
       break;
     case "":
       break;
@@ -2051,6 +2134,7 @@ const CHECKLIST_LABEL: Readonly<Record<ChecklistAction, StringKey>> = {
   restart_engine: "engine.restart",
   open_remote_settings: "compute.goSettings",
   pair: "start.action.pair",
+  open_storage_settings: "storage.goSettings",
 };
 
 function checklistRow(row: ChecklistRow): HTMLLIElement {
@@ -2111,6 +2195,9 @@ function runChecklistAction(action: ChecklistAction): void {
       break;
     case "pair":
       void startClientPairing();
+      break;
+    case "open_storage_settings":
+      void openStorageSettings();
       break;
   }
 }
@@ -3141,7 +3228,7 @@ function renderCurrent(): void {
   // The offer card has its own 套用: 「套用建議組合」 next to it would be the same button twice (M5).
   // Not while it is busy or showing its result, so focus and 復原 stay where they are.
   el.applyRecommendation.hidden = offered && !applyBusy.busy && !state.recUndo;
-  if (!applyBusy.busy) el.applyRecommendation.setAttribute("aria-disabled", String(!engineReady() || !rec));
+  if (!applyBusy.busy) el.applyRecommendation.setAttribute("aria-disabled", String(!engineReady() || !rec || storageMoving()));
   renderRecStatus();
 }
 
@@ -3161,7 +3248,7 @@ function renderRecStatus(): void {
 const applyBusy = busyButton(el.applyRecommendation, { onIdle: () => renderCurrent() });
 
 async function applyRecommendation(): Promise<void> {
-  if (state.applyingRecommendation || !engineReady() || !state.hardware) return;
+  if (state.applyingRecommendation || !engineReady() || !state.hardware || storageMoving()) return;
   state.applyingRecommendation = true;
   applyBusy.start(t("models.applying"));
   const before = state.settings;
@@ -4049,7 +4136,8 @@ function downloadCell(model: AsrModel): HTMLElement {
     },
     failed ? t("common.redownload") : t("asr.download"),
   );
-  button.setAttribute("aria-disabled", String(!engineReady()));
+  // Downloads wait while the download folder moves (the models page says so, renderModelsStorageNote).
+  button.setAttribute("aria-disabled", String(!engineReady() || storageMoving()));
   button.addEventListener("click", () => {
     if (isAriaDisabled(button)) return;
     void downloadModel(model.id).then(() => focusRow(model.id, ".cancel-download, .download-model"));
@@ -8062,10 +8150,418 @@ function onLocaleChanged(): void {
   fieldStatus.redraw();
   renderAppearanceReset();
   renderTranslationKey(true);
+  renderStorage(true);
   el.glossaryActions.querySelector(".delete-confirm")?.remove();
   renderGlossaryResetConfirm();
   if (el.leaveDialog.open) renderLeaveDialog();
   void pushOverlayLocale();
+}
+
+// ---------------------------------------------------------------- 下載位置 (model-storage-location.md)
+
+/** True while kikitori's downloads are being moved (this window started it or the engine says so). */
+function storageMoving(): boolean {
+  return state.storage.moving || state.storage.info?.moving === true;
+}
+
+/** The chosen folder is missing (an unplugged drive): starting and downloading wait (start-readiness). */
+function storageUnavailable(): boolean {
+  return state.storage.info !== null && !state.storage.info.available;
+}
+
+/** Bumped by every `storage_done`, so a start whose move already ended does not mark it moving again. */
+let storageDoneCount = 0;
+
+function setStorageMoving(moving: boolean): void {
+  const before = storageMoving();
+  state.storage.moving = moving;
+  if (!moving && state.storage.info) state.storage.info = { ...state.storage.info, moving: false };
+  if (storageMoving() === before) return;
+  // 開始 and the download buttons say why they wait; closing the window asks first (close guard).
+  renderStatus();
+  syncCloseGuard();
+  if (state.page === "models") renderModels();
+  renderModelsStorageNote();
+}
+
+function renderModelsStorageNote(): void {
+  el.modelsStorageNote.hidden = !storageMoving();
+}
+
+/** Reads `storage.info`: where the downloads are, how much they take and the room left. */
+async function refreshStorage(): Promise<void> {
+  if (!engineReady()) return;
+  try {
+    const info = await api.storageInfo();
+    const unavailableBefore = storageUnavailable();
+    state.storage.info = info;
+    state.storage.loadError = null;
+    setStorageMoving(info.moving || (state.storage.moving && state.storage.progress !== null));
+    if (storageUnavailable() !== unavailableBefore) renderStatus();
+  } catch (e) {
+    console.error("storage_info failed:", describeError(e), e);
+    state.storage.loadError = msg("storage.loadFailed", { reason: { lazy: () => describeError(e) } });
+  }
+  renderStorage();
+}
+
+/** The 開始 note's and the checklist's 「開啟下載位置設定」. */
+async function openStorageSettings(): Promise<void> {
+  await showPage("settings");
+  revealInPage(el.storageBlock);
+  const target = [el.storageRetry, el.storageCancel, el.storageChange].find((b) => canTakeFocus(b) && !b.disabled);
+  target?.focus({ preventScroll: true });
+}
+
+function storageStatus(text: NoticeText, tone: "ok" | "error"): void {
+  state.storage.status = { text, tone };
+}
+
+/** Why a storage request failed: its own sentence for the storage codes, else the general text. */
+function storageReason(e: unknown): NoticeText {
+  const key = storageFailureReason(engineCode(e));
+  return key ? msg(key) : { lazy: () => describeError(e) };
+}
+
+/** 變更位置…: the system folder picker, then the check of what was picked. */
+async function pickStorageFolder(): Promise<void> {
+  if (!currentStorageControls().change) return;
+  let dir: string | null;
+  try {
+    dir = await api.storagePickFolder(t("storage.pickTitle"));
+  } catch (e) {
+    console.error("storage_pick_folder failed:", describeError(e), e);
+    storageStatus({ lazy: () => describeError(e) }, "error");
+    renderStorage();
+    return;
+  }
+  if (dir === null) return;
+  await checkStorageFolder(dir);
+}
+
+/** Checks a folder ("" = the default place, for 改回預設位置) and shows the plan for it. */
+async function checkStorageFolder(dir: string): Promise<void> {
+  const s = state.storage;
+  if (s.busy || storageMoving()) return;
+  s.busy = true;
+  s.plan = null;
+  s.deleteConfirm = false;
+  storageStatus(msg("storage.checking", { path: dir === "" ? (s.info?.default_root ?? "") : dir }), "ok");
+  renderStorage();
+  try {
+    const check = await api.storageCheck(dir);
+    s.plan = { dir, check };
+    s.status = null;
+  } catch (e) {
+    console.error("storage_check failed:", describeError(e), e);
+    storageStatus(storageReason(e), "error");
+  } finally {
+    s.busy = false;
+    renderStorage();
+  }
+  if (s.plan) {
+    const first = [...el.storagePlanActions.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.disabled);
+    first?.focus();
+  } else {
+    el.storageChange.focus();
+  }
+}
+
+function closeStoragePlan(): void {
+  state.storage.plan = null;
+  renderStorage();
+  el.storageChange.focus();
+}
+
+/** 搬過去 / 只改位置 / 改用…: starts the engine's move; `storage_progress` and `storage_done` follow. */
+async function startStorageMove(dir: string, mode: StorageMode): Promise<void> {
+  const s = state.storage;
+  if (s.busy || storageMoving() || !engineReady()) return;
+  s.busy = true;
+  s.status = null;
+  renderStorage();
+  const doneBefore = storageDoneCount;
+  try {
+    if (dir === "") await api.storageReset(mode);
+    else await api.storageMove(dir, mode);
+    s.plan = null;
+    // A quick move (same drive, or nothing to carry) may have finished before this answer was read.
+    if (storageDoneCount === doneBefore) {
+      s.progress = { phase: "other", done_bytes: 0, total_bytes: 0 };
+      setStorageMoving(true);
+    }
+  } catch (e) {
+    console.error("storage move failed to start:", describeError(e), e);
+    storageStatus(msg("storage.failed", { reason: storageReason(e) }), "error");
+  } finally {
+    s.busy = false;
+    renderStorage();
+  }
+  if (storageMoving()) el.storageCancel.focus();
+}
+
+async function cancelStorageMove(): Promise<void> {
+  const s = state.storage;
+  if (s.cancelling || !storageMoving()) return;
+  s.cancelling = true;
+  renderStorage();
+  try {
+    // The move ends with storage_done code "cancelled" (or done, if it was already finishing).
+    await api.storageCancel();
+  } catch (e) {
+    console.error("storage_cancel failed:", describeError(e), e);
+    s.cancelling = false;
+    storageStatus({ lazy: () => describeError(e) }, "error");
+    renderStorage();
+  }
+}
+
+function onStorageProgress(progress: StorageProgress): void {
+  state.storage.progress = progress;
+  setStorageMoving(true);
+  renderStorageProgress();
+  if (el.storageProgress.hidden) renderStorage();
+}
+
+function onStorageDone(done: StorageDone): void {
+  storageDoneCount += 1;
+  const s = state.storage;
+  s.progress = null;
+  s.cancelling = false;
+  const view = doneView(done);
+  const text = view.reason ? msg(view.key, { reason: msg(view.reason) }) : msg(view.key, view.params);
+  storageStatus(text, view.tone);
+  const hadFocus = el.storageProgress.contains(document.activeElement);
+  setStorageMoving(false);
+  renderStorage();
+  if (hadFocus) el.storageChange.focus();
+  // Elsewhere in the app the result would go unseen: say it once in the notice bar.
+  if (state.page !== "settings") {
+    if (view.tone === "error") notices.add({ kind: "error", text });
+    else confirmNotice(text);
+  }
+  void refreshStorage();
+  // The models list says what is downloaded, and that may have changed (只改位置).
+  if (done.ok) void loadModelsQuietly();
+}
+
+async function deleteOldStorage(): Promise<void> {
+  const s = state.storage;
+  if (s.busy || storageMoving()) return;
+  s.busy = true;
+  s.deleteConfirm = false;
+  renderStorage();
+  try {
+    const left = await api.storageDeleteOld();
+    if (s.info) s.info = { ...s.info, old_root_bytes: left };
+    storageStatus(msg(left === 0 ? "storage.deletedOld" : "storage.oldFiles", { size: formatBytes(left) }), "ok");
+  } catch (e) {
+    console.error("storage_delete_old failed:", describeError(e), e);
+    storageStatus(msg("storage.deleteOldFailed", { reason: storageReason(e) }), "error");
+  } finally {
+    s.busy = false;
+    renderStorage();
+  }
+  el.storageChange.focus();
+  void refreshStorage();
+}
+
+async function openStorageFolder(): Promise<void> {
+  try {
+    await api.storageOpenFolder();
+  } catch (e) {
+    console.error("storage_open_folder failed:", describeError(e), e);
+    storageStatus({ lazy: () => describeError(e) }, "error");
+    renderStorage();
+  }
+}
+
+async function openOllamaStorageDocs(): Promise<void> {
+  try {
+    await api.openOllamaDocs(ollamaGuide(storagePlatform()).docsUrl);
+  } catch (e) {
+    console.error("opening Ollama's docs failed:", describeError(e), e);
+    storageStatus({ lazy: () => describeError(e) }, "error");
+    renderStorage();
+  }
+}
+
+/** Which Ollama steps to show: the engine's platform, or this window's before the engine says. */
+function storagePlatform(): AppPlatform {
+  const engine = state.bridge?.info?.platform;
+  if (engine === "windows" || engine === "macos" || engine === "linux") return engine;
+  return PLATFORM === "mac" ? "macos" : PLATFORM;
+}
+
+function currentStorageControls(): StorageControls {
+  const s = state.storage;
+  return storageControls({ engineReady: engineReady(), info: s.info, moving: storageMoving(), busy: s.busy });
+}
+
+function lineText(line: Line): string {
+  return t(line.key, line.params);
+}
+
+/** The plan drawn last, so a redraw for another reason keeps the focused button. */
+let drawnPlan: StorageCheck | null = null;
+
+/** Settings › 下載位置. `redraw` rebuilds the plan too (the language changed). */
+function renderStorage(redraw = false): void {
+  const s = state.storage;
+  const info = s.info;
+  const c = currentStorageControls();
+  setIfChanged(el.storageRoot, "textContent", info ? info.root : t("storage.loading"));
+  el.storageDefaultTag.hidden = !info || info.custom;
+  setIfChanged(
+    el.storageUsed,
+    "textContent",
+    info && info.available
+      ? t("storage.usedDetail", {
+          total: formatBytes(info.used_bytes),
+          models: formatBytes(info.parts.models),
+          speakers: formatBytes(info.parts.speakers),
+          furigana: formatBytes(info.parts.furigana),
+          gpu: formatBytes(info.parts.gpu_runtime),
+        })
+      : "–",
+  );
+  el.storageFree.hidden = info?.free_bytes == null;
+  setIfChanged(el.storageFree, "textContent", info?.free_bytes == null ? "" : t("storage.free", { size: formatBytes(info.free_bytes) }));
+  setIfChanged(el.storageLoadError, "textContent", s.loadError ? resolveText(s.loadError) : "");
+
+  el.storageUnavailable.hidden = !c.unavailable;
+  setIfChanged(el.storageUnavailableText, "textContent", c.unavailable && info ? t("storage.unavailable", { path: info.root }) : "");
+  el.storageRetry.disabled = !engineReady() || s.busy;
+
+  el.storageChange.disabled = !c.change;
+  el.storageReset.hidden = c.reset === "hidden";
+  el.storageReset.disabled = c.reset !== "enabled";
+  el.storageOpen.disabled = !c.open;
+
+  renderStorageOld(c);
+  renderStoragePlan(redraw);
+
+  el.storageProgress.hidden = !storageMoving();
+  el.storageCancel.disabled = s.cancelling || !engineReady();
+  renderStorageProgress();
+
+  el.storageStatus.dataset.tone = s.status?.tone ?? "";
+  setIfChanged(el.storageStatus, "textContent", s.status ? resolveText(s.status.text) : "");
+  if (redraw) renderOllamaGuide();
+}
+
+function renderStorageProgress(): void {
+  const progress = state.storage.progress;
+  const view = progress ? progressView(progress) : { key: "storage.working" as const, fraction: 0 };
+  // An empty value makes the bar indeterminate until the first progress event says how much there is.
+  if (progress && (progress.total_bytes > 0 || progress.phase === "removing")) el.storageProgressBar.value = view.fraction;
+  else el.storageProgressBar.removeAttribute("value");
+  setIfChanged(el.storageProgressText, "textContent", lineText(view));
+}
+
+/** 「不再使用的位置還留著…」 and 刪除舊檔案 with its in-place confirmation (Esc = 保留). */
+function renderStorageOld(c: StorageControls): void {
+  const s = state.storage;
+  const size = formatBytes(s.info?.old_root_bytes ?? 0);
+  el.storageOld.hidden = c.oldFiles === "hidden";
+  setIfChanged(el.storageOldText, "textContent", t("storage.oldFiles", { size }));
+  if (c.oldFiles === "hidden") s.deleteConfirm = false;
+  if (s.deleteConfirm) {
+    if (el.storageOldActions.querySelector(".delete-confirm")) return;
+    const yes = h("button", { type: "button", class: "danger" }, t("storage.deleteOldYes"));
+    yes.addEventListener("click", () => void deleteOldStorage());
+    const no = h("button", { type: "button", class: "ghost" }, t("storage.deleteOldNo"));
+    no.addEventListener("click", () => closeDeleteOldConfirm());
+    const box = h(
+      "div",
+      { class: "delete-confirm", role: "group" },
+      h("p", {}, t("storage.deleteOldConfirm", { size })),
+      h("div", { class: "gpu-actions" }, yes, no),
+    );
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      closeDeleteOldConfirm();
+    });
+    replace(el.storageOldActions, box);
+    return;
+  }
+  let button = el.storageOldActions.querySelector<HTMLButtonElement>("#storage-delete-old");
+  if (!button) {
+    button = h("button", { type: "button", class: "ghost", id: "storage-delete-old" }, t("storage.deleteOld"));
+    button.addEventListener("click", () => {
+      state.storage.deleteConfirm = true;
+      renderStorage();
+      el.storageOldActions.querySelector<HTMLButtonElement>(".ghost")?.focus();
+    });
+    replace(el.storageOldActions, button);
+  }
+  setIfChanged(button, "textContent", t("storage.deleteOld"));
+  button.disabled = c.oldFiles !== "enabled";
+}
+
+function closeDeleteOldConfirm(): void {
+  state.storage.deleteConfirm = false;
+  renderStorage();
+  el.storageOldActions.querySelector<HTMLButtonElement>("#storage-delete-old")?.focus();
+}
+
+function renderStoragePlan(redraw: boolean): void {
+  const s = state.storage;
+  const plan = s.plan;
+  el.storagePlan.hidden = plan === null;
+  if (!plan) {
+    drawnPlan = null;
+    return;
+  }
+  const view = planView(plan.check);
+  const locked = s.busy || storageMoving() || !engineReady();
+  if (redraw || drawnPlan !== plan.check) {
+    drawnPlan = plan.check;
+    el.storagePlanTarget.textContent = t("storage.planTarget", { path: plan.check.root });
+    el.storagePlanDetail.textContent = lineText(view.detail);
+    replace(el.storagePlanProblems, ...view.problems.map((line) => h("li", {}, lineText(line))));
+    el.storagePlanProblems.hidden = view.problems.length === 0;
+    const buttons = view.actions.map((action) => {
+      const button = h("button", { type: "button", class: action.primary ? "primary" : "ghost" }, t(action.label));
+      button.dataset.mode = action.mode;
+      button.addEventListener("click", () => void startStorageMove(plan.dir, action.mode));
+      return button;
+    });
+    const cancel = h("button", { type: "button", class: "ghost", id: "storage-plan-cancel" }, t("storage.planCancel"));
+    cancel.addEventListener("click", () => closeStoragePlan());
+    replace(el.storagePlanActions, ...buttons, cancel);
+    // The two ways only need explaining when both are offered.
+    el.storagePlanHelp.hidden = view.actions.length < 2;
+  }
+  for (const button of el.storagePlanActions.querySelectorAll<HTMLButtonElement>("button[data-mode]")) {
+    const action = view.actions.find((a) => a.mode === button.dataset.mode);
+    button.disabled = locked || (action?.disabled ?? true);
+  }
+}
+
+/** Ollama's own steps for keeping its translation models on another drive (kikitori only explains). */
+function renderOllamaGuide(): void {
+  const guide = ollamaGuide(storagePlatform());
+  replace(el.storageOllamaSteps, ...guide.steps.map((key) => h("li", {}, t(key))));
+  el.storageOllamaExtra.hidden = guide.extra === null;
+  el.storageOllamaExtra.textContent = guide.extra ? t(guide.extra) : "";
+}
+
+function wireStorage(): void {
+  el.storageChange.addEventListener("click", () => void pickStorageFolder());
+  el.storageReset.addEventListener("click", () => void checkStorageFolder(""));
+  el.storageOpen.addEventListener("click", () => void openStorageFolder());
+  el.storageRetry.addEventListener("click", () => void refreshStorage());
+  el.storageCancel.addEventListener("click", () => void cancelStorageMove());
+  el.storageOllamaDocs.addEventListener("click", () => void openOllamaStorageDocs());
+  el.storagePlan.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeStoragePlan();
+  });
+  renderOllamaGuide();
+  renderStorage();
 }
 
 // ---------------------------------------------------------------- navigation
@@ -8120,6 +8616,8 @@ function openPage(page: Page): Promise<void> {
   if (page === "settings" && !state.hardware && engineReady()) void detectHardwareQuietly();
   // The remote sections show who is connected and paired; that changes behind our back.
   if (page === "settings" && engineReady()) void refreshRemote();
+  // Sizes and free space change with every download.
+  if (page === "settings" && engineReady()) void refreshStorage();
   // The keychain belongs to the app, not the engine: read it whatever the engine is doing.
   if (page === "settings") void refreshTranslationKey();
   // The 遠端運算 section shows what the compute host can run.
@@ -8178,6 +8676,8 @@ function syncCloseGuard(): void {
     remoteUnsubmitted: remoteFormUnsubmitted(),
     // The session-end auto-save waiting for the engine or for 復原's window (item 4, finishAutoSaveBeforeClosing).
     sessionEndWaiting: sessionEnd.waiting,
+    // Quitting stops the move; the engine puts everything back at its next start (storage_move.recover).
+    storageMoving: storageMoving(),
     clearUndoWaitingSave: clearUndo.waitingSave,
   });
   if (guard === closeGuardSent) return;
@@ -8326,6 +8826,7 @@ const quitSteps: QuitSteps = {
       savingFields: SETTINGS_FIELDS.filter((field) => settingsSaves.busy(field)),
       sessionInfoUnsaved: sessionInfoDirty,
       remoteUnsubmitted: remoteFormUnsubmitted(),
+      storageMoving: storageMoving(),
     });
   },
   confirmUnsaved: (items) => askQuit({ kind: "unsaved", items }).then((choice) => choice === "close"),
@@ -8373,6 +8874,7 @@ let quitFirstItem: UnsavedItem | null = null;
 function unsavedItemName(item: UnsavedItem): string {
   if (item.kind === "session_info") return t("rail.sessionInfo");
   if (item.kind === "remote") return t("remote.host");
+  if (item.kind === "storage_move") return t("storage.quitItem");
   return isSettingsField(item.field) ? t(FIELD_LABELS[item.field]) : item.field;
 }
 
@@ -8406,6 +8908,10 @@ function answerQuit(choice: QuitChoice): void {
 /** 留下 after the unsaved list: shows the first thing that was not saved. */
 function showUnsavedItem(item: UnsavedItem | null): void {
   if (!item) return;
+  if (item.kind === "storage_move") {
+    void openStorageSettings();
+    return;
+  }
   const target =
     item.kind === "session_info" ? el.sessionInfo : item.kind === "remote" ? el.remoteHost : isSettingsField(item.field) ? settingsInput(item.field) : null;
   if (!target) return;
@@ -8566,6 +9072,8 @@ async function loadEngineData(): Promise<void> {
   renderStatus();
   if (state.page === "models") void loadModels();
   void refreshRemote();
+  // 開始 waits while the chosen download folder is missing, and a move may be running already.
+  void refreshStorage();
   // The mode bar names the compute host's card, and the models page lists its models.
   if (computeRole(computeSettings()) === "remote") void refreshHostInfo();
   // Runs on every engine (re)start, e.g. after the GPU runtime install restarts it.
@@ -8595,6 +9103,10 @@ function onBridge(status: BridgeStatus): void {
     // The engine's pairing ended with it; the server state is read again once it is back.
     state.pairDialog = null;
     state.serveBusy = false;
+    // A move stops with the engine; the next engine puts the files back (storage_move.recover) and says where they are.
+    state.storage.progress = null;
+    state.storage.cancelling = false;
+    setStorageMoving(false);
   }
   renderStatus();
   renderRemote();
@@ -8608,6 +9120,7 @@ function onBridge(status: BridgeStatus): void {
   // The Preview line follows the platform the engine reports; the models page's buttons follow readiness.
   renderAbout();
   renderPerfCard();
+  renderStorage();
   if (state.page === "models") renderModels();
   if (status.phase !== "ready") {
     // A restarted engine has no downloads for the start in flight any more.
@@ -8689,6 +9202,7 @@ async function manualUpdateCheck(): Promise<void> {
 // ---------------------------------------------------------------- wiring
 
 function wire(): void {
+  wireStorage();
   wireRemote();
   radioGroups.modes = wireRadioGroup(el.modes, { onSelect: (button) => void setMode(button.dataset.mode as Mode) });
   el.device.addEventListener("change", () => void setDevice(el.device.value === "" ? null : el.device.value));
@@ -9029,6 +9543,8 @@ async function subscribe(): Promise<void> {
     }),
     events.shortcut(onShortcut),
     events.remote(onRemoteEvent),
+    events.storageProgress(onStorageProgress),
+    events.storageDone(onStorageDone),
     events.closeRequested((request) => void onCloseRequested(request)),
   ]);
 }
