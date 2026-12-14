@@ -142,6 +142,7 @@ import {
   setModelArgs,
   tightHint,
   translationOptions,
+  translationPairWarning,
   type HostModelOption,
   type ModelKind,
   type ModelSlot,
@@ -6722,6 +6723,12 @@ function hostWarning(host: HostInfo): HTMLElement | null {
     : null;
 }
 
+/** Under the translation menus while the two use different models (more memory, or slow switches). */
+function hostPairWarning(host: HostInfo): HTMLElement | null {
+  const text = translationPairWarning(host);
+  return text ? h("p", { class: "host-warning", "data-tone": "info" }, text) : null;
+}
+
 interface ModelFieldSpec {
   /** 「上次的資訊」: shown, never changed (M12). */
   locked?: boolean;
@@ -6926,6 +6933,7 @@ function drawHostModels(): void {
           field("translation", "final", "hostModels.translationFinal", null, trFinal),
         )
       : h("p", { class: "field-help" }, t("hostModels.translationNone")),
+    hostPairWarning(host),
     ...hostTranslationCatalog(host, locked),
     hostStatusLine(false),
     h("h3", { class: "host-subhead" }, t("hostModels.more")),

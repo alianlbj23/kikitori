@@ -145,6 +145,27 @@ export function currentTranslation(host: HostInfo, slot: ModelSlot): string {
   return host.current.translation?.[slot] ?? "";
 }
 
+/** Ollama's default tag made explicit, so "x" and "x:latest" are one model (the engine's `normalize_model_name`). */
+function ollamaName(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1).includes(":") ? trimmed : `${trimmed}:latest`;
+}
+
+/**
+ * The engine's `translation_models_differ` for the compute host: two
+ * translation models cost more on its Ollama (both loaded, or a reload on every
+ * switch). Only when the host says its server is an Ollama it can download to
+ * (`pull` "ok"): a cloud service has no switching cost, and an unreachable or
+ * older host cannot tell.
+ */
+export function translationPairWarning(host: HostInfo): string | null {
+  if (host.translation_catalog?.pull !== "ok") return null;
+  const fast = currentTranslation(host, "fast");
+  const final = currentTranslation(host, "final");
+  if (fast === "" || final === "" || ollamaName(fast) === ollamaName(final)) return null;
+  return t("engine.translation_models_differ", { fast_model: fast, final_model: final });
+}
+
 /** `remote_host_set_models` arguments that change one model. */
 export function setModelArgs(kind: ModelKind, slot: ModelSlot, model: string): Record<string, unknown> {
   return { [kind]: { [slot === "fast" ? "fast_model" : "final_model"]: model } };

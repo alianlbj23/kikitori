@@ -955,6 +955,12 @@ def _choose_translation_models(
         out(f"無法儲存：{exc}")
         return
     out(f"已設定翻譯模型：即時 {fast}、完整 {final}（下一場字幕開始生效）。")
+    if info.is_local and normalize_model_name(fast) != normalize_model_name(final):
+        # 與引擎 translation_models_differ 同一條規則：雲端服務沒有切換成本，不提醒
+        out(
+            f"提醒：即時翻譯（{fast}）與完整翻譯（{final}）用了不同的模型，消耗會比較大："
+            "Ollama 要同時載入兩個模型，不然每次切換要 1.5–18 秒。"
+        )
 
 
 def _pick_listed(

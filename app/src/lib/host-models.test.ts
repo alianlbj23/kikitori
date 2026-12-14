@@ -18,6 +18,7 @@ import {
   slotFit,
   tightHint,
   translationOptions,
+  translationPairWarning,
 } from "./host-models";
 import { joinList, setLocale, t } from "./i18n";
 import { translationDescription } from "./models-page";
@@ -217,6 +218,41 @@ describe("translation menus", () => {
 
   it("offers nothing when the translation server did not answer", () => {
     expect(translationOptions(host({ translation_models: null }), "fast")).toBeNull();
+  });
+});
+
+describe("different live and final translation models on the compute host", () => {
+  const ollama: TranslationCatalog = { pull: "ok", models: [] };
+  const withPair = (fast: string, final: string, catalog: TranslationCatalog | null = ollama): HostInfo => {
+    const h = host({ translation_catalog: catalog });
+    return { ...h, current: { ...h.current, translation: { fast, final } } };
+  };
+
+  it("names both models and says it costs more when the host's Ollama runs two models", () => {
+    expect(translationPairWarning(withPair("qwen3.5:4b", "qwen3.5:9b"))).toBe(
+      t("engine.translation_models_differ", { fast_model: "qwen3.5:4b", final_model: "qwen3.5:9b" }),
+    );
+  });
+
+  it("says nothing for one model, including the same model with and without :latest", () => {
+    expect(translationPairWarning(withPair("qwen3.5:9b", "qwen3.5:9b"))).toBeNull();
+    expect(translationPairWarning(withPair("hy-mt1.5-7b", "hy-mt1.5-7b:latest"))).toBeNull();
+  });
+
+  it("says nothing while either model is unset", () => {
+    expect(translationPairWarning(withPair("", "qwen3.5:9b"))).toBeNull();
+    expect(translationPairWarning(withPair("qwen3.5:4b", ""))).toBeNull();
+  });
+
+  it("says nothing for a cloud service, or when the host cannot tell what its server is", () => {
+    expect(translationPairWarning(withPair("deepseek-a", "deepseek-b", { pull: "not_ollama", models: [] }))).toBeNull();
+    expect(translationPairWarning(withPair("qwen3.5:4b", "qwen3.5:9b", { pull: "unreachable", models: [] }))).toBeNull();
+    expect(translationPairWarning(withPair("qwen3.5:4b", "qwen3.5:9b", null))).toBeNull();
+  });
+
+  it("says nothing to an older compute host without translation settings", () => {
+    const h = host({ translation_catalog: ollama });
+    expect(translationPairWarning({ ...h, current: { ...h.current, translation: null } })).toBeNull();
   });
 });
 
