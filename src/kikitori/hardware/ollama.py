@@ -44,6 +44,13 @@ UNLOAD_TIMEOUT_SECS = 1.0
 """`unload_model` 直接呼叫時的總時限（秒）；實測 45 ms。引擎結束時改傳它剩下的時間（`EngineServer.close()`）。"""
 PULL_CONNECT_TIMEOUT_SECS = 5.0
 PULL_IDLE_TIMEOUT_SECS = 120.0
+PULL_STALL_TIMEOUT_SECS = 300.0
+"""下載量（各層合計的最大值）多久沒增加、也沒進入新階段就算卡住。Ollama 某一段 30 秒沒收到
+資料就重試那一段、次數不限，期間仍每 60 ms 送一行同樣的進度（server/download.go，
+`downloadStallTimeout`、`blobDownload.Wait`），所以只看閒置永遠不會逾時（GX10 實測卡在 99%
+十幾分鐘）。300 秒約是 Ollama 重試 10 次；失敗後重新下載會從已下載的部分接著抓。"""
+MAX_STATUSES = 1024
+"""計算「新階段」時最多記住幾種狀態字串（每層一種 `pulling <digest>`，上限遠大於 `MAX_LAYERS`）。"""
 MANAGE_TIMEOUT_SECS = 10.0
 """`/api/show`、`/api/delete` 的上限：只讀寫 manifest，本機實測都在 1 秒內。"""
 CREATE_TIMEOUT_SECS = 60.0
@@ -629,6 +636,7 @@ def pull_model(
     api_key_env: str = "",
     connect_timeout: float = PULL_CONNECT_TIMEOUT_SECS,
     idle_timeout: float = PULL_IDLE_TIMEOUT_SECS,
+    stall_timeout: float = PULL_STALL_TIMEOUT_SECS,
     env: Mapping[str, str] | None = None,
     connect: ConnectionFactory = default_connection,
 ) -> None:
@@ -648,6 +656,8 @@ def pull_model(
         api_key_env: 環境變數有值時送 `Authorization`（Ollama 本身不需要）。
         connect_timeout: 建立連線與送出請求各自的上限（秒）。
         idle_timeout: 送出請求後，兩次收到資料之間的上限（秒）。
+        stall_timeout: 有收到資料、但下載量沒增加也沒進入新階段的上限（秒）；見
+            `PULL_STALL_TIMEOUT_SECS`。
         env: 環境變數（測試用）。
         connect: 建立連線的函式（測試用）。
 
@@ -655,7 +665,7 @@ def pull_model(
         ValueError: `base_url`、`model` 或金鑰環境變數不合法。
         OllamaUnreachableError: 連不上。
         OllamaAuthError: 401／403（金鑰錯誤或缺少）。
-        PullError: 伺服器回報錯誤、轉址、回應不合法、中途斷線或逾時。
+        PullError: 伺服器回報錯誤、轉址、回應不合法、中途斷線、逾時或卡住沒有進度。
         PullCancelledError: 被取消。
     """
     model = validate_pull_model_name(model)
@@ -676,7 +686,7 @@ def pull_model(
         check_cancel()
         _send_pull(conn, root, headers, body, connect_timeout)
         check_cancel()
-        _stream_pull(conn, root, progress, idle_timeout, cancel)
+        _stream_pull(conn, root, progress, idle_timeout, stall_timeout, cancel)
     except _Cancelled:
         raise PullCancelledError(f"pull of {model} cancelled") from None
     finally:
@@ -857,10 +867,16 @@ def _stream_pull(
     root: NativeRoot,
     progress: ProgressCallback,
     idle_timeout: float,
+    stall_timeout: float,
     cancel: threading.Event,
 ) -> None:
     layers = _Layers()
     last: tuple[int, int] | None = None
+    # 看「最大值」而不是「有沒有變」：Ollama 並行區塊的 completed 會往回跳（hardware.md），
+    # 卡住重試時也會前後跳動，數字一直在變但沒有前進
+    best = -1
+    statuses: set[str] = set()
+    progressed_at = time.monotonic()
     sock = conn.sock
     if sock is None:
         raise PullError("the connection closed before the response")
@@ -883,11 +899,30 @@ def _stream_pull(
             if not line.strip():
                 continue
             data = _parse_line(line)
-            if data.get("status") == "success":
+            status = data.get("status")
+            if status == "success":
                 return
-            if layers.update(data) and layers.totals != last:
-                last = layers.totals
-                progress(*last)
+            now = time.monotonic()
+            if (
+                isinstance(status, str)
+                and status not in statuses
+                and len(statuses) < MAX_STATUSES
+            ):
+                statuses.add(status)  # 新階段（下一層、驗證、寫 manifest）也算進展
+                progressed_at = now
+            if layers.update(data):
+                totals = layers.totals
+                if totals[0] > best:
+                    best = totals[0]
+                    progressed_at = now
+                if totals != last:
+                    last = totals
+                    progress(*last)
+            if now - progressed_at > stall_timeout:
+                raise PullError(
+                    f"the download made no progress for {stall_timeout:g} s while "
+                    "Ollama kept retrying; downloading again resumes where it stopped"
+                )
     except TimeoutError as exc:
         raise PullError(
             f"no data from {root.host}:{root.port} within {idle_timeout:g} s "

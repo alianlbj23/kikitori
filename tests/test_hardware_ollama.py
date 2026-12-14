@@ -202,6 +202,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         try:
             for i, line in enumerate(srv.lines):
+                if srv.line_delay:
+                    time.sleep(srv.line_delay)  # 模擬 Ollama 每隔一段時間送一行
                 if i == srv.stall_before:
                     srv.stalled.set()
                     srv.release.wait(WAIT)
@@ -250,6 +252,7 @@ class _Server(http.server.ThreadingHTTPServer):
     installed: set[str]
     lines: list[bytes]
     stall_before: int | None
+    line_delay: float
     stalled: threading.Event
     release: threading.Event
     requests: list[tuple[str, str, bytes, dict[str, str]]]
@@ -308,6 +311,7 @@ class _FakeOllamaCase(unittest.TestCase):
             {"status": "success"},
         )
         srv.stall_before = None
+        srv.line_delay = 0.0
         srv.stalled = threading.Event()
         srv.release = threading.Event()
         srv.requests = []
@@ -574,6 +578,41 @@ class OllamaServerTest(_FakeOllamaCase):
         with self.assertRaises(PullError) as ctx:
             self.pull(idle_timeout=0.3)
         self.assertIn("no data", str(ctx.exception))
+
+    def test_lines_without_new_bytes_count_as_stalled(self) -> None:
+        # Ollama 某一段卡住時無限重試，仍每 60 ms 送一行同樣（或前後跳動）的 completed
+        # （server/download.go）；連線一直有資料，只看閒置永遠不會逾時。
+        stuck = [
+            {"status": "pulling a", "digest": DIGEST_A, "total": 1000, "completed": c}
+            for c in [600, 584, 600] * 6
+        ]
+        self.server.lines = ndjson({"status": "pulling manifest"}, *stuck)
+        self.server.line_delay = 0.1
+        with self.assertRaises(PullError) as ctx:
+            self.pull(stall_timeout=0.5)
+        self.assertIn("no progress for 0.5 s", str(ctx.exception))
+
+    def test_slow_steady_progress_and_new_phases_are_not_stalled(self) -> None:
+        # 每行都比上一行多一點、或進入新階段（驗證、寫 manifest），各自都在時限內
+        self.server.lines = ndjson(
+            {"status": "pulling manifest"},
+            *(
+                {
+                    "status": "pulling a",
+                    "digest": DIGEST_A,
+                    "total": 1000,
+                    "completed": c,
+                }
+                for c in range(100, 1001, 100)
+            ),
+            {"status": "verifying sha256 digest"},
+            {"status": "writing manifest"},
+            {"status": "removing unused layers"},
+            {"status": "success"},
+        )
+        self.server.line_delay = 0.15
+        seen = self.pull(stall_timeout=0.5)
+        self.assertEqual(seen[-1], (1000, 1000))
 
     def test_cancel_interrupts_a_stalled_read(self) -> None:
         self.server.stall_before = 2

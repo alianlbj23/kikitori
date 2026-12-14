@@ -53,7 +53,7 @@ def validate_combination(data: Mapping[str, Any], info: HardwareInfo, *,
                          languages: LanguageSelection | None = None) -> ValidationResult
 def ollama_version(base_url, *, api_key_env="", timeout=2.0) -> str
 def pull_model(base_url, model, *, progress, cancel, api_key_env="",
-               connect_timeout=5.0, idle_timeout=120.0) -> None
+               connect_timeout=5.0, idle_timeout=120.0, stall_timeout=300.0) -> None
 def models_overview(info, recommendation=None, *, cache_dir=None, runtime_root=None) -> dict
 def install_gpu_runtime(root=None, *, progress=None, cancel=None, timeout=30.0,
                         fetcher=None, wheel=None) -> Path
@@ -447,6 +447,10 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
   - **逾時**：連線 5 s、送出請求 5 s（`PullError("timed out sending the request …")`）；之後讀取以 0.2 s 的 socket 逾時輪詢，
     累計 120 s 沒收到任何資料 → `PullError("no data … within 120 s while waiting for progress")`（驗證數 GB 的 SHA-256 時
     Ollama 會安靜十幾秒）。兩種逾時的訊息不同，才分得出是哪一步卡住。
+  - **卡住沒進度（2026-12-14）**：有資料但各層合計 completed 的**最大值** 300 s 沒增加、也沒出現新的 `status`（下一層、驗證、
+    寫 manifest）→ `PullError("the download made no progress for 300 s …")`。理由：Ollama 某一段 30 s 沒資料就重試、次數不限，
+    期間仍每 60 ms 送一行同樣的進度（`server/download.go` 的 `downloadStallTimeout`、`blobDownload.Wait`），閒置逾時永遠不會觸發；
+    GX10 從 hf.co 下載時實測卡在 99% 十幾分鐘。看最大值是因為 completed 本來就會往回跳。重新下載時 Ollama 從已下載的部分接著抓。
   - **取消**：開始前、連線後、送出請求後都檢查；連線與送出請求本身不能中斷，所以最久延遲是正在進行的那一步的逾時（連線最多
     5 s，`localhost` 依序試兩個位址時最多 10 s；送出請求最多 5 s）。之後等待回應與讀取進度時，`cancel`（`threading.Event`）
     在每次輪詢檢查，最多延遲約 0.2 s 就丟 `PullCancelledError`。連線期間被取消就不送出請求。不用「另一條執行緒
