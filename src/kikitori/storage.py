@@ -240,17 +240,24 @@ def app_install_dir() -> Path | None:
     return Path(sys.executable).resolve().parent.parent
 
 
-def _volume_id(path: Path) -> int:
+def volume_id(path: Path) -> int:
+    """某個存在的路徑所在磁碟的代號（同一顆磁碟才能直接改名）。"""
     return os.stat(path).st_dev
 
 
-def _free_bytes(path: Path) -> int:
+def disk_free_bytes(path: Path) -> int:
+    """某個存在的路徑所在磁碟的剩餘空間。"""
     return shutil.disk_usage(path).free
 
 
-def _key(path: Path) -> str:
+def _key(path: Path | str) -> str:
     """比較路徑用：絕對、去掉 `..`、Windows 不分大小寫。"""
     return os.path.normcase(os.path.abspath(path))
+
+
+def same_path(a: Path | str, b: Path | str) -> bool:
+    """兩個路徑指向同一個地方（不解析連結；Windows 不分大小寫）。"""
+    return _key(a) == _key(b)
 
 
 def _contains(outer: Path, inner: Path) -> bool:
@@ -288,8 +295,8 @@ def check(
     *,
     current: Path | None = None,
     app_dir: Path | None = None,
-    volume_of: Callable[[Path], int] = _volume_id,
-    free_space: Callable[[Path], int] = _free_bytes,
+    volume_of: Callable[[Path], int] = volume_id,
+    free_space: Callable[[Path], int] = disk_free_bytes,
 ) -> StorageCheck:
     """檢查能不能把根目錄換到 `data_dir`（空字串＝預設位置）。只讀，除了寫一個測試檔再刪掉。
 
@@ -320,7 +327,7 @@ def check(
             str(root), tuple(problems), free, needed, same_volume, existing
         )
 
-    if _key(root) == _key(current_root):
+    if same_path(root, current_root):
         return result([PROBLEM_SAME])
     problems: list[str] = []
     if _contains(current_root, root) or _contains(root, current_root):
