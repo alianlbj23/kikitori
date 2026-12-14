@@ -5,6 +5,8 @@ __pycache__/
 
 .env
 .env.*
+# 翻譯 API 金鑰只存在使用者自己的機器，絕不進 repo
+secrets.json
 
 .claude/settings.local.json
 

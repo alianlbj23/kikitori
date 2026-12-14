@@ -1,7 +1,20 @@
-# Install the git hook once per clone:  uv run pre-commit install
-# Scan the whole repo manually:          uv run pre-commit run --all-files
+# 金鑰掃描（gitleaks；規則在 .gitleaks.toml，說明見 docs/specs/packaging-ci.md「金鑰掃描」）。
+# 每個 clone 裝一次 git hook（commit 與 push 都會掃；Claude Code 的 hook 會擋沒裝的 clone）：
+#   uv run pre-commit install
+# 手動掃完整 git 歷史（CI 也跑這個）：
+#   uv run pre-commit run gitleaks-history --hook-stage manual
+default_install_hook_types: [pre-commit, pre-push]
 repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0
     hooks:
+      # commit 前：只掃這次 staged 的變更。
       - id: gitleaks
+        stages: [pre-commit]
+      # push 前與 CI：掃整個 git 歷史（含還沒推的 commit；約 1–2 秒）。
+      - id: gitleaks
+        alias: gitleaks-history
+        name: Detect hardcoded secrets in git history
+        entry: gitleaks git --redact --verbose
+        always_run: true
+        stages: [pre-push, manual]

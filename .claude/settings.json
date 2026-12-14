@@ -18,6 +18,12 @@
             "command": "uv",
             "args": ["run", "--no-project", "--quiet", "${CLAUDE_PROJECT_DIR}/.claude/hooks/block_pip_install.py"],
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "uv",
+            "args": ["run", "--no-project", "--quiet", "${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_git_secrets.py"],
+            "timeout": 30
           }
         ]
       },

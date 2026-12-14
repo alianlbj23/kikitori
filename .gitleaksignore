@@ -1,0 +1,6 @@
+# gitleaks 放行清單：只放已確認是假資料的發現（指紋 = commit:檔案:規則:行號）。
+# 新的假金鑰請在同一行加 `gitleaks:allow` 註解，不要加到這裡。
+# 下面三筆是測試遮蔽功能用的假金鑰（字母依序排列的 sk- 字串），2026-12-15 確認。
+a20e642df8df510b819d092302f167004cb5bb5a:app/src/lib/diagnostics.test.ts:openai-compatible-api-key:61
+a20e642df8df510b819d092302f167004cb5bb5a:app/src/lib/diagnostics.test.ts:openai-compatible-api-key:63
+b98b0d9a2ff258bec684956187949ede8750b530:tests/test_translate_client.py:openai-compatible-api-key:34
