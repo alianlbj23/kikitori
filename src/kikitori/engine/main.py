@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 
+from kikitori.config import secrets
 from kikitori.engine.io import MessageWriter
 from kikitori.engine.server import EngineServer
 from kikitori.engine.services import EngineServices, default_services
@@ -67,6 +68,8 @@ def run_engine() -> int:
     _use_utf8_stderr()
     sys.stdout = sys.stderr
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format=LOG_FORMAT)
+    # app 交來的翻譯金鑰：先從環境變數取出，之後開的子程序（nvidia-smi 等）才不會繼承
+    secrets.STORE.take_app_key_from(os.environ)
     if os.environ.get(FAKE_ENV, "").strip() != "1":
         prepare_platform()
     server = EngineServer(_select_services(), MessageWriter(protocol_out))
