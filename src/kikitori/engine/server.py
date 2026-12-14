@@ -27,7 +27,7 @@ from kikitori.capture.errors import (
     ScreenRecordingPermissionError,
 )
 from kikitori.capture.types import AudioSource, DeviceKind
-from kikitori.config import Settings, SettingsError, check_interpret_languages
+from kikitori.config import Settings, SettingsError, check_interpret_languages, secrets
 from kikitori.engine import protocol as p
 from kikitori.engine.deferred import Deferred, DeferredRunner
 from kikitori.engine.download_errors import (
@@ -348,6 +348,8 @@ class EngineServer:
             "session.set_translation": self._session_set_translation,
             "session.set_furigana": self._session_set_furigana,
             "engine.shutdown": self._engine_shutdown,
+            "secrets.set_translation_key": self._secrets_set_translation_key,
+            "secrets.translation_key_status": self._secrets_translation_key_status,
             "remote.status": lambda params: self._remote_status(params),
             "remote.server_set": self._remote_server_set,
             "remote.disconnect": lambda params: self._remote.disconnect(params),
@@ -1052,8 +1054,8 @@ class EngineServer:
                 raise p.ProtocolError(
                     p.TRANSLATION_SERVER_AUTH_FAILED,
                     f"the translation server {base_url} rejected the request "
-                    "(HTTP 401/403); check the API key in the environment variable "
-                    f"named by translation.api_key_env{detail}",
+                    "(HTTP 401/403); check the API key in Settings > Translation or "
+                    f"the environment variable named by translation.api_key_env{detail}",
                 )
             if not state.is_ollama:
                 raise p.ProtocolError(
@@ -1746,7 +1748,8 @@ class EngineServer:
             logger.warning(
                 "the translation server rejected the API key (HTTP 401/403); "
                 "starting without checking translation models, and translations will "
-                "fail until the key in translation.api_key_env is fixed: %s",
+                "fail until the API key (Settings > Translation, or the environment "
+                "variable named by translation.api_key_env) is fixed: %s",
                 state.error,
             )
             return []
@@ -1765,6 +1768,30 @@ class EngineServer:
             for model in dict.fromkeys((t.fast_model, t.final_model))
             if normalize_model_name(model) not in installed
         ]
+
+    def _secrets_set_translation_key(self, params: dict[str, Any]) -> Mapping[str, Any]:
+        """換掉或清除 app 交來的翻譯金鑰（`{key: str | null}`；app 已存進系統鑰匙圈）。
+
+        只放在記憶體，下一個翻譯請求就生效。參數與錯誤訊息都不含金鑰（不寫 log）。
+        """
+        p.reject_unknown_params(params, ("key",))
+        if "key" not in params:
+            raise p.ProtocolError(
+                p.INVALID_PARAMS, "key is required (a string or null)"
+            )
+        try:
+            secrets.STORE.set_app_key(params["key"])
+        except (TypeError, ValueError) as exc:
+            raise p.ProtocolError(p.INVALID_PARAMS, str(exc)) from None
+        return {"stored": params["key"] is not None}
+
+    def _secrets_translation_key_status(
+        self, params: dict[str, Any]
+    ) -> Mapping[str, Any]:
+        """有沒有存起來的翻譯金鑰、來自哪裡（`app`／`file`）；不回傳金鑰本身。"""
+        p.reject_unknown_params(params, ())
+        source = secrets.STORE.source()
+        return {"stored": source is not None, "source": source}
 
     def _session_set_translation(self, params: dict[str, Any]) -> Mapping[str, Any]:
         """執行中切換「顯示翻譯」，並存進設定的 `translation.enabled`。"""

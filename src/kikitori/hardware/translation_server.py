@@ -14,6 +14,7 @@ import os
 from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
+from kikitori.config import secrets
 from kikitori.hardware.types import TranslationServerInfo
 from kikitori.https import create_https_context
 from kikitori.translate.client import redact_url
@@ -91,18 +92,17 @@ def parse_model_list(raw: bytes) -> tuple[str, ...]:
     return tuple(names)
 
 
-def read_api_key(env: Mapping[str, str], api_key_env: str) -> str | None:
-    """環境變數中的 API 金鑰（去頭尾空白）；沒設定時 None。
+def read_api_key(
+    env: Mapping[str, str], api_key_env: str, *, base_url: str = ""
+) -> str | None:
+    """送往 `base_url` 的 API 金鑰：https 時先用 app／`secrets.json` 存的，否則讀環境變數。
+
+    見 `kikitori.config.secrets.resolve_api_key`；沒有金鑰時 None。
 
     Raises:
-        ValueError: 金鑰含非 ASCII 或控制字元（不能放進 HTTP 標頭）。
+        ValueError: 環境變數的值含非 ASCII 或控制字元（不能放進 HTTP 標頭）。
     """
-    key = env.get(api_key_env, "").strip()
-    if not key:
-        return None
-    if not key.isascii() or not key.isprintable():
-        raise ValueError(f"environment variable {api_key_env} has invalid characters")
-    return key
+    return secrets.resolve_api_key(env, api_key_env, base_url=base_url)
 
 
 def probe_translation_server(
@@ -150,7 +150,7 @@ def probe_translation_server(
     )
 
     try:
-        key = read_api_key(env, api_key_env) if api_key_env else None
+        key = read_api_key(env, api_key_env, base_url=text)
     except ValueError as exc:
         return TranslationServerInfo(text, local, reachable=False, error=str(exc))
     headers = {"Accept": "application/json", "User-Agent": "kikitori"}

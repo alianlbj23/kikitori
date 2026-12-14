@@ -596,6 +596,16 @@
               <legend data-i18n="settings.translationLegend"></legend>
               <p class="block-lede" data-i18n="settings.translationLede"></p>
               <p class="field-help next-start" data-i18n="settings.nextStart"></p>
+              <!-- The service is not stored: it is read from base_url, and picking one fills in base_url (lib/translation-service.ts). -->
+              <div class="field">
+                <label for="f-translation-service" data-i18n="settings.translationService"></label>
+                <select id="f-translation-service">
+                  <option value="ollama" data-i18n="settings.serviceOllama"></option>
+                  <option value="deepseek" data-i18n="settings.serviceDeepseek"></option>
+                  <option value="custom" data-i18n="settings.serviceCustom"></option>
+                </select>
+                <p class="field-help" id="translation-cloud-note" data-i18n="settings.cloudNote" hidden></p>
+              </div>
               <div class="field">
                 <div class="field-head">
                   <label for="f-base-url" data-i18n="settings.baseUrl"></label>
@@ -603,6 +613,19 @@
                 </div>
                 <input id="f-base-url" name="base_url" type="url" autocomplete="off" spellcheck="false" />
                 <p class="field-error" data-error-for="base_url"></p>
+              </div>
+              <!-- The key goes to the system keychain (Rust secrets.rs); this page only ever sees its last four characters. -->
+              <div class="field" id="api-key-field" hidden>
+                <label for="f-api-key" data-i18n="settings.apiKey"></label>
+                <div class="api-key-row">
+                  <input id="f-api-key" type="password" autocomplete="off" spellcheck="false" />
+                  <button type="button" id="api-key-save" data-i18n="settings.apiKeySave"></button>
+                </div>
+                <p class="field-error" id="api-key-error"></p>
+                <p class="field-help" id="api-key-status"></p>
+                <div id="api-key-clear"></div>
+                <p class="field-help warning" id="api-key-https" data-i18n="settings.apiKeyNeedsHttps" hidden></p>
+                <p class="field-help" data-i18n="settings.apiKeyHelp"></p>
               </div>
               <details class="advanced" id="api-key-details">
                 <summary data-i18n="settings.cloudKey"></summary>

@@ -377,6 +377,8 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `session.start` | `{"mode": "media"\|"interpret", "device_id"?: str \| null}` | `{"session_id": int}` |
 | `session.stop` | — | `{}`（沒有 session 也回 `{}`） |
 | `session.set_furigana` | `{"enabled": bool}` | 同 `session.set_translation`；存進 `furigana.enabled`，執行中立即套用；打開時辭典沒下載 → `model_not_downloaded`（`furigana.md`） |
+| `secrets.set_translation_key` | `{"key": str \| null}` | `{stored: bool}`。換掉或清除 app 交來的翻譯 API 金鑰（只在記憶體；app 已存進系統鑰匙圈）。不合格 → `invalid_params`（訊息不含金鑰）。引擎啟動時也會從環境變數 `KIKITORI_APP_TRANSLATE_KEY` 取出一次（`translation-api-key.md`） |
+| `secrets.translation_key_status` | `{}` | `{stored: bool, source: "app" \| "file" \| null}`：有沒有存起來的翻譯金鑰、來自 app 還是 `secrets.json`；不回傳金鑰 |
 | `session.set_translation` | `{"enabled": bool}` | `{"settings", "path", "is_new", "revision", "session_id": 套用到的 session id \| null}`；存進設定 `translation.enabled`，執行中的 session 立即切換 |
 | `engine.shutdown` | — | `{}`，之後結束 |
 

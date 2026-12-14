@@ -18,6 +18,7 @@ mod obs;
 mod output;
 mod overlay;
 mod protocol;
+mod secrets;
 mod updater;
 
 use std::sync::Arc;
@@ -142,7 +143,13 @@ fn build_bridge(app: &AppHandle) -> EngineBridge {
     if let Err(e) = &command {
         log::error!("engine command: {e}");
     }
-    EngineBridge::new(command, Arc::new(TauriSink { app: app.clone() }))
+    // The translation API key goes from the keychain into every engine it starts.
+    let key_store = app.state::<secrets::KeyStoreState>().0.clone();
+    EngineBridge::with_spawn_env(
+        command,
+        Arc::new(TauriSink { app: app.clone() }),
+        Arc::new(move || secrets::spawn_env(key_store.as_ref())),
+    )
 }
 
 fn run_shortcut(app: &AppHandle, action: ShortcutAction) {
@@ -422,6 +429,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(OverlayState::default())
         .manage(updater::PendingUpdate::default())
+        // The translation API key lives in the OS credential store only.
+        .manage(secrets::KeyStoreState(Arc::new(secrets::KeychainStore)))
         .setup(|app| {
             let handle = app.handle().clone();
             let obs_file = commands::documents_dir(&handle).map(|d| output::obs_file_path(&d));
@@ -473,6 +482,9 @@ pub fn run() {
             commands::session_stop,
             commands::session_set_translation,
             commands::session_set_furigana,
+            commands::translation_key_status,
+            commands::translation_key_set,
+            commands::translation_key_clear,
             commands::remote_status,
             commands::remote_host_info,
             commands::remote_host_set_models,

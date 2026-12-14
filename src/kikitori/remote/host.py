@@ -9,8 +9,10 @@
 3. 已配對的電腦（列出／移除）
 4. 準備模型（套用硬體建議、下載辨識模型與翻譯模型；重用引擎的下載邏輯）
 5. 選擇模型（列出每個辨識模型在這台跑不跑得動；換完整辨識模型，沒下載的先下載）
-6. 變更監聽位址（從這台電腦的私有網段與 Tailscale 位址選，不預設 0.0.0.0）
-7. 重建這台電腦的身分
+6. 設定翻譯服務（本機 Ollama／DeepSeek／其他；雲端服務的金鑰存在這台的 `secrets.json`，
+   docs/specs/translation-api-key.md「四」）
+7. 變更監聽位址（從這台電腦的私有網段與 Tailscale 位址選，不預設 0.0.0.0）
+8. 重建這台電腦的身分
 
 「選擇模型」與連進來的電腦看到的是同一份能力（`remote.capacity`，docs/specs/compute-capacity.md
 「六」）。提供運算中，配對過的電腦也可以改這台的模型、請這台下載（「七」，`_HeadlessManager`）：
@@ -18,22 +20,31 @@
 docs/specs/host-translation-download.md），並在終端機印出誰改了什麼與下載進度。
 """
 
+import getpass
 import json
 import logging
 import queue
+import re
 import socket
 import threading
 import time
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from kikitori.config import (
     Settings,
     SettingsError,
     SettingsStore,
     default_settings_path,
+    secrets,
 )
 from kikitori.hardware.speed import SpeedStore, speed_path_for
+from kikitori.hardware.translation_server import (
+    is_loopback_host,
+    probe_translation_server,
+)
+from kikitori.hardware.types import TranslationServerInfo
 from kikitori.remote.capacity import (
     HostCapacity,
     HostCapacitySource,
@@ -67,6 +78,7 @@ from kikitori.remote.pair_net import (
 )
 from kikitori.remote.pairing import PairingError, TrustStore
 from kikitori.remote.paths import compute_dir, servers_path, trusted_path
+from kikitori.translate.client import redact_url
 from kikitori.translate.presets import normalize_model_name
 
 logger = logging.getLogger(__name__)
@@ -81,9 +93,10 @@ MENU = """
   3) 已配對的電腦
   4) 準備模型
   5) 選擇模型
-  6) 變更監聽位址
-  7) 重建這台電腦的身分（所有配對都要重做）
-  8) 返回
+  6) 設定翻譯服務
+  7) 變更監聽位址
+  8) 重建這台電腦的身分（所有配對都要重做）
+  9) 返回
 """
 
 SERVING_HELP = (
@@ -698,10 +711,12 @@ def host_menu(
         elif choice == "5":
             choose_model(host, input_fn, out)
         elif choice == "6":
-            choose_listen_host(host, input_fn, out)
+            configure_translation(host, input_fn, out)
         elif choice == "7":
-            reset_from_menu(host, input_fn, out)
+            choose_listen_host(host, input_fn, out)
         elif choice == "8":
+            reset_from_menu(host, input_fn, out)
+        elif choice == "9":
             return 0
         else:
             out(f"無效的選項：{choice!r}")
@@ -756,6 +771,197 @@ def choose_listen_host(host: ComputeHost, input_fn: InputFn, out: OutFn) -> bool
         return False
     out(f"已設定監聽位址：{answer}")
     return True
+
+
+OLLAMA_BASE_URL = "http://localhost:11434/v1"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+"""DeepSeek 的 OpenAI 相容 API（api-docs.deepseek.com，2026-12-15 查證；與 app 的選項相同）。"""
+MODEL_LIST_TIMEOUT = 10.0
+"""讀雲端服務的模型清單最多等多久：經網際網路，比本機 Ollama 的 2 秒寬。"""
+
+TRANSLATION_MENU = """
+翻譯服務（翻譯在這台電腦上送出）
+  1) 這台電腦的 Ollama（不用金鑰）
+  2) DeepSeek（雲端，要 API 金鑰）
+  3) 其他 OpenAI 相容服務（輸入網址）
+  4) 刪除已儲存的金鑰
+  空白：返回
+"""
+
+ProbeFn = Callable[[str, str], TranslationServerInfo]
+"""`(base_url, api_key_env)` → 服務的 `GET /models` 結果（金鑰由 `secrets` 決定）。"""
+
+_AUTH_REJECTED = re.compile(r"^HTTP 40[13]\b")
+
+
+def _probe_models(base_url: str, api_key_env: str) -> TranslationServerInfo:
+    return probe_translation_server(base_url, api_key_env, timeout=MODEL_LIST_TIMEOUT)
+
+
+def configure_translation(
+    host: ComputeHost,
+    input_fn: InputFn,
+    out: OutFn,
+    *,
+    getpass_fn: InputFn = getpass.getpass,
+    probe: ProbeFn = _probe_models,
+) -> bool:
+    """選單「設定翻譯服務」：選服務、輸入金鑰、從服務的模型清單選翻譯模型；回傳是否有變更。
+
+    金鑰用 `getpass_fn` 讀（不回顯），存進這台的 `secrets.json`（`secrets.STORE`），不寫進設定檔、
+    不印出來；只會送往 https 網址（`secrets.resolve_api_key`）。網址或金鑰不合格時什麼都不存。
+    連進來的電腦不必改：這台的 `/models` 清單就是它們在「運算主機的模型」看到的翻譯模型。
+    """
+    settings = host.settings.translation
+    out(f"目前的翻譯服務：{redact_url(settings.base_url)}")
+    out(_stored_key_line())
+    out(TRANSLATION_MENU)
+    try:
+        choice = input_fn("請輸入編號：").strip()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    if not choice:
+        return False
+    if choice == "4":
+        return _delete_stored_key(input_fn, out)
+    if choice == "1":
+        url = OLLAMA_BASE_URL
+    elif choice == "2":
+        url = DEEPSEEK_BASE_URL
+    elif choice == "3":
+        try:
+            url = input_fn("服務網址（例如 https://api.example.com/v1）：").strip()
+        except (EOFError, KeyboardInterrupt):
+            return False
+        if not url:
+            return False
+    else:
+        out(f"無效的選項：{choice!r}")
+        return False
+
+    parts = urlsplit(url)
+    key: str | None = None
+    if parts.scheme == "https":
+        stored = secrets.STORE.file_key() is not None
+        keep = "空白＝沿用已儲存的" if stored else "空白＝不用金鑰"
+        try:
+            typed = getpass_fn(f"貼上 API 金鑰（不會顯示；{keep}）：").strip()
+        except (EOFError, KeyboardInterrupt):
+            return False
+        if typed:
+            try:
+                key = secrets.check_key(typed)
+            except ValueError as exc:
+                # check_key 的訊息只描述問題，不含金鑰本身
+                out(f"金鑰不合格：{exc}。沒有變更。")
+                return False
+    elif not is_loopback_host(parts.hostname or ""):
+        out(
+            "這個網址不是 https，存起來的金鑰不會送過去；需要金鑰的話，"
+            f"請在啟動前設環境變數 {settings.api_key_env or '（設定檔的 translation.api_key_env）'}。"
+        )
+
+    try:
+        host.store.update({"translation": {"base_url": url}})
+    except (OSError, SettingsError) as exc:
+        logger.error("cannot save the translation service: %s", exc)
+        out(f"無法儲存：{exc}")
+        return False
+    out(f"已設定翻譯服務：{redact_url(url)}")
+    if key is not None:
+        try:
+            secrets.STORE.save_file_key(key)
+        except OSError as exc:
+            logger.error("cannot save the translation API key: %s", exc)
+            out(f"無法儲存金鑰：{exc}")
+            return True
+        out(_stored_key_line())
+    _choose_translation_models(host, input_fn, out, probe)
+    return True
+
+
+def _stored_key_line() -> str:
+    key = secrets.STORE.file_key()
+    if key is None:
+        return "已儲存的金鑰：沒有"
+    hint = secrets.key_hint(key)
+    return f"已儲存的金鑰：有（結尾 {hint}）" if hint else "已儲存的金鑰：有"
+
+
+def _delete_stored_key(input_fn: InputFn, out: OutFn) -> bool:
+    if secrets.STORE.file_key() is None:
+        out("沒有已儲存的金鑰。")
+        return False
+    if not _ask_yes(
+        input_fn, "刪除已儲存的 API 金鑰？之後要再用雲端服務得重新貼上 (y/N)："
+    ):
+        out("沒有變更。")
+        return False
+    try:
+        secrets.STORE.save_file_key(None)
+    except OSError as exc:
+        logger.error("cannot delete the translation API key: %s", exc)
+        out(f"無法刪除：{exc}")
+        return False
+    out("已刪除金鑰。")
+    return True
+
+
+def _choose_translation_models(
+    host: ComputeHost, input_fn: InputFn, out: OutFn, probe: ProbeFn
+) -> None:
+    """從服務的 `/models` 清單選即時／完整翻譯模型；讀不到清單時說明原因、模型不變。"""
+    settings = host.settings.translation
+    out("讀取服務的模型清單…")
+    info = probe(settings.base_url, settings.api_key_env)
+    if not info.models:
+        if info.error and _AUTH_REJECTED.match(info.error):
+            out(
+                "服務拒絕了金鑰（或沒有金鑰）。請確認金鑰後再設定一次；翻譯模型沒有變更。"
+            )
+        else:
+            reason = info.error or "清單是空的"
+            out(f"讀不到模型清單：{reason}。翻譯模型沒有變更。")
+        return
+    models = list(info.models)
+    for i, name in enumerate(models, 1):
+        out(f"  {i}) {name}")
+    fast = _pick_listed(
+        models, settings.fast_model, "即時翻譯（字幕剛出現時）", input_fn, out
+    )
+    if fast is None:
+        out("翻譯模型沒有變更。")
+        return
+    final_default = settings.final_model if settings.final_model in models else fast
+    final = _pick_listed(models, final_default, "完整翻譯（定稿字幕）", input_fn, out)
+    if final is None:
+        out("翻譯模型沒有變更。")
+        return
+    try:
+        host.store.update({"translation": {"fast_model": fast, "final_model": final}})
+    except (OSError, SettingsError) as exc:
+        logger.error("cannot save the translation models: %s", exc)
+        out(f"無法儲存：{exc}")
+        return
+    out(f"已設定翻譯模型：即時 {fast}、完整 {final}（下一場字幕開始生效）。")
+
+
+def _pick_listed(
+    models: list[str], default: str, role: str, input_fn: InputFn, out: OutFn
+) -> str | None:
+    """編號選一個模型；空白用 `default`（它在清單裡時），否則取消（None）。"""
+    usable_default = default if default in models else None
+    keep = f"空白＝{usable_default}" if usable_default else "空白取消"
+    try:
+        answer = input_fn(f"{role}用的模型編號（{keep}）：").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    if not answer:
+        return usable_default
+    if answer.isdigit() and 1 <= int(answer) <= len(models):
+        return models[int(answer) - 1]
+    out(f"無效的選項：{answer!r}")
+    return None
 
 
 def serve(host: ComputeHost, input_fn: InputFn, out: OutFn) -> None:

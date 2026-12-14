@@ -264,6 +264,8 @@ export const fr: Messages = {
     "Le serveur de traduction n’est pas Ollama, kikitori ne peut donc pas télécharger de modèles de traduction pour vous",
   "error.code.translation_server_unreachable": "Impossible de se connecter au serveur de traduction",
   "error.code.translation_server_auth_failed": "Le serveur de traduction a refusé la requête\u00A0: vérifiez la clé API",
+  "error.code.keychain_unavailable": "Le trousseau du système de cet ordinateur n’est pas disponible",
+  "error.code.keychain_failed": "Le trousseau du système n’a pas pu enregistrer ni lire la clé",
   "error.code.unknown_method":
     "La version du moteur ne correspond pas à celle de l’application\u00A0; cette opération n’est pas prise en charge",
   "error.code.invalid_params": "Des paramètres non valides ont été envoyés au moteur",
@@ -530,7 +532,33 @@ export const fr: Messages = {
   "settings.baseUrl": "URL du service",
   "settings.apiKeyEnv": "Variable d’environnement de la clé API",
   "settings.apiKeyEnvHelp":
-    "Saisissez uniquement le nom de la variable. Définissez la clé elle-même comme variable d’environnement du système\u00A0; kikitori n’enregistre jamais de clés. Un Ollama local n’a pas besoin de clé.",
+    "Saisissez uniquement le nom de la variable et définissez la clé elle-même comme variable d’environnement du système. Une clé enregistrée ci-dessus est utilisée en priorité.",
+  "settings.translationService": "Service de traduction",
+  "settings.serviceOllama": "Ollama sur cet ordinateur",
+  "settings.serviceDeepseek": "DeepSeek (cloud)",
+  "settings.serviceCustom": "Autre service compatible OpenAI",
+  "settings.cloudNote":
+    "Les sous-titres sont envoyés par Internet à ce service pour être traduits, et il peut les facturer.",
+  "settings.apiKey": "Clé API",
+  "settings.apiKeySave": "Enregistrer la clé",
+  "settings.apiKeyClear": "Supprimer la clé",
+  "settings.apiKeyStored": "Une clé se terminant par {hint} est enregistrée.",
+  "settings.apiKeyStoredNoHint": "Une clé est enregistrée.",
+  "settings.apiKeyNone": "Aucune clé n’est encore enregistrée.",
+  "settings.apiKeyEmpty": "Collez d’abord la clé.",
+  "settings.apiKeyInvalid":
+    "Cela ne ressemble pas à une clé API\u00A0: une clé ne contient que des lettres, des chiffres et des symboles, sans espace, et au plus 512 caractères.",
+  "settings.apiKeySaved": "Clé API enregistrée",
+  "settings.apiKeyCleared": "Clé API supprimée",
+  "settings.apiKeyClearConfirm":
+    "Supprimer la clé API enregistrée\u00A0? Pour réutiliser le service, il faudra la coller de nouveau.",
+  "settings.apiKeyClearYes": "Supprimer",
+  "settings.apiKeyClearNo": "Annuler",
+  "settings.apiKeyNeedsHttps":
+    "Cette adresse ne commence pas par https://, la clé enregistrée ne lui est donc pas envoyée.",
+  "settings.apiKeyHelp":
+    "Conservée uniquement dans le trousseau du système de cet ordinateur, jamais dans le fichier de réglages. Elle n’est envoyée qu’à l’adresse du service ci-dessus, et uniquement en https.",
+  "settings.apiKeyStatusFailed": "Impossible de vérifier si une clé est enregistrée\u00A0: {reason}",
   "settings.translationModelsHelp":
     "Les modèles de traduction se choisissent dans la configuration personnalisée de la page Modèles, où la licence et la charge sur cet ordinateur sont également vérifiées.",
   "settings.regionLegend": "Régions de licence des modèles de traduction",
@@ -1248,7 +1276,7 @@ export const fr: Messages = {
   "settings.multiTurn": "Traduction multitour (sous-titres définitifs)",
   "settings.partialPrefill": "La traduction en direct garde son début déjà stable (Ollama local uniquement)",
   "settings.experimentalHelp": "Expérimental\u00A0: peut améliorer ou dégrader les traductions.",
-  "settings.cloudKey": "Nécessaire uniquement pour un service de traduction en ligne",
+  "settings.cloudKey": "Utiliser plutôt une variable d’environnement",
   "settings.resetAppearance": "Rétablir l’apparence par défaut",
   "settings.resetAppearanceHelp": "Remet par défaut la taille du texte, l’arrière-plan, la position, la durée d’affichage ainsi que la taille et la position de l’original\u00A0; la sortie OBS et la position de la fenêtre des sous-titres ne changent pas.",
   "settings.resetAppearanceConfirm": "Rétablir l’apparence par défaut des sous-titres\u00A0?",

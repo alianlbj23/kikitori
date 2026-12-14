@@ -298,9 +298,14 @@ pub struct EngineBridge {
     inner: Arc<Inner>,
 }
 
+/// Extra environment for each new engine process, computed right before it starts
+/// (the translation API key from the keychain; `secrets::spawn_env`).
+pub type SpawnEnv = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
 struct Inner {
     command: Result<EngineCommand, String>,
     sink: Arc<dyn BridgeSink>,
+    spawn_env: SpawnEnv,
     current: RwLock<Option<Arc<Running>>>,
     status: Mutex<BridgeStatus>,
     restarts: Mutex<RestartTracker>,
@@ -314,7 +319,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl EngineBridge {
+    #[cfg(test)]
     pub fn new(command: Result<EngineCommand, String>, sink: Arc<dyn BridgeSink>) -> Self {
+        Self::with_spawn_env(command, sink, Arc::new(Vec::new))
+    }
+
+    /// Like [`EngineBridge::new`], adding `spawn_env()` to the environment of every
+    /// engine it starts, including automatic restarts. The values never reach the log.
+    pub fn with_spawn_env(
+        command: Result<EngineCommand, String>,
+        sink: Arc<dyn BridgeSink>,
+        spawn_env: SpawnEnv,
+    ) -> Self {
         let (cmd, source) = match &command {
             Ok(c) => (Some(c.display()), Some(c.source)),
             Err(_) => (None, None),
@@ -323,6 +339,7 @@ impl EngineBridge {
             inner: Arc::new(Inner {
                 command,
                 sink,
+                spawn_env,
                 current: RwLock::new(None),
                 status: Mutex::new(BridgeStatus {
                     phase: BridgePhase::Stopped,
@@ -395,7 +412,15 @@ impl EngineBridge {
             }
         };
         self.set_status(BridgePhase::Starting, Some(command.display()), None);
-        let running = match self.spawn(&command) {
+        // Reading the keychain can block (macOS may ask the user), so not on this thread.
+        let spawn_env = self.inner.spawn_env.clone();
+        let extra_env = tokio::task::spawn_blocking(move || spawn_env())
+            .await
+            .unwrap_or_else(|e| {
+                log::error!("computing the engine environment failed: {e}");
+                Vec::new()
+            });
+        let running = match self.spawn(&command, &extra_env) {
             Ok(r) => r,
             Err(e) => {
                 let msg = format!("cannot start engine `{}`: {e}", command.display());
@@ -441,7 +466,11 @@ impl EngineBridge {
         }
     }
 
-    fn spawn(&self, command: &EngineCommand) -> std::io::Result<Arc<Running>> {
+    fn spawn(
+        &self,
+        command: &EngineCommand,
+        extra_env: &[(String, String)],
+    ) -> std::io::Result<Arc<Running>> {
         let mut cmd = Command::new(&command.program);
         cmd.args(&command.args)
             .stdin(Stdio::piped())
@@ -452,6 +481,8 @@ impl EngineBridge {
             cmd.current_dir(cwd);
         }
         cmd.envs(command.env.iter().map(|(k, v)| (k, v)));
+        // Not part of `command.display()`, so the key never reaches the log.
+        cmd.envs(extra_env.iter().map(|(k, v)| (k, v)));
         #[cfg(windows)]
         {
             // CREATE_NO_WINDOW: the release app has no console, and without this
@@ -1136,6 +1167,55 @@ mod tests {
                 shutdown_like_the_updater(&bridge, UPDATE_SHUTDOWN_GRACE).await;
             assert_eq!(outcome, Some(ShutdownOutcome::NotRunning));
             assert!(elapsed < Duration::from_millis(500), "took {elapsed:?}");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn every_engine_start_gets_the_spawn_environment() {
+            use crate::secrets::{self, KeyStore, MemoryStore};
+            let config = TempConfig::new("spawn-env");
+            let store = Arc::new(MemoryStore::default());
+            // Assembled at run time: the source must not contain anything key-like.
+            let key = ["sk", "bridge", "test", "key", "0001", "abcd"].join("-");
+            store.set(&key).unwrap();
+            let reader = store.clone();
+            let rec = Arc::new(Recorder::default());
+            let bridge = EngineBridge::with_spawn_env(
+                Ok(real_engine_fake_mode(&config.0)),
+                rec.clone(),
+                Arc::new(move || secrets::spawn_env(reader.as_ref())),
+            );
+            bridge
+                .start()
+                .await
+                .expect("handshake with the real engine");
+            let status = bridge
+                .request(
+                    "secrets.translation_key_status",
+                    json!({}),
+                    Duration::from_secs(10),
+                )
+                .await
+                .unwrap();
+            assert_eq!(status, json!({"stored": true, "source": "app"}));
+            assert!(
+                !bridge.status().command.unwrap_or_default().contains(&key),
+                "the key must not show up in the displayed command"
+            );
+            bridge.shutdown().await;
+
+            // Read again at the next start: a key removed in between is gone.
+            store.delete().unwrap();
+            bridge.start().await.expect("second start");
+            let status = bridge
+                .request(
+                    "secrets.translation_key_status",
+                    json!({}),
+                    Duration::from_secs(10),
+                )
+                .await
+                .unwrap();
+            assert_eq!(status, json!({"stored": false, "source": null}));
+            bridge.shutdown().await;
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

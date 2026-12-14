@@ -115,7 +115,7 @@ class Translator(Protocol):
 ```
 
 - OpenAI 相容 Chat Completions API；預設 `base_url = http://localhost:11434/v1`（本機 Ollama）。
-- API key 只從環境變數讀（設定檔只存變數名稱，預設 `KIKITORI_TRANSLATE_API_KEY`；Ollama 不需要）。
+- API key 存在系統鑰匙圈（Rust `secrets.rs`，`translation_key_*` 指令；引擎啟動時以環境變數 `KIKITORI_APP_TRANSLATE_KEY` 交給引擎、引擎讀完即移除，執行中改用 `secrets.set_translation_key`），只送往 https；也可改用環境變數（設定檔只存變數名稱，預設 `KIKITORI_TRANSLATE_API_KEY`）。Ollama 不需要。見 docs/specs/translation-api-key.md。
 - 所有請求設 timeout，錯誤往上回報，不吞例外。
 
 ### pipeline（雙路徑）

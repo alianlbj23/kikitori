@@ -12,7 +12,7 @@ kikitori 收听你电脑正在播放的声音（或麦克风），实时识别�
 
 - 平台：Windows 10/11 x64（主要验证平台）、Linux x64、macOS 14 及以上 Apple Silicon（Preview：尚未在真机上验证；不支持 Intel Mac）
 - 许可：MIT（各模型另有许可，见“许可”）
-- 当前版本：0.10.0（[更新内容](docs/release-notes/v0.10.0.md)）
+- 当前版本：0.11.0（[更新内容](docs/release-notes/v0.11.0.md)）
 
 ## 功能
 
@@ -139,7 +139,7 @@ kikitori 把字幕窗口当前的句子覆盖写入 `文档/kikitori/obs/subtitl
 
 - 声音、识别结果与译文都只在你的电脑上处理。翻译默认发送到本机的 Ollama（`http://localhost:11434/v1`）；如果你把翻译服务改成其他地址，字幕文字会发送到那里。
 - 会联网的只有：下载模型（识别模型来自 Hugging Face、翻译模型经由 Ollama、GPU 组件来自 PyPI，都是你点击开始或下载时才发生）、启动时检查更新（GitHub Releases）。模型都下载好之后，字幕本身可以完全离线使用。
-- API 密钥只从环境变量读取（设置里只保存变量名，默认 `KIKITORI_TRANSLATE_API_KEY`），不写入任何文件。
+- 云端翻译服务（例如 DeepSeek）的 API 密钥在“设置 › 翻译”中输入，只保存在系统钥匙串里（无界面的运算主机则保存在其设置文件夹的 `secrets.json`，仅所有者可读）；不写入设置文件，只通过 https 发送到该服务的地址。也可以改用环境变量（默认 `KIKITORI_TRANSLATE_API_KEY`）。
 - “关于”页的“复制诊断信息”只复制到剪贴板，会遮蔽密钥、网址中的账号密码与用户名，术语表只列出条数。
 - 引擎与桌面程序之间只通过标准输入输出通信，不开放网络端口。
 

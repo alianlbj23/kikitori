@@ -21,7 +21,9 @@ from typing import Any
 from unittest import mock
 
 from kikitori.config import SettingsStore, default_settings_path
+from kikitori.config import secrets as secrets_module
 from kikitori.config import store as settings_store
+from kikitori.hardware.types import TranslationServerInfo
 from kikitori.remote import host as h
 from kikitori.remote import pair_net as pn
 from kikitori.remote.client import HostDownload, set_host_models
@@ -712,7 +714,7 @@ class ChooseModelTest(HostCase):
     def test_the_menu_entry_comes_after_prepare_models(self) -> None:
         with mock.patch.object(h, "choose_model") as chosen:
             self.assertEqual(
-                h.host_menu(Script("5", "8"), self.out, lambda: self.host), 0
+                h.host_menu(Script("5", "9"), self.out, lambda: self.host), 0
             )
         self.assertTrue(chosen.called)
         menu = h.MENU.splitlines()
@@ -1162,7 +1164,7 @@ class LoadLineTest(HostCase):
 
 class MenuTest(HostCase):
     def test_menu_shows_the_fingerprint_and_returns(self) -> None:
-        code = h.host_menu(Script("8"), self.out, lambda: self.host)
+        code = h.host_menu(Script("9"), self.out, lambda: self.host)
         self.assertEqual(code, 0)
         self.assertTrue(self.said(h.fingerprint(self.identity.spki)))
 
@@ -1182,7 +1184,7 @@ class MenuTest(HostCase):
                 raise IdentityError("damaged key")
             return self.host
 
-        self.assertEqual(h.host_menu(Script("y", "8"), self.out, damaged_once), 0)
+        self.assertEqual(h.host_menu(Script("y", "9"), self.out, damaged_once), 0)
         self.assertEqual(len(tries), 2)
         self.assertTrue(self.said("重新配對"))
 
@@ -1192,7 +1194,7 @@ class MenuTest(HostCase):
         with mock.patch.object(
             TrustStore, "clear", side_effect=PermissionError("locked")
         ):
-            h.host_menu(Script("7", "y", "8"), self.out, lambda: self.host)
+            h.host_menu(Script("8", "y", "9"), self.out, lambda: self.host)
         self.assertEqual(self.host.identity.spki, before)
         self.assertEqual(
             load_or_create_identity(self.root / "b" / "compute").spki, before
@@ -1204,10 +1206,10 @@ class MenuTest(HostCase):
         self.trust.add(other.cert_path.read_bytes(), "Living room PC")
         before = self.host.identity.spki
         # 不確定就不重建
-        h.host_menu(Script("7", "n", "8"), self.out, lambda: self.host)
+        h.host_menu(Script("8", "n", "9"), self.out, lambda: self.host)
         self.assertEqual(self.host.identity.spki, before)
         self.assertEqual(len(self.trust.peers()), 1)
-        h.host_menu(Script("7", "y", "8"), self.out, lambda: self.host)
+        h.host_menu(Script("8", "y", "9"), self.out, lambda: self.host)
         self.assertNotEqual(self.host.identity.spki, before)
         self.assertEqual(self.trust.peers(), [])
         self.assertTrue(self.said(h.fingerprint(self.host.identity.spki)))
@@ -1215,3 +1217,161 @@ class MenuTest(HostCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def fake_key(*parts: str) -> str:
+    """組出假金鑰（原始碼裡只有片段，金鑰掃描才不會誤判）。"""
+    return "-".join(parts)
+
+
+class FakeProbe:
+    """服務的 `GET /models`：記錄問了哪個網址，回設定好的結果。"""
+
+    def __init__(self, info: TranslationServerInfo | None = None) -> None:
+        self.info = info
+        self.asked: list[tuple[str, str]] = []
+
+    def __call__(self, base_url: str, api_key_env: str) -> TranslationServerInfo:
+        self.asked.append((base_url, api_key_env))
+        if self.info is not None:
+            return self.info
+        return TranslationServerInfo(
+            base_url, False, True, models=("deepseek-flash", "deepseek-v4-pro")
+        )
+
+
+class TranslationServiceMenuTest(HostCase):
+    """docs/specs/translation-api-key.md 四：主機選單「設定翻譯服務」。"""
+
+    KEY = fake_key("sk", "host", "0123456789abcdef")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.secrets = secrets_module.SecretStore(self.root / "b" / "secrets.json")
+        patcher = mock.patch.object(secrets_module, "STORE", self.secrets)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.probe = FakeProbe()
+        self.typed_keys: list[str] = []
+
+    def getpass(self, prompt: str) -> str:
+        self.typed_keys.append(prompt)
+        return self.KEY
+
+    def no_getpass(self, prompt: str) -> str:
+        raise AssertionError(f"asked for a key: {prompt}")
+
+    def configure(self, *answers: str, getpass: h.InputFn | None = None) -> bool:
+        return h.configure_translation(
+            self.host,
+            Script(*answers),
+            self.out,
+            getpass_fn=getpass or self.getpass,
+            probe=self.probe,
+        )
+
+    def translation(self) -> tuple[str, str, str]:
+        t = self.host.settings.translation
+        return t.base_url, t.fast_model, t.final_model
+
+    def assert_key_never_shown(self) -> None:
+        self.assertFalse(any(self.KEY in line for line in self.lines))
+
+    def test_deepseek_saves_the_key_privately_and_the_chosen_models(self) -> None:
+        self.assertTrue(self.configure("2", "1", "2"))
+        self.assertEqual(
+            self.translation(),
+            ("https://api.deepseek.com", "deepseek-flash", "deepseek-v4-pro"),
+        )
+        self.assertEqual(self.secrets.file_key(), self.KEY)
+        self.assertEqual(len(self.typed_keys), 1)
+        self.assertEqual(self.probe.asked[0][0], "https://api.deepseek.com")
+        self.assertTrue(self.said("下一場字幕"))
+        self.assert_key_never_shown()
+
+    def test_the_final_model_defaults_to_the_fast_one(self) -> None:
+        self.assertTrue(self.configure("2", "2", ""))
+        self.assertEqual(self.translation()[1:], ("deepseek-v4-pro", "deepseek-v4-pro"))
+
+    def test_a_blank_key_keeps_the_stored_one(self) -> None:
+        self.secrets.save_file_key(self.KEY)
+        self.assertTrue(self.configure("2", "1", "1", getpass=lambda _p: ""))
+        self.assertEqual(self.secrets.file_key(), self.KEY)
+        self.assertTrue(self.said(self.KEY[-4:]))
+        self.assert_key_never_shown()
+
+    def test_a_bad_key_changes_nothing(self) -> None:
+        before = self.translation()
+        self.assertFalse(self.configure("2", getpass=lambda _p: "two words"))
+        self.assertEqual(self.translation(), before)
+        self.assertIsNone(self.secrets.file_key())
+        self.assertEqual(self.probe.asked, [])
+
+    def test_ollama_on_this_computer_needs_no_key(self) -> None:
+        self.store.update({"translation": {"base_url": "https://api.deepseek.com"}})
+        self.probe.info = TranslationServerInfo(
+            "http://localhost:11434/v1", True, True, models=("qwen3.5:4b", "qwen3.5:9b")
+        )
+        self.assertTrue(self.configure("1", "", "2", getpass=self.no_getpass))
+        self.assertEqual(
+            self.translation(),
+            ("http://localhost:11434/v1", "qwen3.5:4b", "qwen3.5:9b"),
+        )
+
+    def test_a_plain_http_service_is_told_the_key_is_not_sent(self) -> None:
+        self.probe.info = TranslationServerInfo(
+            "http://192.168.1.5:8000/v1", False, True, models=("m",)
+        )
+        self.assertTrue(
+            self.configure(
+                "3", "http://192.168.1.5:8000/v1", "1", "1", getpass=self.no_getpass
+            )
+        )
+        self.assertEqual(self.translation()[0], "http://192.168.1.5:8000/v1")
+        self.assertTrue(self.said("https"))
+
+    def test_an_invalid_address_changes_nothing(self) -> None:
+        before = self.translation()
+        self.assertFalse(
+            self.configure("3", "ftp://example.com/v1", getpass=self.no_getpass)
+        )
+        self.assertEqual(self.translation(), before)
+        self.assertTrue(self.said("無法儲存"))
+
+    def test_a_rejected_key_is_reported_and_the_models_stay(self) -> None:
+        self.probe.info = TranslationServerInfo(
+            "https://api.deepseek.com", False, True, error="HTTP 401 from /models"
+        )
+        _, fast, final = self.translation()
+        self.assertTrue(self.configure("2"))
+        self.assertEqual(self.translation(), ("https://api.deepseek.com", fast, final))
+        self.assertTrue(self.said("拒絕"))
+        self.assert_key_never_shown()
+
+    def test_an_unreachable_service_is_reported(self) -> None:
+        self.probe.info = TranslationServerInfo(
+            "https://api.deepseek.com", False, False, error="cannot connect"
+        )
+        self.assertTrue(self.configure("2"))
+        self.assertTrue(self.said("cannot connect"))
+
+    def test_the_stored_key_can_be_deleted(self) -> None:
+        self.secrets.save_file_key(self.KEY)
+        self.assertFalse(self.configure("4", "n", getpass=self.no_getpass))
+        self.assertEqual(self.secrets.file_key(), self.KEY)
+        self.assertTrue(self.configure("4", "y", getpass=self.no_getpass))
+        self.assertIsNone(self.secrets.file_key())
+
+    def test_blank_returns_without_changes(self) -> None:
+        before = self.translation()
+        self.assertFalse(self.configure("", getpass=self.no_getpass))
+        self.assertEqual(self.translation(), before)
+
+    def test_the_menu_entry_comes_after_choose_model(self) -> None:
+        with mock.patch.object(h, "configure_translation") as configured:
+            self.assertEqual(
+                h.host_menu(Script("6", "9"), self.out, lambda: self.host), 0
+            )
+        self.assertTrue(configured.called)
+        self.assertIn("6) 設定翻譯服務", h.MENU)
+        self.assertIn("9) 返回", h.MENU)

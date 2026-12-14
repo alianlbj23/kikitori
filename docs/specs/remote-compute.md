@@ -279,9 +279,10 @@ sequenceDiagram
   3. 已配對的電腦（列出／移除）
   4. 準備模型（依硬體建議設定模型並下載 ASR、說話者模型；翻譯模型用 Ollama 下載）
   5. 選擇模型（列出每個辨識模型需要的記憶體、跑不跑得動、是否已下載、建議與目前；換完整辨識模型，見 `docs/specs/compute-capacity.md`「六」）
-  6. 變更監聽位址
-  7. 重建這台電腦的身分
-  8. 返回
+  6. 設定翻譯服務（本機 Ollama／DeepSeek／其他 OpenAI 相容服務；雲端服務的金鑰用 `getpass` 輸入、存在這台的 `secrets.json`，再從服務的模型清單選即時／完整翻譯模型，見 `docs/specs/translation-api-key.md`「四」）
+  7. 變更監聽位址
+  8. 重建這台電腦的身分
+  9. 返回
 
   與 GUI 共用同一個設定資料夾與 `compute/`。啟動時顯示本機 SPKI 指紋；**不預設 `0.0.0.0`**（威脅模型筆記 §190）：第一次啟動列出這台電腦的私有網段與 Tailscale 位址讓使用者選，存進 `compute.listen_host`。「準備模型」重用引擎既有的建議與下載邏輯，不另寫一份。不做 systemd（見「尚未決定」）。
 

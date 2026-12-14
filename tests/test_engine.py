@@ -35,8 +35,14 @@ Message = dict[str, Any]
 class EngineProcess:
     """一個假模式引擎子行程與它的訊息紀錄。"""
 
-    def __init__(self, config_dir: str, hardware_profile: str = "nvidia") -> None:
+    def __init__(
+        self,
+        config_dir: str,
+        hardware_profile: str = "nvidia",
+        extra_env: dict[str, str] | None = None,
+    ) -> None:
         env = dict(os.environ)
+        env.update(extra_env or {})
         env["KIKITORI_ENGINE_FAKE"] = "1"
         env["KIKITORI_CONFIG_DIR"] = config_dir
         env["KIKITORI_ENGINE_FAKE_HARDWARE"] = hardware_profile
@@ -386,6 +392,62 @@ class BasicProtocolTest(EngineTestCase):
         self.assertIn("result", a)
         self.assertIn("result", b)
         self.assertLess(self.engine.seen.index(a), self.engine.seen.index(b))
+
+
+def _fake_key(*parts: str) -> str:
+    """假金鑰（原始碼裡只有片段，gitleaks 才不會擋）。"""
+    return "-".join(parts)
+
+
+APP_KEY = _fake_key("sk", "engine", "test", "key", "0001", "abcd")
+
+
+class TranslationKeyProtocolTest(EngineTestCase):
+    """app 交來的翻譯金鑰：啟動時從環境變數取出，執行中可換、可清除，不進 log。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.config_dir = Path(self._tmp.name)
+        self.engine = EngineProcess(
+            str(self.config_dir), extra_env={"KIKITORI_APP_TRANSLATE_KEY": APP_KEY}
+        )
+        self.addCleanup(self._close)
+
+    def status(self) -> Message:
+        return self.engine.request("secrets.translation_key_status")["result"]
+
+    def test_takes_the_key_from_the_environment_at_start(self) -> None:
+        self.assertEqual(self.status(), {"stored": True, "source": "app"})
+
+    def test_set_and_clear(self) -> None:
+        other = _fake_key("sk", "engine", "test", "key", "0002", "wxyz")
+        result = self.engine.request("secrets.set_translation_key", {"key": other})
+        self.assertEqual(result["result"], {"stored": True})
+        cleared = self.engine.request("secrets.set_translation_key", {"key": None})
+        self.assertEqual(cleared["result"], {"stored": False})
+        self.assertEqual(self.status(), {"stored": False, "source": None})
+
+    def test_rejects_bad_params_without_echoing_the_key(self) -> None:
+        for params in (
+            {"key": APP_KEY + " x"},
+            {"key": 1},
+            {},
+            {"key": APP_KEY, "extra": 1},
+        ):
+            with self.subTest(params=list(params)):
+                response = self.engine.request("secrets.set_translation_key", params)
+                self.assertError(response, "invalid_params")
+                self.assertNotIn(APP_KEY, json.dumps(response))
+        # 不合格的金鑰不會換掉原本的
+        self.assertEqual(self.status(), {"stored": True, "source": "app"})
+
+    def test_key_never_reaches_the_log_or_stdout(self) -> None:
+        self.engine.request("secrets.set_translation_key", {"key": APP_KEY})
+        self.engine.request("engine.info")
+        self.engine.close()
+        self.assertNotIn(APP_KEY, self.engine.stderr_text())
+        self.assertNotIn(APP_KEY, json.dumps(self.engine.seen))
 
 
 class SettingsProtocolTest(EngineTestCase):

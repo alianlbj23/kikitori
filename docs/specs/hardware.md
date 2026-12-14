@@ -457,7 +457,7 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
     關閉 socket」：Windows 上 `shutdown()` 不會喚醒另一條執行緒中卡在 `recv()` 的讀取（實測），而 `makefile()` 持有參照時
     `close()` 也不會真的關閉；也不能直接對 `makefile()` 用 socket 逾時，它逾時一次之後就不能再讀。所以回應改由一個輪詢的
     讀取器（`_PollingSocket`／`_PollingReader`）提供給 `http.client.HTTPResponse`。
-  - 金鑰：`api_key_env` 的環境變數有值才送 `Authorization: Bearer …`（Ollama 不需要），不出現在例外或 log。
+  - 金鑰：依 `read_api_key`（https 時先用存起來的金鑰，否則 `api_key_env` 的環境變數）有值才送 `Authorization: Bearer …`（Ollama 不需要），不出現在例外或 log。
   - 已安裝的模型也可以 pull（Ollama 只檢查 manifest，很快回報 success）。
 - **卸載**（`unload_model()`）：`POST {root}/api/generate`，body `{"model": <名稱>, "keep_alive": 0}`（官方文件的 "Unload a model"）。
   與 `/api/version` 共用同一個小請求（`_short_request`），但時限是**整個請求的總和**（含 `localhost` 依序試兩個位址的連線、送出與讀回應；

@@ -12,7 +12,7 @@ Toute autre combinaison entre les 20 langues fonctionne aussi.
 
 - Plateformes : Windows 10/11 x64 (principale plateforme testée), Linux x64, macOS 14 ou ultérieur sur Apple Silicon (Preview : pas encore vérifié sur un vrai Mac ; les Mac Intel ne sont pas pris en charge)
 - Licence : MIT (les modèles ont leurs propres licences, voir « Licence »)
-- Version actuelle : 0.10.0 ([notes de version](docs/release-notes/v0.10.0.md))
+- Version actuelle : 0.11.0 ([notes de version](docs/release-notes/v0.11.0.md))
 
 ## Fonctionnalités
 
@@ -139,7 +139,7 @@ Un raccourci déjà pris par un autre programme est signalé comme non disponibl
 
 - Le son, les résultats de la reconnaissance et les traductions sont traités uniquement sur votre ordinateur. Par défaut, la traduction est envoyée à l’Ollama local (`http://localhost:11434/v1`) ; si vous changez le service de traduction pour une autre URL, le texte des sous-titres y est envoyé.
 - Les seuls accès réseau sont : le téléchargement des modèles (modèles de reconnaissance depuis Hugging Face, modèles de traduction via Ollama, composants GPU depuis PyPI, toujours seulement quand vous cliquez sur Démarrer ou sur télécharger) et la vérification des mises à jour au démarrage (GitHub Releases). Une fois les modèles téléchargés, les sous-titres eux-mêmes fonctionnent entièrement hors ligne.
-- La clé API est lue uniquement depuis une variable d’environnement (les paramètres ne stockent que le nom de la variable, `KIKITORI_TRANSLATE_API_KEY` par défaut) et n’est écrite dans aucun fichier.
+- La clé API d’un service de traduction en ligne (comme DeepSeek) se saisit dans Réglages → Traduction et n’est conservée que dans le trousseau du système (sur un hôte de calcul sans interface, dans `secrets.json` de son dossier de réglages, lisible par son seul propriétaire). Elle n’est jamais écrite dans le fichier de réglages et n’est envoyée qu’à l’adresse https du service. Vous pouvez aussi la définir comme variable d’environnement (`KIKITORI_TRANSLATE_API_KEY` par défaut).
 - « Copier le diagnostic » sur la page « À propos » copie seulement dans le presse-papiers ; les clés, les identifiants contenus dans les URL et les noms d’utilisateur sont masqués, et le glossaire n’est indiqué que par son nombre d’entrées.
 - Le moteur et l’application de bureau communiquent uniquement par l’entrée et la sortie standard ; aucun port réseau n’est ouvert.
 

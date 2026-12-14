@@ -12,7 +12,7 @@ mọi cặp kết hợp khác giữa 20 ngôn ngữ cũng dùng được.
 
 - Nền tảng: Windows 10/11 x64 (nền tảng kiểm chứng chính), Linux x64, macOS 14 trở lên trên Apple Silicon (Preview: chưa được kiểm chứng trên máy Mac thật; không hỗ trợ Mac Intel)
 - Giấy phép: MIT (mỗi mô hình có giấy phép riêng, xem "Giấy phép")
-- Phiên bản hiện tại: 0.10.0 ([nội dung cập nhật](docs/release-notes/v0.10.0.md))
+- Phiên bản hiện tại: 0.11.0 ([nội dung cập nhật](docs/release-notes/v0.11.0.md))
 
 ## Tính năng
 
@@ -139,7 +139,7 @@ Phím tắt bị chương trình khác chiếm sẽ được đánh dấu là kh
 
 - Âm thanh, kết quả nhận dạng và bản dịch chỉ được xử lý trên máy tính của bạn. Theo mặc định, nội dung dịch được gửi đến Ollama cục bộ (`http://localhost:11434/v1`); nếu bạn đổi dịch vụ dịch sang địa chỉ khác, văn bản phụ đề sẽ được gửi đến đó.
 - Chỉ những việc sau mới kết nối mạng: tải mô hình (mô hình nhận dạng từ Hugging Face, mô hình dịch qua Ollama, thành phần GPU từ PyPI, đều chỉ xảy ra khi bạn nhấn bắt đầu hoặc tải), kiểm tra cập nhật khi khởi động (GitHub Releases). Sau khi đã tải xong các mô hình, bản thân phụ đề có thể dùng hoàn toàn ngoại tuyến.
-- API key chỉ được đọc từ biến môi trường (cài đặt chỉ lưu tên biến, mặc định `KIKITORI_TRANSLATE_API_KEY`), không được ghi vào bất kỳ tệp nào.
+- Khóa API của dịch vụ dịch trên đám mây (ví dụ DeepSeek) được nhập trong Cài đặt → Dịch và chỉ được giữ trong chuỗi khóa của hệ thống (trên máy chủ tính toán không có giao diện thì ở `secrets.json` trong thư mục cài đặt, chỉ chủ sở hữu đọc được). Khóa không bao giờ được ghi vào tệp cài đặt và chỉ được gửi đến địa chỉ https của dịch vụ. Bạn cũng có thể đặt nó làm biến môi trường (mặc định `KIKITORI_TRANSLATE_API_KEY`).
 - "Sao chép thông tin chẩn đoán" ở trang "Giới thiệu" chỉ sao chép vào clipboard, che khóa API, thông tin đăng nhập trong URL và tên người dùng; bảng thuật ngữ chỉ liệt kê số mục.
 - Engine và ứng dụng desktop chỉ giao tiếp qua đầu vào/đầu ra chuẩn, không mở cổng mạng.
 

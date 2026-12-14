@@ -262,6 +262,8 @@ export const de: Messages = {
   "error.code.translation_server_unreachable": "Keine Verbindung zum Übersetzungsserver",
   "error.code.translation_server_auth_failed":
     "Der Übersetzungsserver hat die Anfrage abgelehnt – prüfen Sie den API-Schlüssel",
+  "error.code.keychain_unavailable": "Der Schlüsselbund des Systems ist auf diesem Computer nicht verfügbar",
+  "error.code.keychain_failed": "Der Schlüsselbund des Systems konnte den Schlüssel nicht speichern oder lesen",
   "error.code.unknown_method":
     "Die Engine-Version passt nicht zur App; dieser Vorgang wird nicht unterstützt",
   "error.code.invalid_params": "An die Engine wurden ungültige Parameter gesendet",
@@ -527,7 +529,33 @@ export const de: Messages = {
   "settings.baseUrl": "Dienst-URL",
   "settings.apiKeyEnv": "Umgebungsvariable für den API-Schlüssel",
   "settings.apiKeyEnvHelp":
-    "Geben Sie nur den Variablennamen ein. Legen Sie den Schlüssel selbst als Systemumgebungsvariable fest; kikitori speichert niemals Schlüssel. Ein lokales Ollama braucht keinen Schlüssel.",
+    "Geben Sie nur den Variablennamen ein und legen Sie den Schlüssel selbst als Systemumgebungsvariable fest. Ein oben gespeicherter Schlüssel hat Vorrang.",
+  "settings.translationService": "Übersetzungsdienst",
+  "settings.serviceOllama": "Ollama auf diesem Computer",
+  "settings.serviceDeepseek": "DeepSeek (Cloud)",
+  "settings.serviceCustom": "Anderer OpenAI-kompatibler Dienst",
+  "settings.cloudNote":
+    "Untertitel werden zum Übersetzen über das Internet an diesen Dienst gesendet; dabei können Kosten entstehen.",
+  "settings.apiKey": "API-Schlüssel",
+  "settings.apiKeySave": "Schlüssel speichern",
+  "settings.apiKeyClear": "Schlüssel löschen",
+  "settings.apiKeyStored": "Ein Schlüssel, der auf {hint} endet, ist gespeichert.",
+  "settings.apiKeyStoredNoHint": "Ein Schlüssel ist gespeichert.",
+  "settings.apiKeyNone": "Noch kein Schlüssel gespeichert.",
+  "settings.apiKeyEmpty": "Fügen Sie zuerst den Schlüssel ein.",
+  "settings.apiKeyInvalid":
+    "Das sieht nicht wie ein API-Schlüssel aus: Ein Schlüssel besteht nur aus Buchstaben, Ziffern und Symbolen, ohne Leerzeichen, mit höchstens 512 Zeichen.",
+  "settings.apiKeySaved": "API-Schlüssel gespeichert",
+  "settings.apiKeyCleared": "API-Schlüssel gelöscht",
+  "settings.apiKeyClearConfirm":
+    "Den gespeicherten API-Schlüssel löschen? Um den Dienst wieder zu nutzen, müssen Sie ihn erneut einfügen.",
+  "settings.apiKeyClearYes": "Löschen",
+  "settings.apiKeyClearNo": "Abbrechen",
+  "settings.apiKeyNeedsHttps":
+    "Diese Adresse beginnt nicht mit https://, daher wird der gespeicherte Schlüssel nicht an sie gesendet.",
+  "settings.apiKeyHelp":
+    "Wird nur im Schlüsselbund des Systems auf diesem Computer aufbewahrt, nie in der Einstellungsdatei. Er wird nur an die Dienstadresse oben gesendet, und nur über https.",
+  "settings.apiKeyStatusFailed": "Ob ein Schlüssel gespeichert ist, ließ sich nicht prüfen: {reason}",
   "settings.translationModelsHelp":
     "Übersetzungsmodelle werden in der benutzerdefinierten Konfiguration auf der Seite „Modelle“ gewählt, wo auch die Lizenz und die Auslastung dieses Computers geprüft werden.",
   "settings.regionLegend": "Lizenzregionen der Übersetzungsmodelle",
@@ -1226,7 +1254,7 @@ export const de: Messages = {
   "settings.multiTurn": "Übersetzung mit Gesprächskontext (endgültige Untertitel)",
   "settings.partialPrefill": "Live-Übersetzung behält ihren stabilen Anfang (nur lokales Ollama)",
   "settings.experimentalHelp": "Experimentell: kann Übersetzungen verbessern oder verschlechtern.",
-  "settings.cloudKey": "Nur für einen Cloud-Übersetzungsdienst nötig",
+  "settings.cloudKey": "Stattdessen eine Umgebungsvariable verwenden",
   "settings.resetAppearance": "Standardaussehen wiederherstellen",
   "settings.resetAppearanceHelp": "Setzt Schriftgröße, Hintergrund, Position, Anzeigedauer sowie Größe und Platz des Originals auf die Standardwerte zurück; OBS-Ausgabe und Position des Untertitelfensters bleiben.",
   "settings.resetAppearanceConfirm": "Aussehen der Untertitel auf die Standardwerte zurücksetzen?",

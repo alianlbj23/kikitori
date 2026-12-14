@@ -1507,6 +1507,18 @@ progress::-moz-progress-bar {
   max-width: 60ch;
 }
 
+/* The API key and its save button on one line; the key field takes the room. */
+.api-key-row {
+  display: flex;
+  gap: 8px;
+  max-width: 60ch;
+}
+
+.api-key-row input {
+  flex: 1;
+  min-width: 0;
+}
+
 .field-error {
   margin: 0;
   font-size: var(--t-sm);

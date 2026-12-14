@@ -258,6 +258,8 @@ export const es: Messages = {
     "El servidor de traducción no es Ollama, así que kikitori no puede descargar modelos de traducción por ti",
   "error.code.translation_server_unreachable": "No se puede conectar con el servidor de traducción",
   "error.code.translation_server_auth_failed": "El servidor de traducción rechazó la solicitud: revisa la clave de API",
+  "error.code.keychain_unavailable": "El llavero del sistema de este equipo no está disponible",
+  "error.code.keychain_failed": "El llavero del sistema no pudo guardar ni leer la clave",
   "error.code.unknown_method":
     "La versión del motor no coincide con la de la aplicación; esta operación no es compatible",
   "error.code.invalid_params": "Se enviaron parámetros no válidos al motor",
@@ -524,7 +526,32 @@ export const es: Messages = {
   "settings.baseUrl": "URL del servicio",
   "settings.apiKeyEnv": "Variable de entorno de la clave de API",
   "settings.apiKeyEnvHelp":
-    "Escribe solo el nombre de la variable. Define la clave como variable de entorno del sistema; kikitori nunca guarda claves. Un Ollama local no necesita clave.",
+    "Escribe solo el nombre de la variable y define la clave como variable de entorno del sistema. Una clave guardada arriba tiene prioridad.",
+  "settings.translationService": "Servicio de traducción",
+  "settings.serviceOllama": "Ollama en este equipo",
+  "settings.serviceDeepseek": "DeepSeek (nube)",
+  "settings.serviceCustom": "Otro servicio compatible con OpenAI",
+  "settings.cloudNote":
+    "Los subtítulos se envían por internet a este servicio para traducirlos, y puede cobrar por ello.",
+  "settings.apiKey": "Clave de API",
+  "settings.apiKeySave": "Guardar clave",
+  "settings.apiKeyClear": "Eliminar clave",
+  "settings.apiKeyStored": "Hay guardada una clave que termina en {hint}.",
+  "settings.apiKeyStoredNoHint": "Hay una clave guardada.",
+  "settings.apiKeyNone": "Aún no hay ninguna clave guardada.",
+  "settings.apiKeyEmpty": "Pega primero la clave.",
+  "settings.apiKeyInvalid":
+    "Eso no parece una clave de API: una clave solo tiene letras, dígitos y símbolos, sin espacios, y como máximo 512 caracteres.",
+  "settings.apiKeySaved": "Clave de API guardada",
+  "settings.apiKeyCleared": "Clave de API eliminada",
+  "settings.apiKeyClearConfirm":
+    "¿Eliminar la clave de API guardada? Para volver a usar el servicio tendrás que pegarla de nuevo.",
+  "settings.apiKeyClearYes": "Eliminar",
+  "settings.apiKeyClearNo": "Cancelar",
+  "settings.apiKeyNeedsHttps": "Esta dirección no empieza por https://, así que no se le envía la clave guardada.",
+  "settings.apiKeyHelp":
+    "Se guarda solo en el llavero del sistema de este equipo, nunca en el archivo de configuración. Solo se envía a la dirección del servicio de arriba, y solo por https.",
+  "settings.apiKeyStatusFailed": "No se pudo comprobar si hay una clave guardada: {reason}",
   "settings.translationModelsHelp":
     "Los modelos de traducción se eligen en la configuración personalizada de la página Modelos, donde también se comprueban la licencia y la carga en este equipo.",
   "settings.regionLegend": "Regiones de licencia de los modelos de traducción",
@@ -1239,7 +1266,7 @@ export const es: Messages = {
   "settings.multiTurn": "Traducción con contexto de conversación (subtítulos definitivos)",
   "settings.partialPrefill": "La traducción en tiempo real conserva el comienzo ya estable (solo Ollama local)",
   "settings.experimentalHelp": "Experimental: puede mejorar o empeorar las traducciones.",
-  "settings.cloudKey": "Solo hace falta para un servicio de traducción en la nube",
+  "settings.cloudKey": "Usar una variable de entorno en su lugar",
   "settings.resetAppearance": "Restablecer el aspecto",
   "settings.resetAppearanceHelp": "Devuelve a sus valores predeterminados el tamaño de letra, el fondo, la posición, el tiempo en pantalla y el tamaño y la posición del original; no cambia la salida para OBS ni la posición de la ventana de subtítulos.",
   "settings.resetAppearanceConfirm": "¿Restablecer el aspecto predeterminado de los subtítulos?",

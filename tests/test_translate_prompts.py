@@ -744,6 +744,30 @@ class PresetsTest(unittest.TestCase):
                 self.assertIn("{{ .Prompt }}<|extra_0|>", build.template)
                 self.assertEqual(dict(build.parameters)["stop"], ("<|eos|>",))
 
+    def test_deepseek_models_never_think(self) -> None:
+        # DeepSeek 的 API 預設會先思考（docs：thinking 預設開啟，reasoning_effort "none" 關閉）；
+        # 每句字幕都思考又慢又貴。Ollama 上的 DeepSeek-R1 蒸餾版同樣以 "none" 關掉。
+        for model in (
+            "deepseek-flash",
+            "deepseek-v4-pro",
+            "deepseek-r1:8b",
+            "DeepSeek-Chat",
+        ):
+            with self.subTest(model=model):
+                preset = preset_for_model(model)
+                self.assertEqual(preset.reasoning_effort, "none")
+                self.assertEqual(preset.prompt_style, "generic")
+                self.assertEqual(preset.temperature, 0.0)
+                # 文件：presence_penalty 已廢止、送了也沒作用
+                self.assertIsNone(preset.presence_penalty)
+                self.assertEqual(preset.model, model)
+        # 不是內建可下載的模型：不會出現在 Ollama 的下載清單
+        self.assertFalse(any(name.startswith("deepseek") for name in PRESETS))
+
+    def test_other_unknown_models_send_no_thinking_control(self) -> None:
+        preset = preset_for_model("some-server-model")
+        self.assertIsNone(preset.reasoning_effort)
+
     def test_registry_names_need_no_build(self) -> None:
         for name, preset in PRESETS.items():
             if not name.startswith("hy-mt1.5-"):

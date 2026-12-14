@@ -119,7 +119,7 @@ cd app/src-tauri && cargo clippy --all-targets -- -D warnings
   - 調提示詞 → `prompts.py` 的 `_GENERIC_TEMPLATES`，改完重跑翻譯評測。
   - 支援新模型 → `presets.py` 加一個 `ModelPreset`（格式、支援的語言、取樣參數、授權、是否帶前文）。
   - 加內建術語 → `glossary.py` 的內建表；只收不會和一般用語撞字的寫法（檔頭說明）。
-  - API key：設定檔只存**環境變數名稱**（預設 `KIKITORI_TRANSLATE_API_KEY`），值只從環境變數讀。
+  - API key：設定檔從不存金鑰。app 存在系統鑰匙圈、運算主機存在 `secrets.json`（`config/secrets.py`），只送往 https；也可以用環境變數（設定檔存**變數名稱**，預設 `KIKITORI_TRANSLATE_API_KEY`）。
 
 ## pipeline（協調器）
 

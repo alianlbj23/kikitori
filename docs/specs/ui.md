@@ -176,7 +176,7 @@ v0.5：「改了就存」（ADR-0006）——下表的欄位改了就各自儲�
 
 | 區塊 | 欄位 | 寫入設定 |
 |---|---|---|
-| 翻譯服務 | 服務網址、API 金鑰的**環境變數名稱**；連不上時的引導（見「翻譯服務連不上時」） | `translation.{base_url, api_key_env}` |
+| 翻譯服務 | 服務選單（本機 Ollama／DeepSeek／其他，由網址推得、選了就填網址）、服務網址、API 金鑰（存進系統鑰匙圈，只顯示結尾 4 碼；本機 Ollama 不顯示）、改用環境變數時的**變數名稱**；連不上時的引導（見「翻譯服務連不上時」） | `translation.{base_url, api_key_env}`；金鑰走 `translation_key_*`（docs/specs/translation-api-key.md） |
 | 翻譯模型的授權地區 | 勾選框「我確認我不在歐盟、英國或南韓使用 kikitori，並同意遵守這些翻譯模型的授權條款。」（預設不勾） | `translation.allow_restricted` |
 | 介面語言（頁面最上方、在設定表單之外） | 「跟隨系統」與 13 個語系（以各自語言的名稱列出），選擇後立即套用並儲存 | `ui.locale`（`settings.set {"ui": {"locale": …}}`） |
 | 語言（獨立表單 `languages-form`，自己的「儲存語言」） | 影片翻譯：收聽語言（含「自動偵測」）＋字幕語言；即時口譯：我的語言＋對方的語言。下方是推薦組合預覽與「同時改用推薦的模型」（預設勾選）。見「語言選單」 | `source_language`、`target_language`、`partner_language`（＋勾選時推薦的 `asr`／`translation` 模型） |
