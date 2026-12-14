@@ -607,6 +607,34 @@ class ValidationTest(unittest.TestCase):
                     Settings.from_dict(_with("shortcuts", value))
                 self.assertIn(path, str(ctx.exception))
 
+    def test_storage_defaults_to_the_usual_place_and_round_trips(self) -> None:
+        # 模型存放位置（docs/specs/model-storage-location.md）：空字串＝預設位置；舊檔沒有這段也讀得進來
+        s = Settings()
+        self.assertEqual(s.storage.data_dir, "")
+        self.assertEqual(s.to_dict()["storage"], {"data_dir": ""})
+        data = s.to_dict()
+        del data["storage"]
+        self.assertEqual(Settings.from_dict(data), s)
+        chosen = str(Path(tempfile.gettempdir()) / "AI models")
+        moved = s.merged({"storage": {"data_dir": "  " + chosen + "  "}})
+        self.assertEqual(moved.storage.data_dir, chosen)
+        self.assertEqual(Settings.from_dict(moved.to_dict()), moved)
+
+    def test_storage_validation(self) -> None:
+        absolute = str(Path(tempfile.gettempdir()))
+        for value, path in (
+            ({"data_dir": "models"}, "storage.data_dir"),
+            ({"data_dir": 3}, "storage.data_dir"),
+            ({"data_dir": absolute + "\x00bad"}, "storage.data_dir"),
+            ({"data_dir": absolute + "x" * 1100}, "storage.data_dir"),
+            ({"folder": absolute}, "storage.folder"),
+            ([], "storage"),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(SettingsError) as ctx:
+                    Settings.from_dict(_with("storage", value))
+                self.assertIn(path, str(ctx.exception))
+
     def test_glossary_entry_language_is_normalized(self) -> None:
         data = _with(
             "translation.glossary",

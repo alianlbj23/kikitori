@@ -8,47 +8,28 @@
 import os
 import platform
 from collections.abc import Mapping
-from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath
+
+from kikitori.storage import MODELS_SUBDIR, default_root_for
 
 APP_NAME = "kikitori"
-MODELS_SUBDIR = "models"
-
-
-def _absolute_env_path(
-    env: Mapping[str, str], name: str, windows: bool
-) -> PurePath | None:
-    """讀取環境變數中的路徑；空字串或相對路徑視為未設定（XDG 規範要求忽略相對路徑）。"""
-    value = env.get(name, "").strip()
-    if not value:
-        return None
-    path: PurePath = PureWindowsPath(value) if windows else PurePosixPath(value)
-    return path if path.is_absolute() else None
 
 
 def cache_dir_for(system: str, env: Mapping[str, str], home: PurePath) -> PurePath:
-    r"""依指定平台計算模型快取目錄（純路徑運算，任何平台都能測試其他平台）。
+    r"""依指定平台計算預設的模型快取目錄（純路徑運算，任何平台都能測試其他平台）。
 
     - Windows：`%LOCALAPPDATA%\kikitori\models`，未設定時 `~\AppData\Local\kikitori\models`
     - macOS：`~/Library/Caches/kikitori/models`
     - Linux 與其他：`$XDG_CACHE_HOME/kikitori/models`，未設定時 `~/.cache/kikitori/models`
+
+    根目錄的規則在 `kikitori.storage.default_root_for`；這裡只加上 `models`。
 
     Args:
         system: `platform.system()` 的值，例如 "Windows"、"Darwin"、"Linux"。
         env: 環境變數。
         home: 家目錄。
     """
-    base: PurePath | None
-    if system == "Windows":
-        base = _absolute_env_path(env, "LOCALAPPDATA", windows=True)
-        if base is None:
-            base = PureWindowsPath(home) / "AppData" / "Local"
-    elif system == "Darwin":
-        base = PurePosixPath(home) / "Library" / "Caches"
-    else:
-        base = _absolute_env_path(env, "XDG_CACHE_HOME", windows=False)
-        if base is None:
-            base = PurePosixPath(home) / ".cache"
-    return base / APP_NAME / MODELS_SUBDIR
+    return default_root_for(system, env, home) / MODELS_SUBDIR
 
 
 def default_cache_dir() -> Path:

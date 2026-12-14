@@ -317,6 +317,19 @@ class ComputeSettings:
     max_clients: int = DEFAULT_MAX_CLIENTS
 
 
+@dataclass(frozen=True)
+class StorageSettings:
+    """kikitori 下載的東西放在哪裡（docs/specs/model-storage-location.md）。
+
+    Attributes:
+        data_dir: 使用者選的資料夾（絕對路徑）；根目錄是它底下的 `kikitori`
+            （`kikitori.storage.root_for`）。空字串＝各平台的預設位置。由搬移流程寫入，
+            不要直接改：直接改只會換位置，已下載的檔案不會跟著過去。
+    """
+
+    data_dir: str = ""
+
+
 def _default_media() -> ModeSettings:
     return ModeSettings(pause_secs=0.6, max_secs=10.0)
 
@@ -351,6 +364,7 @@ class Settings:
     speakers: SpeakerSettings = field(default_factory=SpeakerSettings)
     compute: ComputeSettings = field(default_factory=ComputeSettings)
     shortcuts: ShortcutSettings = field(default_factory=ShortcutSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
     subtitle: dict[str, Any] = field(default_factory=dict)
     ui: dict[str, Any] = field(default_factory=dict)
 
@@ -431,6 +445,7 @@ class Settings:
                 "max_clients": self.compute.max_clients,
             },
             "shortcuts": {"enabled": self.shortcuts.enabled},
+            "storage": {"data_dir": self.storage.data_dir},
             "subtitle": copy.deepcopy(self.subtitle),
             "ui": copy.deepcopy(self.ui),
         }
@@ -969,6 +984,28 @@ def _parse_shortcuts(data: Mapping[str, Any]) -> ShortcutSettings:
     )
 
 
+def _parse_storage(data: Mapping[str, Any]) -> StorageSettings:
+    """`storage`：缺少時用預設位置。新段落有預設值，不升 schema。"""
+    default = StorageSettings()
+    section = _section(data, "storage", ("data_dir",))
+    value = section.get("data_dir", default.data_dir)
+    if not isinstance(value, str):
+        raise SettingsError(
+            f"storage.data_dir: expected a string, got {type(value).__name__}"
+        )
+    text = value.strip()
+    if text and (
+        len(text) > MAX_PATH_CHARS
+        or not text.isprintable()
+        or not PurePath(text).is_absolute()
+    ):
+        raise SettingsError(
+            "storage.data_dir: expected an empty string or an absolute folder path "
+            f"(at most {MAX_PATH_CHARS} characters, no control characters)"
+        )
+    return StorageSettings(data_dir=text)
+
+
 def _parse_compute(data: Mapping[str, Any]) -> ComputeSettings:
     """`compute`：缺少時用預設值（本機、不接受連線）。新段落有預設值，不升 schema。"""
     default = ComputeSettings()
@@ -1212,6 +1249,7 @@ _TOP_LEVEL = (
     "speakers",
     "compute",
     "shortcuts",
+    "storage",
     "subtitle",
     "ui",
 )
@@ -1235,6 +1273,7 @@ def _parse(data: Mapping[str, Any]) -> Settings:
         speakers=_parse_speakers(data),
         compute=_parse_compute(data),
         shortcuts=_parse_shortcuts(data),
+        storage=_parse_storage(data),
         subtitle=_parse_opaque(data, "subtitle"),
         ui=_parse_opaque(data, "ui"),
     )
