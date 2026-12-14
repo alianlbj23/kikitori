@@ -5,11 +5,10 @@
 平台、環境變數與家目錄都可注入，方便在任一平台測試另外兩個平台的行為。
 """
 
-import os
-import platform
 from collections.abc import Mapping
 from pathlib import Path, PurePath
 
+from kikitori import storage
 from kikitori.storage import MODELS_SUBDIR, default_root_for
 
 APP_NAME = "kikitori"
@@ -33,5 +32,5 @@ def cache_dir_for(system: str, env: Mapping[str, str], home: PurePath) -> PurePa
 
 
 def default_cache_dir() -> Path:
-    """目前平台的模型快取目錄（不會建立目錄）。"""
-    return Path(cache_dir_for(platform.system(), os.environ, Path.home()))
+    """目前的模型快取目錄（不會建立目錄）：跟著 `storage.data_dir`，沒設定時是平台預設。"""
+    return storage.models_dir()

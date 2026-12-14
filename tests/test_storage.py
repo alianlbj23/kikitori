@@ -81,5 +81,49 @@ class ConfigureTest(unittest.TestCase):
             self.assertEqual(storage.data_root(), before)
 
 
+class DownloadFoldersFollowTheRootTest(unittest.TestCase):
+    """四種下載都從 `storage` 取資料夾：換位置只改一個地方。"""
+
+    def setUp(self) -> None:
+        self.addCleanup(storage.configure, "")
+        self.chosen = Path(tempfile.gettempdir()) / "kikitori-follow-test"
+        storage.configure(str(self.chosen))
+        self.root = self.chosen / "kikitori"
+
+    def test_asr_models(self) -> None:
+        from kikitori.asr import default_cache_dir
+
+        self.assertEqual(default_cache_dir(), self.root / "models")
+
+    def test_speaker_model(self) -> None:
+        from kikitori.speakers.model import default_root
+
+        self.assertEqual(default_root(), self.root / "speakers")
+
+    def test_furigana_dictionary(self) -> None:
+        from kikitori.furigana.dictionary import default_root
+
+        self.assertEqual(default_root(), self.root / "furigana")
+
+    def test_gpu_runtime(self) -> None:
+        from kikitori.hardware.gpu_runtime import default_runtime_root
+
+        self.assertEqual(default_runtime_root(), self.root / "gpu-runtime")
+
+    def test_nothing_moves_without_a_choice(self) -> None:
+        # 沒選位置時與這個功能出現前完全相同
+        from kikitori.asr import default_cache_dir
+        from kikitori.asr.cache import cache_dir_for
+
+        storage.configure("")
+        import os
+        import platform
+
+        self.assertEqual(
+            default_cache_dir(),
+            Path(cache_dir_for(platform.system(), os.environ, Path.home())),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

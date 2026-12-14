@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kikitori.asr.cache import default_cache_dir
+from kikitori import storage
 from kikitori.asr.download import (
     Fetcher,
     ModelDownloadError,
@@ -35,7 +35,6 @@ logger = logging.getLogger(__name__)
 SPEAKER_MODEL_ID = "speaker-embedding"
 """`models.download`／`models.delete` 用來指定說話者向量模型的 id。"""
 
-SPEAKERS_SUBDIR = "speakers"
 DEFAULT_TIMEOUT_SECS = 30.0
 
 
@@ -121,8 +120,8 @@ class SpeakerModelStatus:
 
 
 def default_root() -> Path:
-    """模型的根目錄：模型快取的同層 `<cache>/kikitori/speakers`（不會建立）。"""
-    return default_cache_dir().parent / SPEAKERS_SUBDIR
+    """模型的根目錄：資料根目錄下的 `speakers`（`kikitori.storage`，不會建立）。"""
+    return storage.speakers_dir()
 
 
 def model_path(root: Path, spec: SpeakerModelSpec = CAMPPLUS_ZH_EN) -> Path:

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kikitori.asr.cache import default_cache_dir
+from kikitori import storage
 
 # PyPI 的網址格式不同於 Hugging Face，無法透過 download_model() 下載；download_file()
 # 提供完全相同的續傳、Content-Range 檢查、雜湊驗證與取消邏輯，重寫一份只會讓兩邊分歧。
@@ -48,7 +48,6 @@ LICENSE_NAME = "NVIDIA CUDA Toolkit End User License Agreement"
 LICENSE_URL = "https://docs.nvidia.com/cuda/eula/index.html"
 LICENSE_FILENAME = "License.txt"
 MARKER_NAME = "kikitori-gpu-runtime.json"
-RUNTIME_SUBDIR = "gpu-runtime"
 DEFAULT_TIMEOUT_SECS = 30.0
 _COPY_CHUNK = 1 << 20
 
@@ -198,8 +197,8 @@ def platform_wheel(
 
 
 def default_runtime_root() -> Path:
-    """GPU 執行環境的根目錄：模型快取的同層 `<cache>/kikitori/gpu-runtime`。"""
-    return default_cache_dir().parent / RUNTIME_SUBDIR
+    """GPU 執行環境的根目錄：資料根目錄下的 `gpu-runtime`（`kikitori.storage`）。"""
+    return storage.gpu_runtime_dir()
 
 
 def runtime_dir(root: Path, version: str = CUBLAS_VERSION) -> Path:

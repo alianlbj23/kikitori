@@ -17,6 +17,7 @@ from importlib import metadata
 from typing import Any, BinaryIO, Literal, cast
 from urllib.parse import urlsplit
 
+from kikitori import storage
 from kikitori.capture.errors import (
     BackendUnavailableError,
     CaptureError,
@@ -400,6 +401,8 @@ class EngineServer:
         logging.getLogger("kikitori").addHandler(bridge)
         # 設定檔無效時 store 會記 warning，經 bridge 變成 log 事件。
         self._services.settings_store.load()
+        # 模型放在設定的位置（docs/specs/model-storage-location.md）；之後只由搬移流程改
+        storage.configure(self._services.settings_store.get().storage.data_dir)
         try:
             self._send_status("idle", None, None, None)
             # 設定裡開著「提供運算給其他電腦」：開始監聽（失敗只記在 remote.status）

@@ -32,6 +32,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from kikitori import storage
 from kikitori.config import (
     Settings,
     SettingsError,
@@ -653,6 +654,8 @@ def open_host() -> ComputeHost:
     warning = store.load()
     if warning:
         logger.warning("settings: %s", warning)
+    # 模型放在這台設定的位置（docs/specs/model-storage-location.md）
+    storage.configure(store.get().storage.data_dir)
     identity = load_or_create_identity(compute_dir())
     return ComputeHost(store, identity, TrustStore(trusted_path()), engine_version())
 

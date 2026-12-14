@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from kikitori import storage
 from kikitori.config import SettingsStore, default_settings_path
 from kikitori.config import secrets as secrets_module
 from kikitori.config import store as settings_store
@@ -265,6 +266,14 @@ class OpenHostTest(HostCase):
             ("large-v3-turbo", "large-v3"),
         )
         self.assertEqual(host.settings.asr.final_model, "large-v3")
+
+    def test_models_are_read_from_the_chosen_folder(self) -> None:
+        # docs/specs/model-storage-location.md：主機照自己設定檔裡的位置找模型
+        self.addCleanup(storage.configure, "")
+        chosen = self.root / "big disk"
+        self.store.update({"storage": {"data_dir": str(chosen)}})
+        h.open_host()
+        self.assertEqual(storage.data_root(), chosen / "kikitori")
 
 
 class PeersTest(HostCase):
