@@ -3190,6 +3190,14 @@ body[data-mode="serve"] .start:focus-visible {
   max-width: 44ch;
 }
 
+/* In a wrapping list row, the description takes a line of its own under the name and tags. */
+.presets .model-about,
+.host-downloads .model-about {
+  flex-basis: 100%;
+  margin: 0;
+  max-width: none;
+}
+
 .models .progress {
   grid-template-columns: 120px auto auto;
 }

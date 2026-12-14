@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { setLocale } from "./i18n";
+import { setLocale, UI_LOCALES } from "./i18n";
 import {
   asrDescription,
   currentUseRows,
@@ -9,6 +9,7 @@ import {
   hardwareSummary,
   progressText,
   showsGpuRuntime,
+  translationDescription,
   translationText,
 } from "./models-page";
 import { DEFAULT_SETTINGS } from "./settings";
@@ -73,6 +74,22 @@ describe("model table", () => {
     expect(asrDescription("base", "fast")).toBe("很快、準確度普通");
     expect(asrDescription("large-v3-turbo", "medium")).toContain("建議有顯示卡");
     expect(asrDescription("fake-missing", "fast")).toBe("速度：快");
+  });
+
+  it("describes every built-in translation model in every interface language", () => {
+    const presets = parseModels(engine["models.list"]).translation.models.filter((m) => m.known);
+    expect(presets.length).toBeGreaterThanOrEqual(7);
+    for (const locale of UI_LOCALES) {
+      setLocale(locale);
+      for (const m of presets) expect(translationDescription(m.name), `${locale} ${m.name}`).toBeTruthy();
+    }
+  });
+
+  it("describes a translation model with or without the :latest tag, and nothing unknown", () => {
+    expect(translationDescription("hy-mt1.5-1.8b:latest")).toContain("幻覺");
+    expect(translationDescription("hy-mt1.5-1.8b")).toBe(translationDescription("hy-mt1.5-1.8b:latest"));
+    expect(translationDescription("hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M")).toContain("前文");
+    expect(translationDescription("llama3.2:3b")).toBeNull();
   });
 
   it("shows the progress with the total", () => {
