@@ -1,0 +1,39 @@
+# 金鑰掃描設定（gitleaks；pre-commit、pre-push、Claude Code hook 與 CI 都讀這份）。
+# 預設規則之外再補 kikitori 會碰到的金鑰：使用者的 API 金鑰只存在他自己的機器
+# （系統鑰匙圈或設定資料夾的 secrets.json），絕不能進這個公開的 repo。
+# 說明見 docs/specs/packaging-ci.md「金鑰掃描」。
+
+title = "kikitori"
+
+[extend]
+useDefault = true
+
+# 預設的 generic-api-key 要旁邊有 key／token 之類的字才抓；`Authorization: Bearer sk-…`、
+# 單獨的字串、純文字裡的金鑰都會漏掉（2026-12-15 用假金鑰實測）。DeepSeek、OpenAI 等
+# OpenAI 相容服務的金鑰都以 sk- 開頭。
+[[rules]]
+id = "openai-compatible-api-key"
+description = "OpenAI-compatible API key (sk-..., e.g. DeepSeek, OpenAI)"
+regex = '''\bsk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}'''
+keywords = ["sk-"]
+# 擋掉 sk-xxxxxxxxxxxxxxxxxxxx 這類文件用的佔位字。
+entropy = 3.0
+
+# kikitori 存金鑰的檔案：不管內容是什麼，出現在 repo 裡就是錯。
+[[rules]]
+id = "kikitori-secrets-file"
+description = "kikitori secrets file: API keys stay on the user's machine"
+path = '''(?:^|/)secrets\.json$'''
+
+[[rules]]
+id = "dotenv-file"
+description = "Environment file (.env): keep it on your machine"
+path = '''(?:^|/)\.env(?:\.[^/]+)?$'''
+[[rules.allowlists]]
+description = "Templates without real values"
+paths = ['''(?:^|/)\.env\.(?:example|sample|template)$''']
+
+[[rules]]
+id = "private-key-file"
+description = "Private key or certificate bundle file"
+path = '''(?:^|/)(?:id_rsa|id_dsa|id_ecdsa|id_ed25519)$|\.(?:p12|pfx|pem|key)$'''

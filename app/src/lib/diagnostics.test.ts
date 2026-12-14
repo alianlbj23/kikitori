@@ -58,9 +58,9 @@ describe("redactText", () => {
     expect(redactText("GET https://x.test/v1?api_key=abc123&x=1 failed")).toBe("GET https://x.test/v1?[redacted] failed");
     expect(redactText("Authorization: Bearer abcdefghijklmnop")).not.toContain("abcdefghijklmnop");
     expect(redactText("sent Bearer abcdefghijklmnop")).toBe("sent Bearer [redacted]");
-    expect(redactText("api_key=sk-abcdefghijklmnopqrstuv")).toBe("api_key=[redacted]");
+    expect(redactText("api_key=sk-abcdefghijklmnopqrstuv")).toBe("api_key=[redacted]"); // gitleaks:allow (fake key)
     expect(redactText('{"token": "abc.def"}')).toBe('{"token": "[redacted]"}');
-    expect(redactText("used key sk-proj-ABCDEFGHIJKLMNOPQRST")).toBe("used key [redacted]");
+    expect(redactText("used key sk-proj-ABCDEFGHIJKLMNOPQRST")).toBe("used key [redacted]"); // gitleaks:allow (fake key)
     expect(redactText("hf_ABCDEFGHIJKLMNOPQRSTUVWX")).toBe("[redacted]");
   });
 

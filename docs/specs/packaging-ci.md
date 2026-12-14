@@ -211,9 +211,40 @@ CI：`app.yml` 的 `licenses` job 每次 push 都產生一次（確認產生得�
 |---|---|---|
 | `python` | windows-latest、ubuntu-latest、macos-latest（arm64） | `uv sync --locked` → `unittest discover` → `ruff check` → `sync_version.py check` |
 | `engine-bundle` | 同上 | `uv sync --locked` → `build.py --no-sidecar --smoke`（建置 one-folder、掃禁止檔案、`--self-check`、假模式協定測試） |
+| `secrets` | ubuntu-latest | `fetch-depth: 0` → `uv run --locked --only-dev pre-commit run gitleaks-history --hook-stage manual`（見下方「金鑰掃描」） |
 | （`app.yml`） | 同上 | Tauri 前端與 Rust 的檢查另放在 `app.yml`（見 `release-update.md`）；`test.yml` 有 `workflow_call`，供 `release.yml` 重用 |
 
 CI runner 沒有音訊裝置、Ollama、模型與本機忽略的資料：測試以 Linux 容器（Debian bookworm、uv 管理的 Python 3.12、空的 HOME）與 Windows 上把 `APPDATA`／`LOCALAPPDATA`／`USERPROFILE`／`XDG_*` 指到空暫存目錄的方式驗證過。
+
+## 金鑰掃描（2026-12-15）
+
+> 使用者：「api key 只能儲存在使用者本地端 絕對不上傳到git」「幫我上 CI 和 hook」。
+
+repo 是公開的。使用者的 API 金鑰只存在他自己的機器（規劃中的「在 app 裡填翻譯 API 金鑰」功能存在系統鑰匙圈，
+或運算主機設定資料夾的 `secrets.json`），任何金鑰都不能進 git。四層把關，用同一份規則：
+
+| 層 | 時機 | 範圍 |
+|---|---|---|
+| git `pre-commit` hook | 每次 commit | 這次 staged 的變更（`gitleaks git --pre-commit --staged`） |
+| git `pre-push` hook | 每次 push | 整個 git 歷史（約 1–2 秒） |
+| Claude Code hook `.claude/hooks/guard_git_secrets.py` | Claude 執行 `git commit`／`git push` 前 | 這個 clone 沒裝上面兩個 hook 就擋；也擋繞過的寫法（`--no-verify`、commit 的 `-n`、`SKIP=gitleaks`、改 `core.hooksPath`） |
+| CI `test.yml` 的 `secrets` job | 每次 push 與 PR（release 也重用） | 整個 git 歷史 |
+
+另外 GitHub 的 secret scanning 與 push protection 已開啟（2026-12-15 以 `gh api` 確認），推送時會擋 GitHub 認得的金鑰格式。
+
+- 工具：gitleaks v8.30.0，經 pre-commit 安裝（`.pre-commit-config.yaml`；pre-commit 是 dev 依賴，版本鎖在 uv.lock）。
+  新 clone 要裝一次：`uv run pre-commit install`（同時裝 pre-commit 與 pre-push）。
+- 規則 `.gitleaks.toml`：gitleaks 預設規則，加上
+  - `openai-compatible-api-key`：`sk-` 開頭的金鑰（DeepSeek、OpenAI 等）。預設的 `generic-api-key` 要旁邊有 key／token 之類的字，
+    `Authorization: Bearer sk-…`、單獨的字串、純文字都會漏掉（用假金鑰實測：預設只抓到 5 種寫法中的 2 種）。
+    `entropy = 3.0` 放過 `sk-xxxx…` 這類佔位字。
+  - `kikitori-secrets-file`（任何路徑的 `secrets.json`）、`dotenv-file`（`.env`、`.env.*`，放行 `.env.example|sample|template`）、
+    `private-key-file`（`id_rsa` 等、`.p12`／`.pfx`／`.pem`／`.key`）：檔案本身出現就算。
+- 假金鑰：測試需要時在同一行加 `gitleaks:allow` 註解。`.gitleaksignore` 只放已確認是假資料的**歷史**發現（指紋＝commit:檔案:規則:行號），
+  目前三筆都是遮蔽功能測試裡字母依序排列的 `sk-` 字串。
+- 輸出一律 `--redact`：CI log 是公開的，發現時只印檔案、行號與規則，不印金鑰。
+- `.gitignore` 也列了 `.env`、`.env.*`、`secrets.json`，避免一開始就被 `git add -A` 加進去。
+- 真的有金鑰進了 commit（還沒 push）：改掉該 commit 再 push；**已經 push** 就當作外洩，先到服務商撤銷並換新金鑰，再清歷史。
 
 ## release workflow（`release.yml`，已實作，細節見 `release-update.md`）
 
