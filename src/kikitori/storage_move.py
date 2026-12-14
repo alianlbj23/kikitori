@@ -254,6 +254,7 @@ def _remove_parts(root: Path) -> None:
 
 
 def _rmdir_if_empty(folder: Path) -> None:
+    """刪掉 kikitori 自己留下的空資料夾（裡面還有任何東西就不動）。"""
     try:
         if folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
@@ -555,6 +556,8 @@ def _finish(
         roots = (*roots, str(source))
     _write_quietly(journal, JournalState(None, roots))
     if not remove_old:
+        # 同一顆磁碟改名後舊的 kikitori 資料夾空了
+        _rmdir_if_empty(source)
         return 0
     progress(PHASE_REMOVING, 0, total)
     try:
@@ -562,6 +565,7 @@ def _finish(
     except (OSError, MoveError) as exc:
         logger.warning("moved, but cannot remove the old files in %s: %s", source, exc)
         return sum(storage.used_bytes(source).values())
+    _rmdir_if_empty(source)
     progress(PHASE_REMOVING, total, total)
     _write_quietly(journal, JournalState(None, _without(roots, source)))
     return 0
@@ -663,6 +667,8 @@ def delete_old(journal: Journal, current_root: Path) -> None:
             logger.exception("cannot remove the old files in %s", root)
             remaining.append(root)
             failures.append(f"{root}: {exc}")
+            continue
+        _rmdir_if_empty(Path(root))
     journal.write(JournalState(None, tuple(remaining)))
     if failures:
         raise MoveError(

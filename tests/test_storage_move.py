@@ -236,6 +236,30 @@ class OtherDriveMoveTest(MoveCase):
         self.assertFalse((self.target / "kikitori.moving").exists())
 
 
+class EmptyOldFolderTest(MoveCase):
+    """搬完後舊位置只剩空的 `kikitori` 資料夾時一併刪掉；還有別的東西就留著。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.old / "notes.txt").unlink()
+
+    def test_after_a_move_to_another_drive(self) -> None:
+        self.move(
+            volume_of=self.other_drive,
+            free_space=lambda path: 10 * storage.MOVE_MARGIN_BYTES,
+        )
+        self.assertFalse(self.old.exists())
+
+    def test_after_a_rename_on_the_same_drive(self) -> None:
+        self.move()
+        self.assertFalse(self.old.exists())
+
+    def test_after_deleting_old_files(self) -> None:
+        self.move(sm.MODE_SWITCH)
+        sm.delete_old(self.journal, self.new)
+        self.assertFalse(self.old.exists())
+
+
 class OtherMovesTest(MoveCase):
     def test_a_folder_with_problems_is_refused(self) -> None:
         with self.assertRaises(sm.MoveError) as ctx:
