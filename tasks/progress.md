@@ -457,3 +457,25 @@
 **下一步**
 - 使用者同意後 push 並開 PR（PR 內文草稿：scratchpad `pr-storage.md`，含下一版 release notes 草稿）
 - 另開分支做「即時翻譯與完整翻譯用不同模型時提醒消耗較大」
+
+## 2026-12-15 02:50 — 即時／完整翻譯用不同模型時提醒消耗比較大（`feat/translation-pair-warning`）
+
+**完成**
+- 引擎 `translation_models_differ`（`src/kikitori/hardware/recommend.py`、`messages.py`）：帶出兩個模型名稱，說明消耗比較大（Ollama 兩個都載入，或每次切換 1.5–18 秒）；只在本機翻譯伺服器（`is_local`）時提醒，雲端服務不提醒。VRAM 估算改成兩個不同模型相加（原本取較大者）。
+- 13 種語言的 `engine.translation_models_differ` 改寫；`app/src/lib/testdata/engine-message-codes.json` 重新產生；`combo-check.ts` 把這則提醒放在「完整翻譯」欄位下。
+- 運算主機：app 模型頁 `translationPairWarning`（`app/src/lib/host-models.ts`，主機回報 Ollama 時）顯示在翻譯選單下；`kikitori host` 選完翻譯模型時印出中文提醒（`src/kikitori/remote/host.py`）。
+- 規格 `docs/specs/hardware.md` 的 VRAM 說明與訊息表更新。
+- commit：c0472ae、a77cef7（先寫測試確認失敗再實作：Python 2 個、`messageField` 1 個、`translationPairWarning` 5 個、主機選單 1 個）。
+
+**指令與結果**
+- `uv run python -m unittest discover -s tests` → 2664 OK（18 skipped）
+- `uv run ruff check` → 通過
+- `npm run typecheck`／`npm test`（2042 passed）／`npm run build` → 通過
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（146 passed）→ 通過
+
+**未完成 / 卡住**
+- 沒有在真的 app 畫面上看過提醒（邏輯與位置有單元測試）；需手動確認：本機 Ollama、設定頁把即時與完整翻譯選成不同模型 → 「完整翻譯」下出現提醒；連運算主機時模型頁翻譯選單下出現同一句。
+- `feat/model-storage-location` 與本 branch 都還沒 push。
+
+**下一步**
+- 經使用者同意後 push 兩個 branch、開 PR。
