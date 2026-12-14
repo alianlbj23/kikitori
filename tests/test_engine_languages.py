@@ -36,6 +36,7 @@ from kikitori.hardware.ollama import OllamaAuthError
 from kikitori.hardware.types import TranslationServerInfo
 from kikitori.pipeline import PipelineComponents
 from kikitori.pipeline.types import Mode
+from kikitori.translate.presets import PRESETS
 
 WAIT = 10.0
 Message = dict[str, Any]
@@ -488,6 +489,23 @@ class DefaultTranslationModelsTest(unittest.TestCase):
         self.assertTrue(state.auth_failed)
         self.assertFalse(state.is_ollama)
         self.assertIn("401", state.error or "")
+
+    def test_pull_passes_the_presets_build_recipe(self) -> None:
+        # registry 沒有的內建模型（HY-MT1.5）要照預設組的配方建；其他名稱直接 pull
+        cancel = threading.Event()
+        for model, build in [
+            ("hy-mt1.5-1.8b", PRESETS["hy-mt1.5-1.8b:latest"].ollama_build),
+            ("qwen3.5:9b", None),
+            ("someone/custom:7b", None),
+        ]:
+            with (
+                self.subTest(model=model),
+                mock.patch("kikitori.hardware.ollama.install_model") as install,
+            ):
+                DefaultTranslationModels().pull(Settings(), model, print, cancel)
+                install.assert_called_once()
+                self.assertEqual(install.call_args.args[1], model)
+                self.assertEqual(install.call_args.kwargs["build"], build)
 
 
 class _BreakingSink(_Sink):

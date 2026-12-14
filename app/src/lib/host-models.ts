@@ -19,6 +19,7 @@ import { downloadErrorText } from "./download-error";
 import { describeStatusError, regionNames } from "./format";
 import { joinList, t, type StringKey } from "./i18n";
 import { formatGb } from "./load";
+import { translationDescription } from "./models-page";
 import { memoryTag, menuMark, modelTags, type PerfTag } from "./perf";
 import type { HostDownloadProgress, HostInfo, ModelFit, TranslationPullState } from "./remote";
 
@@ -228,6 +229,8 @@ export interface HostTranslationRow {
   recommended: string | null;
   /** License warnings: 不可商用, regions it does not cover. */
   notes: string[];
+  /** What the model is good at (`translationDescription`); null for a name kikitori does not know. */
+  description: string | null;
   /** 「授權 Apache-2.0」. */
   license: string;
   /** Downloading it is allowed, but asks once more (it would be 超出負荷 next to the recognition models). */
@@ -262,6 +265,7 @@ export function hostTranslationRows(
       ...(m.commercial_use ? [] : [t("tr.nonCommercial")]),
       ...(m.excluded_regions.length ? [t("tr.regionExcluded", { regions: regionNames(m.excluded_regions) })] : []),
     ],
+    description: translationDescription(m.name),
     license: t("tr.license", { license: m.license }),
     heavy: m.fit === "over",
     progress: downloads.get(m.name) ?? null,

@@ -253,6 +253,7 @@ import {
 } from "../lib/perf";
 import {
   asrDescription,
+  translationDescription,
   currentUseRows,
   gpuDownloadBlocked,
   hardwareSummary,
@@ -4183,6 +4184,7 @@ function drawTranslationModels(): void {
         p.excluded_regions.length
           ? h("span", { class: "tag tag-warn" }, t("tr.regionExcluded", { regions: regionNames(p.excluded_regions) }))
           : null,
+        aboutLine(translationDescription(p.name)),
         h(
           "span",
           { class: "preset-meta" },
@@ -4209,6 +4211,18 @@ function drawTranslationModels(): void {
       );
     }),
   );
+}
+
+/** A translation model's one-line description on its own line of a list row; nothing for an unknown model. */
+function aboutLine(text: string | null): HTMLElement | null {
+  return text === null ? null : h("p", { class: "model-about" }, text);
+}
+
+/** The line under a translation menu that says what the chosen model is good at (hidden when unknown). */
+function showTranslationAbout(about: HTMLElement, model: string): void {
+  const text = translationDescription(model);
+  about.textContent = text ?? "";
+  about.hidden = text === null;
 }
 
 async function openTranslationLicense(url: string): Promise<void> {
@@ -4519,7 +4533,15 @@ function renderTranslationPickers(): void {
     replace(select, ...picker.options.map((o) => h("option", { value: o.value }, o.label)));
     select.value = picker.selected;
     textField.hidden = !picker.showTextField;
+    // A typed name is not one kikitori describes; the line would only echo an older pick.
+    showTranslationAbout(translationAbout(field), picker.showTextField ? "" : picker.selected);
   }
+}
+
+function translationAbout(field: TranslationField): HTMLElement {
+  const about = el.comboForm.querySelector<HTMLElement>(`[data-about-for="${field}"]`);
+  if (!about) throw new Error(`combo form has no description line for ${field}`);
+  return about;
 }
 
 /**
@@ -4538,6 +4560,7 @@ function onTranslationPicked(field: TranslationField): void {
     textField.value = select.value;
     textField.hidden = true;
   }
+  showTranslationAbout(translationAbout(field), select.value === CUSTOM_TRANSLATION_MODEL ? "" : select.value);
 }
 
 /** Puts saved settings into the form unless the user has unsaved edits (or `force`). */
@@ -6417,6 +6440,12 @@ function hostModelField(spec: ModelFieldSpec): HTMLElement {
   const asking = pending?.kind === "set" && pending.model === spec.kind && pending.slot === spec.slot ? pending : null;
   select.value = asking?.id ?? spec.value;
   select.disabled = spec.locked === true || hostLocked() || hostModelsShared(state.hostInfo.serving);
+  // Translation menus say what the chosen model is good at; not on the rail, where space is short.
+  const about = spec.kind === "translation" && !spec.rail ? h("p", { class: hint }) : null;
+  if (about) {
+    showTranslationAbout(about, select.value);
+    select.addEventListener("change", () => showTranslationAbout(about, select.value));
+  }
   select.addEventListener("change", () => chooseHostModel(spec.kind, spec.slot, select.value, spec.container));
 
   let confirm: HTMLElement | null = null;
@@ -6443,6 +6472,7 @@ function hostModelField(spec: ModelFieldSpec): HTMLElement {
     h("label", { for: id, class: spec.rail ? "rail-hint host-label" : "host-label" }, spec.label),
     spec.help ? h("p", { class: hint }, spec.help) : null,
     select,
+    about,
     confirm,
     tight ? h("p", { class: `${hint} host-tight`, role: "status" }, tight) : null,
   );
@@ -6713,6 +6743,7 @@ function hostTranslationCatalog(host: HostInfo, locked: boolean): HTMLElement[] 
           row.recommended ? h("span", { class: "tag" }, row.recommended) : null,
           ...row.notes.map((note) => h("span", { class: "tag tag-warn" }, note)),
         ),
+        aboutLine(row.description),
         h("span", { class: "field-help" }, row.license),
         action,
         confirm,

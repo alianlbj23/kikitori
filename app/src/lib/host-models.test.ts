@@ -20,6 +20,7 @@ import {
   translationOptions,
 } from "./host-models";
 import { joinList, setLocale, t } from "./i18n";
+import { translationDescription } from "./models-page";
 import type { HostDownloadProgress, HostInfo, TranslationCatalog } from "./remote";
 
 afterEach(() => setLocale("zh-TW"));
@@ -330,6 +331,18 @@ describe("translation models the compute host can download (host-translation-dow
     ]);
     // Only the memory label: the compute host has not measured a translation model's speed.
     expect(rows.map((r) => r.tags.map((x) => x.text))).toEqual([["記憶體夠"], ["記憶體不夠"], []]);
+  });
+
+  it("gives each built-in model its short description, and none to a name kikitori does not know", () => {
+    const unknown = { ...catalog().models[0]!, name: "someone/custom:7b", label: "someone/custom:7b" };
+    const rows = hostTranslationRows(host({ translation_catalog: catalog({ models: [...catalog().models, unknown] }) }), new Map())!;
+    expect(rows.map((r) => r.description)).toEqual([
+      translationDescription("qwen3.5:9b"),
+      translationDescription(SAKURA),
+      translationDescription("hy-mt1.5-7b:latest"),
+      null,
+    ]);
+    expect(rows[0]!.description).toBeTruthy();
   });
 
   it("shows the pull in flight on its row", () => {

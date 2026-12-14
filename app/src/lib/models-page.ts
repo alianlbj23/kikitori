@@ -85,6 +85,18 @@ export function asrDescription(id: string, speedTier: string): string {
   return tDynamic(`asr.desc.${id}`) ?? t("asr.desc.other", { speed: speedTierLabel(speedTier) });
 }
 
+/**
+ * One plain line per built-in translation model: what it is good at, from the
+ * project's own evaluations (experiments/translate_eval; the reasons are in
+ * `translate/presets.py`). Null for a name kikitori does not know. A name without
+ * a tag means `:latest`, as in Ollama (and `normalize_model_name` in the engine).
+ */
+export function translationDescription(name: string): string | null {
+  const trimmed = name.trim();
+  const last = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  return tDynamic(`tr.desc.${last.includes(":") ? trimmed : `${trimmed}:latest`}`);
+}
+
 /** 「40%，1.2 GB／3.1 GB」 (M8); without a total yet, 「40%，1.2 GB」. */
 export function progressText(done: number, total: number): string {
   const pct = percent(done, total);

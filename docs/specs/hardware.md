@@ -30,7 +30,7 @@
 |---|---|---|
 | `types.py` | 凍結 dataclass 與 `to_dict()` | `HardwareInfo`、`CpuInfo`、`MemoryInfo`、`GpuInfo`、`CublasInfo`、`TranslationServerInfo`、`LanguageSelection`、`AsrChoice`、`ModelCombination`、`ValidationResult` |
 | `messages.py` | 結構化訊息與訊息碼表（唯一來源） | `Message`、`message()`、`CATALOG` |
-| `ollama.py` | Ollama 原生 API：判斷是不是 Ollama、`/api/pull` 下載翻譯模型、`/api/generate` 卸載模型 | `ollama_version()`、`pull_model()`、`unload_model()`、`native_root()`、`validate_pull_model_name()`、`OllamaUnreachableError`、`NotOllamaError`、`OllamaAuthError`、`PullError`、`PullCancelledError`、`UnloadError` |
+| `ollama.py` | Ollama 原生 API：判斷是不是 Ollama、`/api/pull` 下載翻譯模型（registry 沒有的再 `/api/create`）、`/api/generate` 卸載模型 | `ollama_version()`、`pull_model()`、`install_model()`、`unload_model()`、`native_root()`、`validate_pull_model_name()`、`OllamaUnreachableError`、`NotOllamaError`、`OllamaAuthError`、`PullError`、`PullCancelledError`、`UnloadError` |
 | `system.py` | OS、CPU、RAM（各平台） | `detect_cpu()`、`detect_memory()`、`detect_apple_silicon()`、解析器 |
 | `nvidia.py` | `nvidia-smi` 與 cuBLAS 搜尋 | `query_nvidia_gpus()`、`find_cublas()`、`NvidiaSmiError` |
 | `translation_server.py` | `GET {base_url}/models` | `probe_translation_server()`、`is_listed_model_name()`（寬鬆：伺服器列出的名稱，只用來顯示與比對） |
@@ -53,7 +53,7 @@ def validate_combination(data: Mapping[str, Any], info: HardwareInfo, *,
                          languages: LanguageSelection | None = None) -> ValidationResult
 def ollama_version(base_url, *, api_key_env="", timeout=2.0) -> str
 def pull_model(base_url, model, *, progress, cancel, api_key_env="",
-               connect_timeout=5.0, idle_timeout=120.0) -> None
+               connect_timeout=5.0, idle_timeout=120.0, stall_timeout=300.0) -> None
 def models_overview(info, recommendation=None, *, cache_dir=None, runtime_root=None) -> dict
 def install_gpu_runtime(root=None, *, progress=None, cancel=None, timeout=30.0,
                         fetcher=None, wheel=None) -> Path
@@ -447,6 +447,10 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
   - **逾時**：連線 5 s、送出請求 5 s（`PullError("timed out sending the request …")`）；之後讀取以 0.2 s 的 socket 逾時輪詢，
     累計 120 s 沒收到任何資料 → `PullError("no data … within 120 s while waiting for progress")`（驗證數 GB 的 SHA-256 時
     Ollama 會安靜十幾秒）。兩種逾時的訊息不同，才分得出是哪一步卡住。
+  - **卡住沒進度（2026-12-14）**：有資料但各層合計 completed 的**最大值** 300 s 沒增加、也沒出現新的 `status`（下一層、驗證、
+    寫 manifest）→ `PullError("the download made no progress for 300 s …")`。理由：Ollama 某一段 30 s 沒資料就重試、次數不限，
+    期間仍每 60 ms 送一行同樣的進度（`server/download.go` 的 `downloadStallTimeout`、`blobDownload.Wait`），閒置逾時永遠不會觸發；
+    GX10 從 hf.co 下載時實測卡在 99% 十幾分鐘。看最大值是因為 completed 本來就會往回跳。重新下載時 Ollama 從已下載的部分接著抓。
   - **取消**：開始前、連線後、送出請求後都檢查；連線與送出請求本身不能中斷，所以最久延遲是正在進行的那一步的逾時（連線最多
     5 s，`localhost` 依序試兩個位址時最多 10 s；送出請求最多 5 s）。之後等待回應與讀取進度時，`cancel`（`threading.Event`）
     在每次輪詢檢查，最多延遲約 0.2 s 就丟 `PullCancelledError`。連線期間被取消就不送出請求。不用「另一條執行緒
@@ -534,7 +538,8 @@ HTTPS 翻譯服務探測與 Ollama API 使用共用 `kikitori.https.create_https
   模式）；回傳推薦、`patch`、每個模型的安裝狀態與下載大小（ASR 取 `ModelCatalog` 的大小；翻譯模型取預設組 `approx_vram_gb` × 10⁹ 的約略值，
   不認得的模型為 null）、`messages`。不存檔、不下載。協定細節見 `pipeline-engine.md`。
 - `models.pull_translation`（Milestone 13）→ `EngineServices.translation_models.server_state()`（`probe_translation_server()` + `ollama_version()`）
-  確認是可連的 Ollama 後，在背景執行緒呼叫 `pull_model()`；結束（成功或失敗）時清掉偵測快取。`ollama_version()` 丟
+  確認是可連的 Ollama 後，在背景執行緒呼叫 `install_model()`（預設組有 `ollama_build` 時先 pull 官方權重再 `/api/create`，
+  其他名稱就是 `pull_model()`；見 `translate.md`「HY-MT1.5 的下載」）；結束（成功或失敗）時清掉偵測快取。`ollama_version()` 丟
   `OllamaAuthError` 時 `server_state()` 回 `auth_failed=True`，引擎回 `translation_server_auth_failed`。
 - `session.start` 的翻譯模型檢查（Milestone 13）：同一個 `server_state()`，伺服器是可連的 Ollama 而設定的翻譯模型沒裝時，session 以
   `translation_model_missing` 結束（見 `pipeline-engine.md`）。

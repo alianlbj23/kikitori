@@ -313,13 +313,16 @@ class DefaultTranslationModels:
         progress: ProgressCallback,
         cancel: threading.Event,
     ) -> None:
-        """見 `hardware.ollama.pull_model()`。"""
-        from kikitori.hardware.ollama import pull_model
+        """見 `hardware.ollama.install_model()`：內建清單的模型照它的 `ollama_build` 建。"""
+        from kikitori.hardware.ollama import install_model
+        from kikitori.translate.presets import PRESETS, normalize_model_name
 
         t = settings.translation
-        pull_model(
+        preset = PRESETS.get(normalize_model_name(model))
+        install_model(
             t.base_url,
             model,
+            build=None if preset is None else preset.ollama_build,
             progress=progress,
             cancel=cancel,
             api_key_env=t.api_key_env,

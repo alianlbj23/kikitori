@@ -177,3 +177,11 @@ translation_catalog: {
   `test_remote_server.py`（`PullTranslationTest`）、`test_engine_remote.py`、`test_engine_remote_methods.py`
   （端到端：A 要求 → B 下載 → 選單出現）、`test_remote_client.py`、`test_remote_host.py`（無介面主機，含真實連線）；
   Rust `commands.rs`／`protocol.rs` 單元測試；app 的 `remote.test.ts`、`host-models.test.ts`。
+
+## 修正紀錄（2026-12-14）
+
+- **HY-MT1.5 下載必定失敗**：GX10 上按「在運算主機下載」HY-MT1.5 1.8B／7B 都回 `pull model manifest: file does not exist`。
+  原因是 `hy-mt1.5-*` 不在 Ollama 的 registry（本機版本是當初手動從官方 GGUF 建的），與遠端無關，本機下載一樣會失敗。
+  修法在共用的下載函式（`hardware.ollama.install_model()`，本機與兩種宿主都走它），見 `translate.md`「HY-MT1.5 的下載」。
+- **每個模型一行介紹**：可下載清單每列、Models 頁的翻譯模型清單、組合表單與運算主機翻譯選單（選中的模型）都顯示
+  `translationDescription()`（`app/src/lib/models-page.ts`）。

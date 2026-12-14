@@ -35,6 +35,7 @@ from kikitori.hardware.translation_server import (
     read_api_key,
 )
 from kikitori.translate.client import redact_url
+from kikitori.translate.presets import OllamaBuild
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,17 @@ UNLOAD_TIMEOUT_SECS = 1.0
 """`unload_model` 直接呼叫時的總時限（秒）；實測 45 ms。引擎結束時改傳它剩下的時間（`EngineServer.close()`）。"""
 PULL_CONNECT_TIMEOUT_SECS = 5.0
 PULL_IDLE_TIMEOUT_SECS = 120.0
+PULL_STALL_TIMEOUT_SECS = 300.0
+"""下載量（各層合計的最大值）多久沒增加、也沒進入新階段就算卡住。Ollama 某一段 30 秒沒收到
+資料就重試那一段、次數不限，期間仍每 60 ms 送一行同樣的進度（server/download.go，
+`downloadStallTimeout`、`blobDownload.Wait`），所以只看閒置永遠不會逾時（GX10 實測卡在 99%
+十幾分鐘）。300 秒約是 Ollama 重試 10 次；失敗後重新下載會從已下載的部分接著抓。"""
+MAX_STATUSES = 1024
+"""計算「新階段」時最多記住幾種狀態字串（每層一種 `pulling <digest>`，上限遠大於 `MAX_LAYERS`）。"""
+MANAGE_TIMEOUT_SECS = 10.0
+"""`/api/show`、`/api/delete` 的上限：只讀寫 manifest，本機實測都在 1 秒內。"""
+CREATE_TIMEOUT_SECS = 60.0
+"""`/api/create`（從已下載的模型建）的上限：不複製權重，實測 1 秒內；慢磁碟留餘裕。"""
 """兩行進度之間最久等多久。Ollama 下載中每秒都會回報；驗證大檔的 SHA-256 時會安靜
 一陣子（數 GB 約十幾秒），所以留足餘裕。"""
 MAX_LINE_BYTES = 64 * 1024
@@ -624,6 +636,7 @@ def pull_model(
     api_key_env: str = "",
     connect_timeout: float = PULL_CONNECT_TIMEOUT_SECS,
     idle_timeout: float = PULL_IDLE_TIMEOUT_SECS,
+    stall_timeout: float = PULL_STALL_TIMEOUT_SECS,
     env: Mapping[str, str] | None = None,
     connect: ConnectionFactory = default_connection,
 ) -> None:
@@ -643,6 +656,8 @@ def pull_model(
         api_key_env: 環境變數有值時送 `Authorization`（Ollama 本身不需要）。
         connect_timeout: 建立連線與送出請求各自的上限（秒）。
         idle_timeout: 送出請求後，兩次收到資料之間的上限（秒）。
+        stall_timeout: 有收到資料、但下載量沒增加也沒進入新階段的上限（秒）；見
+            `PULL_STALL_TIMEOUT_SECS`。
         env: 環境變數（測試用）。
         connect: 建立連線的函式（測試用）。
 
@@ -650,7 +665,7 @@ def pull_model(
         ValueError: `base_url`、`model` 或金鑰環境變數不合法。
         OllamaUnreachableError: 連不上。
         OllamaAuthError: 401／403（金鑰錯誤或缺少）。
-        PullError: 伺服器回報錯誤、轉址、回應不合法、中途斷線或逾時。
+        PullError: 伺服器回報錯誤、轉址、回應不合法、中途斷線、逾時或卡住沒有進度。
         PullCancelledError: 被取消。
     """
     model = validate_pull_model_name(model)
@@ -671,11 +686,154 @@ def pull_model(
         check_cancel()
         _send_pull(conn, root, headers, body, connect_timeout)
         check_cancel()
-        _stream_pull(conn, root, progress, idle_timeout, cancel)
+        _stream_pull(conn, root, progress, idle_timeout, stall_timeout, cancel)
     except _Cancelled:
         raise PullCancelledError(f"pull of {model} cancelled") from None
     finally:
         conn.close()
+
+
+def install_model(
+    base_url: str,
+    model: str,
+    *,
+    build: OllamaBuild | None,
+    progress: ProgressCallback,
+    cancel: threading.Event,
+    api_key_env: str = "",
+    env: Mapping[str, str] | None = None,
+    connect: ConnectionFactory = default_connection,
+) -> None:
+    """安裝翻譯模型：有 `build` 時從官方權重建出 `model`，否則同 `pull_model()`。
+
+    有 `build` 時：`model` 已安裝就直接成功（不重新下載權重）；否則 `/api/pull`
+    `build.source`（進度同 `pull_model()`），再 `/api/create` 從它建出 `model`。
+    兩個名稱共用同一份權重，所以之後刪掉 `build.source` 這個名稱——它不在內建清單，
+    留著會在模型選單多出一個看不懂的名稱；使用者原本就裝了它則保留。
+
+    Raises:
+        同 `pull_model()`；建立失敗也是 `PullError`。刪除暫用名稱失敗只記 log：
+        要的模型已經建好，多一個名稱不影響使用。
+    """
+    if build is None:
+        pull_model(
+            base_url,
+            model,
+            progress=progress,
+            cancel=cancel,
+            api_key_env=api_key_env,
+            env=env,
+            connect=connect,
+        )
+        return
+    model = validate_pull_model_name(model)
+    source = validate_pull_model_name(build.source)
+    root = native_root(base_url)
+    env = os.environ if env is None else env
+    headers = _headers(root, api_key_env, env)
+    if _model_exists(root, headers, model, connect):
+        return
+    had_source = _model_exists(root, headers, source, connect)
+    pull_model(
+        base_url,
+        source,
+        progress=progress,
+        cancel=cancel,
+        api_key_env=api_key_env,
+        env=env,
+        connect=connect,
+    )
+    if cancel.is_set():
+        raise PullCancelledError(f"pull of {model} cancelled")
+    try:
+        _request_ok(
+            root,
+            "POST",
+            "/api/create",
+            headers,
+            {
+                "model": model,
+                "from": source,
+                "template": build.template,
+                "parameters": dict(build.parameters),
+                "stream": False,
+            },
+            CREATE_TIMEOUT_SECS,
+            connect,
+        )
+    except OllamaError:
+        if not had_source:
+            _drop_quietly(root, headers, source, connect)
+        raise
+    if not had_source:
+        _drop_quietly(root, headers, source, connect)
+
+
+def _request_ok(
+    root: NativeRoot,
+    method: str,
+    api_path: str,
+    headers: dict[str, str],
+    payload: Mapping[str, Any],
+    timeout: float,
+    connect: ConnectionFactory,
+    *,
+    missing_ok: bool = False,
+) -> bool:
+    """送一個管理請求；200 回 True，`missing_ok` 時 404 回 False。
+
+    Raises:
+        OllamaUnreachableError: 連不上或逾時。
+        OllamaAuthError: 401／403。
+        PullError: 其他狀態（含轉址）。
+    """
+    status, _ = _short_request(
+        root, method, api_path, headers, payload, timeout, connect
+    )
+    if status.code in AUTH_STATUSES:
+        raise OllamaAuthError(f"HTTP {status.code} from {api_path}")
+    if status.redirect_message is not None:
+        raise PullError(status.redirect_message)
+    if status.code == 200:
+        return True
+    if missing_ok and status.code == 404:
+        return False
+    raise PullError(f"HTTP {status.code} from {api_path}")
+
+
+def _model_exists(
+    root: NativeRoot, headers: dict[str, str], model: str, connect: ConnectionFactory
+) -> bool:
+    # 不存在時 404 `{"error":"model '…' not found"}`（本機 Ollama 0.40.22 實測）
+    return _request_ok(
+        root,
+        "POST",
+        "/api/show",
+        headers,
+        {"model": model},
+        MANAGE_TIMEOUT_SECS,
+        connect,
+        missing_ok=True,
+    )
+
+
+def _drop_quietly(
+    root: NativeRoot, headers: dict[str, str], model: str, connect: ConnectionFactory
+) -> None:
+    try:
+        # 已經不在（404）也算完成
+        _request_ok(
+            root,
+            "DELETE",
+            "/api/delete",
+            headers,
+            {"model": model},
+            MANAGE_TIMEOUT_SECS,
+            connect,
+            missing_ok=True,
+        )
+    except OllamaError as exc:
+        logger.warning("could not remove the temporary model name %s: %s", model, exc)
 
 
 def _send_pull(
@@ -709,10 +867,16 @@ def _stream_pull(
     root: NativeRoot,
     progress: ProgressCallback,
     idle_timeout: float,
+    stall_timeout: float,
     cancel: threading.Event,
 ) -> None:
     layers = _Layers()
     last: tuple[int, int] | None = None
+    # 看「最大值」而不是「有沒有變」：Ollama 並行區塊的 completed 會往回跳（hardware.md），
+    # 卡住重試時也會前後跳動，數字一直在變但沒有前進
+    best = -1
+    statuses: set[str] = set()
+    progressed_at = time.monotonic()
     sock = conn.sock
     if sock is None:
         raise PullError("the connection closed before the response")
@@ -735,11 +899,30 @@ def _stream_pull(
             if not line.strip():
                 continue
             data = _parse_line(line)
-            if data.get("status") == "success":
+            status = data.get("status")
+            if status == "success":
                 return
-            if layers.update(data) and layers.totals != last:
-                last = layers.totals
-                progress(*last)
+            now = time.monotonic()
+            if (
+                isinstance(status, str)
+                and status not in statuses
+                and len(statuses) < MAX_STATUSES
+            ):
+                statuses.add(status)  # 新階段（下一層、驗證、寫 manifest）也算進展
+                progressed_at = now
+            if layers.update(data):
+                totals = layers.totals
+                if totals[0] > best:
+                    best = totals[0]
+                    progressed_at = now
+                if totals != last:
+                    last = totals
+                    progress(*last)
+            if now - progressed_at > stall_timeout:
+                raise PullError(
+                    f"the download made no progress for {stall_timeout:g} s while "
+                    "Ollama kept retrying; downloading again resumes where it stopped"
+                )
     except TimeoutError as exc:
         raise PullError(
             f"no data from {root.host}:{root.port} within {idle_timeout:g} s "
