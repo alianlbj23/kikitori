@@ -326,3 +326,36 @@
 **下一步**
 - 實機確認上面兩項。
 - 使用者提供真實直播錄音後，繼續主播聲音過濾的檢查點 A。
+
+## 2026-12-14 17:55 — 修 HY-MT1.5 下載失敗、下載卡住逾時、翻譯模型加一行介紹
+
+**完成**
+- 確認 GX10 只是 kikitori server 重開（2026-12-13 18:29，v0.9.0），機器本身沒重開機，也不需要。
+- HY-MT1.5 1.8B／7B 下載必定失敗（`pull model manifest: file does not exist`）：`hy-mt1.5-*` 不在 Ollama registry，開發機上的版本是當初手動從官方 GGUF 建的，本機與遠端都會失敗。預設組加 `OllamaBuild` 配方：先 pull 騰訊官方 GGUF（`hf.co/tencent/HY-MT1.5-1.8B-GGUF:Q8_0`、`-7B-GGUF:Q4_K_M`，sha256 與評測權重相同），`/api/create` 建出原名稱並套上實測範本與參數，再刪掉暫用的 hf.co 名稱（使用者原本就有則保留）（`src/kikitori/translate/presets.py`、`src/kikitori/hardware/ollama.py` 的 `install_model()`、`src/kikitori/engine/services.py`）。
+- Ollama 下載卡住時介面停在 99%：Ollama 某段卡住會無限重試、仍每 60 ms 送同樣進度，閒置逾時不會觸發。改成下載量最大值 300 s 沒增加、也沒新階段就失敗；重新下載會接續（`hardware/ollama.py` 的 `stall_timeout`）。
+- 每個內建翻譯模型加一行介紹（`tr.desc.<名稱>`，13 種語言，內容只取評測結論）：模型頁清單、運算主機可下載清單、組合表單與運算主機翻譯選單下方（`app/src/lib/models-page.ts` 的 `translationDescription()`、`host-models.ts`、`app/src/main/main.ts`、`app/index.html`、`app/src/styles/main.css`、`app/src/locales/*.ts`）。
+- 規格：`docs/specs/translate.md`（HY-MT1.5 的下載、介面介紹）、`docs/specs/hardware.md`（`install_model`、卡住逾時）、`docs/specs/host-translation-download.md`（修正紀錄）。
+- 以上在 branch `fix/hy-mt-download`，PR #29（3 個 commit）合併為 `ec5461f`。
+- GX10 更新到 `ec5461f`（`git pull --ff-only`、`uv sync --locked --no-dev` 無套件變動），重開 kikitori server，`100.112.132.126:47100` 提供運算中。
+- GX10：用 branch 的程式裝好 `hy-mt1.5-1.8b:latest`，模型 ID `ffc6393dd162` 與開發機手動建的相同；實際翻一句正常。暫存資料夾 `~/tmp/kikitori-hyfix` 已刪。
+
+**指令與結果**
+- Ollama registry 查詢 → `hy-mt1.5-1.8b`、`hy-mt1.5-7b` 404，其他 5 個預設組 200（Sakura 307 轉址）
+- 本機 Ollama 0.40.22 實測 `/api/create`（from＋template＋parameters）200、`/api/show`／`/api/delete` 找不到回 404
+- `install_model()` 對本機 Ollama 建 `kikitori-probe` → 範本與參數與原本相同，測完已刪
+- GX10 安裝 1.8B → 第一次卡在 0.3 GB、重跑後卡在 1.90/1.91 GB 約 13 分鐘後完成（Ollama 的 `part N stalled; retrying`）；同一台 curl 抓 HF 約 40 MB/s
+- `uv run python -m unittest discover -s tests` → 2609 通過（略過 17）
+- `uv run ruff check` → 通過；`ruff format --check` 只剩既有的 `tests/test_remote_capacity.py`
+- `npm run typecheck`、`npm test`（2024 通過）、`npm run build` → 通過
+- PR #29 CI（最後一個 commit `b7768b5`）→ 20 項通過、6 項發布專用工作跳過；squash 合併
+
+**未完成 / 卡住**
+- 尚未實機驗證：從 Windows 在 GX10 下載 HY-MT1.5 7B（進度條、完成後出現在選單）。
+- 介面上的介紹排版還沒實機看過（模型頁清單、組合表單、運算主機選單）。
+- Sakura 的 HF repo 已改名為 `-v3.7`（舊網址 307），沒有驗證 Ollama 下載時會跟隨轉址。
+- 主播聲音過濾評測（`feat/streamer-focus`）仍停在檢查點 A。
+
+**下一步**
+- 從 Windows 在 GX10 下載 HY-MT1.5 7B 確認。
+- 實機看三處翻譯模型介紹的排版。
+- 檢查 Sakura 在 Ollama 下載是否正常，不行就改預設組名稱。
