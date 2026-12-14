@@ -81,6 +81,36 @@ class ConfigureTest(unittest.TestCase):
             self.assertEqual(storage.data_root(), before)
 
 
+class UnavailableTest(unittest.TestCase):
+    """選的位置不見了（外接硬碟沒插、磁碟代號變了）：停下說明，不改用預設位置。"""
+
+    def setUp(self) -> None:
+        self.addCleanup(storage.configure, "")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def test_the_default_place_is_always_available(self) -> None:
+        # 第一次使用時預設位置本來就還沒有資料夾
+        storage.configure("")
+        self.assertIsNone(storage.unavailable_reason())
+
+    def test_a_chosen_folder_that_exists_is_available(self) -> None:
+        storage.configure(str(self.tmp))
+        self.assertIsNone(storage.unavailable_reason())
+        # 底下的 kikitori 還沒建立也可以：需要時建在使用者選的地方
+        self.assertFalse((self.tmp / "kikitori").exists())
+
+    def test_a_missing_chosen_folder_is_reported(self) -> None:
+        gone = self.tmp / "unplugged drive"
+        storage.configure(str(gone))
+        reason = storage.unavailable_reason()
+        self.assertIsNotNone(reason)
+        self.assertIn(str(gone), reason or "")
+        gone.mkdir()
+        self.assertIsNone(storage.unavailable_reason())
+
+
 class DownloadFoldersFollowTheRootTest(unittest.TestCase):
     """四種下載都從 `storage` 取資料夾：換位置只改一個地方。"""
 

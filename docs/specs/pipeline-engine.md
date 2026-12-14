@@ -350,6 +350,7 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `translation_server_auth_failed` | `models.pull_translation`：翻譯伺服器回 401／403（金鑰錯誤或缺少，多半是要求金鑰的反向代理），無法確認是不是 Ollama；請使用者檢查 `translation.api_key_env` 指向的環境變數（不是「不是 Ollama」，不要叫使用者自行安裝模型） |
 | `license_not_accepted` | `models.download {"model": "gpu-runtime"}` 沒有帶 `"accept_license": true`；`message` 含 NVIDIA EULA 網址 `https://docs.nvidia.com/cuda/eula/index.html` |
 | `gpu_runtime_unsupported` | 這個平台沒有 GPU 執行環境（只有 Windows／Linux x86-64；macOS、ARM 回這個） |
+| `storage_unavailable` | `session.start`（在這台電腦處理時）與 `models.download`：使用者在 `storage.data_dir` 選的模型存放位置不存在或讀不到（外接硬碟沒插、磁碟代號變了）；`message` 含路徑。不改用預設位置，請使用者接上磁碟或改回預設（[model-storage-location.md](model-storage-location.md)）。別台請這台下載時回 `settings_error`（固定字句，不含路徑） |
 | `internal_error` | 未預期的例外（traceback 寫 stderr；訊息只有例外類別與簡短說明） |
 
 - 空行略過。不合法的行只回錯誤，不會讓引擎結束。

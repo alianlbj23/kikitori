@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from kikitori import storage
 from kikitori.asr.registry import MODELS
 from kikitori.capture import ArraySource
 from kikitori.config import Settings, SettingsStore
@@ -47,6 +48,7 @@ from kikitori.remote.manage import (
     PULL_UNSUPPORTED_DETAIL,
     SETTINGS_INVALID_DETAIL,
     SETTINGS_SAVE_DETAIL,
+    STORAGE_UNAVAILABLE_DETAIL,
     HostManageError,
 )
 from kikitori.remote.pairing import TrustStore
@@ -831,6 +833,20 @@ class PeerDownloadTest(EngineCase):
 
         self.engine._download_for_peer("medium", listener)
         self.assertTrue(done.wait(WAIT))
+
+    def test_a_missing_model_folder_is_refused_without_the_path(self) -> None:
+        # 外接硬碟沒插：不改下載到預設位置；回給那台的字句不含這台的路徑
+        self.services.models._downloaded["medium"] = False  # type: ignore[attr-defined]
+        missing = str(Path(tempfile.gettempdir()) / "kikitori-unplugged-drive")
+        with (
+            mock.patch.object(storage, "configured_dir", return_value=missing),
+            self.assertLogs("kikitori.engine.server", "WARNING") as logs,
+            self.assertRaises(HostManageError) as ctx,
+        ):
+            self.engine._download_for_peer("medium", lambda *report: None)
+        self.assertEqual(ctx.exception.code, "settings_error")
+        self.assertEqual(ctx.exception.detail, STORAGE_UNAVAILABLE_DETAIL)
+        self.assertTrue(any(missing in line for line in logs.output))
 
     def test_the_peer_gets_the_failure_code_but_not_the_message(self) -> None:
         # 例外原文可能含這台的路徑，只給通用字句；代碼不含個資，讓那台說得出下一步

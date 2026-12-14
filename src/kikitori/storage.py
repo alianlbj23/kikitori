@@ -137,3 +137,20 @@ def furigana_dir() -> Path:
 def gpu_runtime_dir() -> Path:
     """kikitori 下載的 GPU 加速元件（cuBLAS）。"""
     return data_root() / GPU_RUNTIME_SUBDIR
+
+def unavailable_reason() -> str | None:
+    """使用者選的位置現在用不了時的原因（英文，含路徑）；可以用時 None。
+
+    只看使用者選的資料夾本身：外接硬碟沒插、磁碟代號變了時它不存在。這時不改用預設位置，
+    免得在 C 槽重新下載好幾 GB；底下的 `kikitori` 還沒建立則沒關係（需要時建在選的地方）。
+    預設位置一律可用（第一次使用時本來就還沒有資料夾）。
+    """
+    chosen = configured_dir()
+    if not chosen:
+        return None
+    try:
+        if Path(chosen).is_dir():
+            return None
+    except OSError as exc:
+        return f"the model folder {chosen} cannot be read: {exc}"
+    return f"the model folder {chosen} is not available (is the drive connected?)"

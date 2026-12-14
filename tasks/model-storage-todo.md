@@ -4,15 +4,15 @@
 
 ## 階段 1：根目錄（引擎）
 
-- [ ] 任務 1：`kikitori.storage` 與設定欄位 `storage.data_dir`
+- [x] 任務 1：`kikitori.storage` 與設定欄位 `storage.data_dir`
   - 驗收：空字串＝現在的預設位置；自訂時根目錄是 `<dir>/kikitori`；相對路徑、控制字元、超過 1024 字元被拒。
   - 驗證：`uv run python -m unittest tests.test_storage tests.test_config_settings`
   - 檔案：`src/kikitori/storage.py`（新）、`src/kikitori/config/settings.py`、`tests/test_storage.py`（新）
-- [ ] 任務 2：四種下載改用 `storage.data_root()`
+- [x] 任務 2：四種下載改用 `storage.data_root()`
   - 驗收：辨識模型、說話者、振假名、GPU 元件在自訂根目錄下讀寫；沒設定時路徑與現在完全相同。
   - 驗證：相關測試＋全套 Python 測試
   - 檔案：`asr/cache.py`、`speakers/model.py`、`furigana/dictionary.py`、`hardware/gpu_runtime.py`、測試
-- [ ] 任務 3：根目錄不見時回報 `storage_unavailable`，不改用預設位置
+- [x] 任務 3：根目錄不見時回報 `storage_unavailable`，不改用預設位置
   - 驗收：開始與下載回錯誤碼；`status` 帶出狀態；資料夾回來後恢復。
   - 驗證：引擎測試
   - 檔案：`storage.py`、`engine/server.py`、`hardware/messages.py`、測試

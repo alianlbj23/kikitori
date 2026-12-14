@@ -86,6 +86,7 @@ from kikitori.remote.identity import IdentityError, load_or_create_identity
 from kikitori.remote.manage import (
     DOWNLOAD_FAILED_DETAIL,
     DOWNLOAD_START_DETAIL,
+    STORAGE_UNAVAILABLE_DETAIL,
     DownloadState,
     HostManageError,
     ProgressFn,
@@ -254,6 +255,13 @@ class _Download:
         self.model = model
         self.cancel = threading.Event()
         self.thread: threading.Thread | None = None
+
+
+def _require_storage() -> None:
+    """模型存放位置不見時丟 `storage_unavailable`（訊息含路徑，給 UI 與 log）。"""
+    reason = storage.unavailable_reason()
+    if reason is not None:
+        raise p.ProtocolError(p.STORAGE_UNAVAILABLE, reason)
 
 
 class EngineServer:
@@ -785,6 +793,7 @@ class EngineServer:
             raise p.ProtocolError(
                 p.INVALID_PARAMS, f"model must be a non-empty string, got {model!r}"
             )
+        _require_storage()
         if model == GPU_RUNTIME_ID:
             return self._download_gpu_runtime(params)
         if "accept_license" in params:
@@ -828,6 +837,10 @@ class EngineServer:
         known = {m.id: m for m in self._services.models.asr_models()}
         if model not in known:
             raise HostManageError("unknown_model", f"unknown ASR model {model!r}")
+        reason = storage.unavailable_reason()
+        if reason is not None:
+            logger.warning("cannot download %s for another computer: %s", model, reason)
+            raise HostManageError("settings_error", STORAGE_UNAVAILABLE_DETAIL)
         catalog = self._services.models
 
         def download(progress: ProgressCallback, cancel: threading.Event) -> None:
@@ -1363,6 +1376,9 @@ class EngineServer:
                 )
         else:
             device_id = settings.mode_settings(mode).device_id
+        # 遠端運算時模型在運算主機上，這台的存放位置用不到
+        if settings.compute.mode != "remote":
+            _require_storage()
 
         with self._session_lock:
             if self._session is not None:

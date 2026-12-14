@@ -42,6 +42,9 @@ TRANSLATION_SERVER_UNREACHABLE = "translation_server_unreachable"
 TRANSLATION_SERVER_AUTH_FAILED = "translation_server_auth_failed"
 """`models.pull_translation`：翻譯伺服器回 401／403（金鑰錯誤或缺少），無法確認是不是
 Ollama；請使用者檢查 `translation.api_key_env` 指向的環境變數。"""
+STORAGE_UNAVAILABLE = "storage_unavailable"
+"""`session.start`（在這台電腦處理時）與 `models.download`：使用者選的模型存放位置不見了
+（外接硬碟沒插、磁碟代號變了）；不改用預設位置（docs/specs/model-storage-location.md）。"""
 INTERNAL_ERROR = "internal_error"
 
 
