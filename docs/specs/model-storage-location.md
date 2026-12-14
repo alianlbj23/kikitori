@@ -88,8 +88,11 @@
 | `storage.cancel` | — | 取消進行中的搬移 |
 | `storage.reset` | — | 改回預設位置（照「只改位置」或「搬過去」，參數同 `storage.move`） |
 
+另有 `storage.delete_old`（刪掉舊位置的檔案，介面的「刪除舊位置的檔案」）；完整的參數與結果見
+[pipeline-engine.md](pipeline-engine.md)「方法」。實作在 `engine/storage_service.py`。
+
 錯誤碼：`storage_busy`、`storage_invalid_dir`、`storage_no_space`、`storage_unavailable`、`storage_failed`
-（加進 `hardware/messages.py` 的 CATALOG 與 13 語系）。
+（協定錯誤碼；介面的說明放在 app 的 `error.code.*`，13 語系，任務 8）。
 
 ### 四、介面（設定 › 儲存位置，新區塊）
 
