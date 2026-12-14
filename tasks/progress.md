@@ -409,3 +409,28 @@
 **下一步**
 - Windows 端更新到 v0.10.0（app 內更新或下載安裝檔）。
 - 從 Windows 實機看翻譯模型介紹，並在運算主機的選單選用 HY-MT1.5 7B 跑一場字幕。
+
+## 2026-12-15 00:50 — 翻譯 API 金鑰（系統鑰匙圈、主機選單）完成，準備發布 v0.11.0
+
+**完成**
+- 金鑰掃描（gitleaks：pre-commit／pre-push hook、Claude Code hook、CI `secrets` job）已在 PR #33 合併（`9ef852b`）。
+- `feat/translation-api-key`：規格 `docs/specs/translation-api-key.md`；Python `config/secrets.py`（app 金鑰在記憶體、主機 `secrets.json` 0600、存起來的金鑰只送 https）；引擎 `secrets.set_translation_key`／`secrets.translation_key_status`；Rust `secrets.rs`（keyring 4.2.0，系統鑰匙圈，啟動引擎時以環境變數交出）與 `translation_key_*` 指令；DeepSeek 預設組關閉思考（`reasoning_effort="none"`）。
+- 設定頁「翻譯服務」選單（本機 Ollama／DeepSeek／其他）與 API 金鑰欄（`app/src/lib/translation-service.ts`、`main.ts`、13 語系）。
+- 主機選單新增「6) 設定翻譯服務」（`remote/host.py`；之後的編號往後移：監聽位址 7、重建身分 8、返回 9）。
+- README（13 語系）與規格更新；版號 0.11.0、`docs/release-notes/v0.11.0.md`。
+
+**指令與結果**
+- `uv run python -m unittest discover -s tests` → 2658 通過（18 略過）
+- `uv run ruff check` → 通過（`ruff format --check` 只列出本分支沒動的 `tests/test_remote_capacity.py`）
+- app：`npm run typecheck`、`npm test`（2036 通過）、`npm run build` → 通過
+- Rust：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（146 通過、1 略過）→ 通過；略過的 `real_keychain_round_trip` 先前以 `--ignored` 在 Windows 認證管理員跑過
+- 實機（`tauri dev`、正式引擎假模式、暫存設定資料夾、WebView2 CDP）：切換服務會寫入 `base_url`；空白與不合格金鑰顯示錯誤；儲存後只顯示結尾 4 碼、引擎有收到；刪除確認可按 Esc 取消；http 網址顯示不送金鑰；log 與設定檔都沒有金鑰內容；測試金鑰已從認證管理員刪除
+
+**未完成 / 卡住**
+- 還沒用真的 DeepSeek 金鑰測（要使用者自己設定）。
+- GX10 的 `GODEBUG=http2client=0` 要 sudo 密碼，等使用者執行。
+
+**下一步**
+- push、開 PR、CI 通過後合併，確認 Release v0.11.0 與 `latest.json`，更新 GX10 並重開 kikitori server。
+- 使用者新需求：模型與 Ollama 可以不放 C 槽（預設 C 槽、可選位置）→ 先寫規格。
+- 之後再測 DeepSeek（API 與本機 MoE／蒸餾版比較，`exp/moe-deepseek-translation`）。
