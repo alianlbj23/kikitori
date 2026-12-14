@@ -323,10 +323,16 @@ def normalize_model_name(name: str) -> str:
 
 
 def preset_for_model(model: str) -> ModelPreset:
-    """回傳模型的預設組；不認得的模型用通用格式（不送思考控制欄位）。"""
+    """回傳模型的預設組；不認得的模型用通用格式。
+
+    DeepSeek 的模型（API 的 `deepseek-flash` 等、Ollama 的 DeepSeek-R1 蒸餾版）另外關掉思考，
+    其他不認得的模型不送思考控制欄位（伺服器不一定認得）。
+    """
     preset = PRESETS.get(model) or PRESETS.get(normalize_model_name(model))
     if preset is not None:
         return preset
+    if model.strip().lower().startswith("deepseek"):
+        return _deepseek(model)
     return ModelPreset(
         model=model,
         label=model,
@@ -335,6 +341,30 @@ def preset_for_model(model: str) -> ModelPreset:
         top_p=None,
         presence_penalty=None,
         reasoning_effort=None,
+        languages=ALL_LANGUAGE_CODES,
+        outputs_simplified=False,
+        supports_context=True,
+        approx_vram_gb=0.0,
+        license="unknown",
+        license_url="",
+        commercial_use=False,
+    )
+
+
+def _deepseek(model: str) -> ModelPreset:
+    # DeepSeek API 文件（api-docs.deepseek.com，2026-12-15 查閱）：模型預設先思考，
+    # `reasoning_effort: "none"` 關閉；每句字幕都思考會慢上好幾倍、多付思考的 token。Ollama
+    # 上的 DeepSeek-R1 蒸餾版同樣以 "none" 關掉。溫度 0 與 Qwen 預設組相同（字幕不因重翻而
+    # 跳動）；presence_penalty 文件標為已廢止、送了也沒作用，所以不送；top_p 在非思考模式
+    # 被固定為 1.0，也不送。不是 kikitori 能下載的模型，不放進 PRESETS（Ollama 下載清單）。
+    return ModelPreset(
+        model=model,
+        label=model,
+        prompt_style="generic",
+        temperature=0.0,
+        top_p=None,
+        presence_penalty=None,
+        reasoning_effort="none",
         languages=ALL_LANGUAGE_CODES,
         outputs_simplified=False,
         supports_context=True,

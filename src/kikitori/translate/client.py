@@ -23,7 +23,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
-from kikitori.config import secrets
 from kikitori.https import create_https_context
 from kikitori.translate.errors import (
     TranslationConnectionError,
@@ -696,6 +695,9 @@ class OpenAICompatibleTranslator:
     def _api_key(self) -> str | None:
         # 每次請求才讀，讓使用者換了金鑰（app、主機選單或環境變數）不必重建翻譯器；
         # 金鑰不存進屬性。https 時先用存起來的金鑰（config.secrets.resolve_api_key）。
+        # 用到才 import：kikitori.config 套件會 import kikitori.translate（循環）。
+        from kikitori.config import secrets
+
         try:
             return secrets.resolve_api_key(
                 os.environ, self.config.api_key_env, base_url=self.config.base_url
@@ -705,6 +707,8 @@ class OpenAICompatibleTranslator:
 
     def _redact(self, text: str) -> str:
         # 兩個來源都遮：錯誤訊息可能來自任一把金鑰被拒絕的請求。
+        from kikitori.config import secrets
+
         for key in (
             secrets.STORE.stored_key(),
             os.environ.get(self.config.api_key_env, "").strip(),
