@@ -40,11 +40,20 @@ class StorageCase(HostCase):
         hs.storage_menu(self.store, Script(*answers), self.out, **kwargs)
 
 
+class FormatBytesTest(unittest.TestCase):
+    def test_sizes_read_like_the_app(self) -> None:
+        # app/src/lib/format.ts formatBytes：1000 進位，100 以上不帶小數
+        self.assertEqual(hs.format_bytes(999), "999 B")
+        self.assertEqual(hs.format_bytes(3000), "3.0 KB")
+        self.assertEqual(hs.format_bytes(813_643_257), "814 MB")
+        self.assertEqual(hs.format_bytes(1_500_000_000), "1.5 GB")
+
+
 class ShowTest(StorageCase):
     def test_shows_the_place_its_size_and_returns_on_blank(self) -> None:
         self.menu("")
         self.assertTrue(self.said(str(self.chosen / "kikitori")))
-        self.assertTrue(self.said("2.9 KB"))
+        self.assertTrue(self.said("3.0 KB"))
         self.assertFalse(self.said("（預設）"))
 
     def test_marks_the_default_place(self) -> None:
@@ -85,7 +94,7 @@ class MoveTest(StorageCase):
         self.menu("1", str(target), "2", "")
         self.assertTrue(self.model.exists())
         self.assertEqual(self.saved_dir(), str(target))
-        self.assertTrue(self.said("舊位置還留著 2.9 KB"))
+        self.assertTrue(self.said("舊位置還留著 3.0 KB"))
         # 不確定就不刪
         self.lines.clear()
         self.menu("3", "n", "")

@@ -90,13 +90,13 @@ PROGRESS_STEP = 10
 
 
 def format_bytes(size: int) -> str:
-    """`2.9 KB`、`814 MB`：與 app 的 `formatBytes` 同樣的寫法（1024 進位）。"""
-    if size < 1024:
+    """`3.0 KB`、`814 MB`：與 app 的 `formatBytes` 同樣的寫法（1000 進位），兩邊說的大小才一樣。"""
+    if size < 1000:
         return f"{size} B"
     value = float(size)
     for unit in ("KB", "MB", "GB", "TB"):
-        value /= 1024
-        if value < 1024 or unit == "TB":
+        value /= 1000
+        if value < 1000 or unit == "TB":
             return f"{value:.1f} {unit}" if value < 100 else f"{value:.0f} {unit}"
     raise AssertionError("unreachable")
 
