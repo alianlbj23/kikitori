@@ -434,3 +434,26 @@
 - push、開 PR、CI 通過後合併，確認 Release v0.11.0 與 `latest.json`，更新 GX10 並重開 kikitori server。
 - 使用者新需求：模型與 Ollama 可以不放 C 槽（預設 C 槽、可選位置）→ 先寫規格。
 - 之後再測 DeepSeek（API 與本機 MoE／蒸餾版比較，`exp/moe-deepseek-translation`）。
+
+## 2026-12-15 03:30 — 下載位置（模型存放位置）完成：引擎、app 設定頁、主機選單、13 語系文件
+
+**完成**
+- 任務 8：設定頁「下載位置」（`app/index.html`、`app/src/main/main.ts`、`app/src/lib/storage.ts` 的 `storageControls`／`storageFailureReason`、CSS）、13 語系 77 條字串、開始／關閉／模型頁在搬移中的處理、Ollama 官方說明兩個 opener 網址（cfce40b、1a04763）
+- 任務 9：`src/kikitori/remote/host_storage.py`，主機選單「9) 變更模型存放位置」（返回改 0）、主機打開時收拾中斷的搬移、大小 1000 進位與 app 一致（a210482、ea781f7）
+- 任務 10：13 份 README「下載位置」與主機選單第 9 項，順手修正 README 監聽位址的舊編號（6→7）；NSIS 預設範本已有選安裝資料夾頁，不改打包設定（7ce1476）
+
+**指令與結果**
+- `uv run python -m unittest discover -s tests` → 2770 OK（18 skipped）；`uv run ruff check` → 通過
+- `npm run typecheck`／`npm test`（2066）／`npm run build`、`cargo fmt --check`／`cargo clippy --all-targets -- -D warnings`／`cargo test`（153）→ 全部通過
+- 檢查點 B（release 版 app＋真的引擎，scratchpad `ui-audit/storage_ckb.mjs`）→ 32/32；搬完開始一場字幕（`storage_session.mjs`）→ 通過
+- `kikitori host` 實跑（stdin）把 814 MB 模型搬到另一個資料夾 → 通過
+
+**未完成 / 卡住**
+- 任務 8 commit 時沒跑 Python 測試，`test_release` 的 opener 網址清單因此失敗了一個 commit，已在 1a04763 修正
+- 系統選資料夾對話框只能自動驗證「打開、取消」；在對話框裡實際選一個資料夾要實機手動確認
+- `ruff format --check` 指出 `tests/test_remote_capacity.py`（PR #26 帶進來）格式不符，與本功能無關，沒改
+- 分支 `feat/model-storage-location` 尚未 push
+
+**下一步**
+- 使用者同意後 push 並開 PR（PR 內文草稿：scratchpad `pr-storage.md`，含下一版 release notes 草稿）
+- 另開分支做「即時翻譯與完整翻譯用不同模型時提醒消耗較大」
