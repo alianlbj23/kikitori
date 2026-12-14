@@ -157,3 +157,157 @@ class DownloadFoldersFollowTheRootTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _write(path: Path, size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+
+
+class CheckTest(unittest.TestCase):
+    """`storage.check`：換位置前的檢查，只看不動（spec「二」第 2、7 點）。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.current = self.base / "old" / "kikitori"
+        _write(self.current / "models" / "a" / "model.bin", 3000)
+        _write(self.current / "speakers" / "s.onnx", 200)
+        _write(self.current / "furigana" / "dict.bin", 50)
+        # 不屬於 kikitori 的東西不算進要搬的大小
+        _write(self.current / "notes.txt", 7)
+        self.target = self.base / "new"
+        self.target.mkdir()
+
+    def check(self, target: Path | str, **kwargs: object) -> storage.StorageCheck:
+        options: dict[str, object] = {"current": self.current, "app_dir": None}
+        options.update(kwargs)
+        return storage.check(str(target), **options)  # type: ignore[arg-type]
+
+    def test_a_good_folder_has_no_problems(self) -> None:
+        result = self.check(self.target)
+        self.assertEqual(result.problems, ())
+        self.assertEqual(result.root, str(self.target / "kikitori"))
+        self.assertEqual(result.needed_bytes, 3250)
+        self.assertTrue(result.same_volume)
+        self.assertFalse(result.existing)
+        self.assertIsNotNone(result.free_bytes)
+
+    def test_checking_leaves_no_files_behind(self) -> None:
+        self.check(self.target)
+        self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_a_folder_that_does_not_exist_yet_is_fine(self) -> None:
+        # 新位置由搬移建立；這裡檢查最近的上層能不能寫
+        result = self.check(self.target / "deeper" / "still")
+        self.assertEqual(result.problems, ())
+        self.assertFalse((self.target / "deeper").exists())
+
+    def test_choosing_the_current_place_again(self) -> None:
+        result = self.check(self.current.parent)
+        self.assertEqual(result.problems, ("same_as_current",))
+
+    def test_folders_inside_each_other_are_refused(self) -> None:
+        # 新位置在目前的根目錄裡面
+        self.assertIn("nested", self.check(self.current / "models").problems)
+        self.assertIn("nested", self.check(self.current / "x").problems)
+        # 目前的根目錄在新位置裡面
+        holder = storage.check(
+            str(self.base), current=self.base / "kikitori" / "sub", app_dir=None
+        )
+        self.assertIn("nested", holder.problems)
+
+    def test_the_app_install_folder_is_refused(self) -> None:
+        # 移除或更新 kikitori 時安裝資料夾會被清掉，模型跟著不見
+        app = self.base / "Programs" / "kikitori"
+        app.mkdir(parents=True)
+        self.assertIn("inside_app", self.check(app, app_dir=app).problems)
+        self.assertIn("inside_app", self.check(app / "data", app_dir=app).problems)
+        self.assertEqual(self.check(self.target, app_dir=app).problems, ())
+
+    def test_a_file_in_the_way(self) -> None:
+        _write(self.base / "file.txt", 1)
+        self.assertEqual(self.check(self.base / "file.txt").problems, ("not_a_folder",))
+        _write(self.target / "kikitori", 1)
+        self.assertEqual(self.check(self.target).problems, ("not_a_folder",))
+
+    def test_a_folder_that_cannot_be_written(self) -> None:
+        with mock.patch.object(
+            storage.tempfile, "mkstemp", side_effect=PermissionError("denied")
+        ):
+            result = self.check(self.target)
+        self.assertEqual(result.problems, ("not_writable",))
+
+    def test_another_drive_needs_room_for_everything_plus_a_margin(self) -> None:
+        other_drive = {
+            "volume_of": lambda path: 2 if self.target in (path, *path.parents) else 1
+        }
+        enough = storage.MOVE_MARGIN_BYTES + 3250
+        roomy = self.check(self.target, free_space=lambda path: enough, **other_drive)
+        self.assertEqual(roomy.problems, ())
+        self.assertFalse(roomy.same_volume)
+        self.assertEqual(roomy.free_bytes, enough)
+        tight = self.check(
+            self.target, free_space=lambda path: enough - 1, **other_drive
+        )
+        self.assertEqual(tight.problems, ("no_space",))
+
+    def test_the_same_drive_needs_no_room(self) -> None:
+        # 同一顆磁碟只改名，不佔空間
+        result = self.check(self.target, free_space=lambda path: 0)
+        self.assertEqual(result.problems, ())
+
+    def test_nothing_to_move_needs_no_room(self) -> None:
+        empty = self.base / "empty" / "kikitori"
+        result = storage.check(
+            str(self.target),
+            current=empty,
+            app_dir=None,
+            volume_of=lambda path: 2 if self.target in (path, *path.parents) else 1,
+            free_space=lambda path: 0,
+        )
+        self.assertEqual(result.needed_bytes, 0)
+        self.assertEqual(result.problems, ())
+
+    def test_a_folder_already_holding_models_is_used_as_it_is(self) -> None:
+        # 重灌後選回原本的資料夾：不覆蓋，直接改用，不需要空間
+        _write(self.target / "kikitori" / "models" / "b" / "model.bin", 10)
+        result = self.check(
+            self.target,
+            volume_of=lambda path: 2 if self.target in (path, *path.parents) else 1,
+            free_space=lambda path: 0,
+        )
+        self.assertTrue(result.existing)
+        self.assertEqual(result.problems, ())
+
+    def test_blank_checks_the_default_place(self) -> None:
+        with mock.patch.object(
+            storage, "default_root", return_value=self.target / "kikitori"
+        ):
+            result = self.check("")
+        self.assertEqual(result.root, str(self.target / "kikitori"))
+        self.assertEqual(result.problems, ())
+
+    def test_relative_folders_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            self.check("models")
+
+
+class UsedBytesTest(unittest.TestCase):
+    def test_counts_each_part_and_ignores_other_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "kikitori"
+            _write(root / "models" / "a" / "m.bin", 10)
+            _write(root / "models" / "b.bin", 5)
+            _write(root / "gpu-runtime" / "x.dll", 2)
+            _write(root / "other" / "y", 100)
+            self.assertEqual(
+                storage.used_bytes(root),
+                {"models": 15, "speakers": 0, "furigana": 0, "gpu-runtime": 2},
+            )
+
+    def test_a_missing_root_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            used = storage.used_bytes(Path(tmp) / "nothing")
+        self.assertEqual(sum(used.values()), 0)

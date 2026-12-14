@@ -8,11 +8,18 @@ kikitori 只在自己的子資料夾裡建立、搬移、刪除，不碰 X 裡�
 設定檔的位置另外由 `config/paths.py` 決定（`KIKITORI_CONFIG_DIR`），與這裡無關。
 """
 
+import logging
 import os
 import platform
+import shutil
+import sys
+import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+
+logger = logging.getLogger(__name__)
 
 APP_NAME = "kikitori"
 MODELS_SUBDIR = "models"
@@ -138,6 +145,7 @@ def gpu_runtime_dir() -> Path:
     """kikitori 下載的 GPU 加速元件（cuBLAS）。"""
     return data_root() / GPU_RUNTIME_SUBDIR
 
+
 def unavailable_reason() -> str | None:
     """使用者選的位置現在用不了時的原因（英文，含路徑）；可以用時 None。
 
@@ -154,3 +162,193 @@ def unavailable_reason() -> str | None:
     except OSError as exc:
         return f"the model folder {chosen} cannot be read: {exc}"
     return f"the model folder {chosen} is not available (is the drive connected?)"
+
+
+# ---------------------------------------------------------------------------
+# 換位置前的檢查（spec「二」第 2、7 點）
+
+MOVE_MARGIN_BYTES = 1024**3
+"""跨磁碟搬移時，新位置除了要搬的大小還要留的空間：搬完馬上能下載與預先量化。"""
+
+PROBLEM_SAME = "same_as_current"
+PROBLEM_NESTED = "nested"
+PROBLEM_INSIDE_APP = "inside_app"
+PROBLEM_NOT_A_FOLDER = "not_a_folder"
+PROBLEM_NOT_WRITABLE = "not_writable"
+PROBLEM_NO_SPACE = "no_space"
+PROBLEMS: tuple[str, ...] = (
+    PROBLEM_SAME,
+    PROBLEM_NESTED,
+    PROBLEM_INSIDE_APP,
+    PROBLEM_NOT_A_FOLDER,
+    PROBLEM_NOT_WRITABLE,
+    PROBLEM_NO_SPACE,
+)
+"""`StorageCheck.problems` 可能出現的代碼（介面依代碼顯示說明）。"""
+
+
+@dataclass(frozen=True)
+class StorageCheck:
+    """換到某個位置之前的檢查結果（只看，不動檔案）。
+
+    Attributes:
+        root: 新的根目錄（`<選的資料夾>/kikitori`，空字串時是預設位置）。
+        problems: `PROBLEMS` 裡的代碼；空的才能換。`no_space` 只擋「搬過去」，不擋「只改位置」。
+        free_bytes: 新位置那顆磁碟的剩餘空間；讀不到時 None。
+        needed_bytes: 目前根目錄裡 kikitori 四個子資料夾的總大小（搬過去要搬的量）。
+        same_volume: 與目前的根目錄在同一顆磁碟（搬過去只要改名，不佔空間）。
+        existing: 新位置已經有 kikitori 的資料夾（重灌後選回原本的資料夾）：直接改用，不覆蓋。
+    """
+
+    root: str
+    problems: tuple[str, ...]
+    free_bytes: int | None
+    needed_bytes: int
+    same_volume: bool
+    existing: bool
+
+
+def folder_bytes(folder: Path) -> int:
+    """資料夾裡所有檔案的大小（不跟著連結走；讀不到的項目記 warning 後略過）。"""
+
+    def report(exc: OSError) -> None:
+        logger.warning("cannot read %s while measuring it: %s", exc.filename, exc)
+
+    if not folder.is_dir():
+        return 0
+    total = 0
+    for parent, _dirs, files in os.walk(folder, onerror=report):
+        for name in files:
+            path = os.path.join(parent, name)
+            try:
+                total += os.lstat(path).st_size
+            except OSError as exc:
+                # 量的時候被刪掉（下載的暫存檔）不算錯
+                logger.debug("skipping %s while measuring: %s", path, exc)
+    return total
+
+
+def used_bytes(root: Path) -> dict[str, int]:
+    """根目錄底下 kikitori 每個子資料夾佔的空間（不存在的算 0；其他檔案不算）。"""
+    return {part: folder_bytes(root / part) for part in PARTS}
+
+
+def app_install_dir() -> Path | None:
+    """打包後的 kikitori 安裝資料夾（引擎在 `<安裝資料夾>/<engine>/` 裡）；開發時 None。"""
+    if not getattr(sys, "frozen", False):
+        return None
+    return Path(sys.executable).resolve().parent.parent
+
+
+def _volume_id(path: Path) -> int:
+    return os.stat(path).st_dev
+
+
+def _free_bytes(path: Path) -> int:
+    return shutil.disk_usage(path).free
+
+
+def _key(path: Path) -> str:
+    """比較路徑用：絕對、去掉 `..`、Windows 不分大小寫。"""
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _contains(outer: Path, inner: Path) -> bool:
+    outer_key, inner_key = _key(outer), _key(inner)
+    if outer_key == inner_key:
+        return True
+    return inner_key.startswith(outer_key.rstrip(os.sep) + os.sep)
+
+
+def _nearest_existing(path: Path) -> Path | None:
+    """`path` 本身或最近一個存在的上層；途中遇到檔案時 None（資料夾建不起來）。"""
+    for candidate in (path, *path.parents):
+        if candidate.exists():
+            return candidate if candidate.is_dir() else None
+    return None
+
+
+def _can_write(folder: Path) -> bool:
+    r"""在 `folder` 寫一個暫存檔再刪掉（唯讀磁碟、沒有權限的 C:\ 都在這裡擋下）。"""
+    try:
+        handle, name = tempfile.mkstemp(prefix=".kikitori-check-", dir=folder)
+    except OSError as exc:
+        logger.info("cannot write in %s: %s", folder, exc)
+        return False
+    os.close(handle)
+    try:
+        os.unlink(name)
+    except OSError as exc:
+        logger.warning("cannot remove the test file %s: %s", name, exc)
+    return True
+
+
+def check(
+    data_dir: str,
+    *,
+    current: Path | None = None,
+    app_dir: Path | None = None,
+    volume_of: Callable[[Path], int] = _volume_id,
+    free_space: Callable[[Path], int] = _free_bytes,
+) -> StorageCheck:
+    """檢查能不能把根目錄換到 `data_dir`（空字串＝預設位置）。只讀，除了寫一個測試檔再刪掉。
+
+    會碰磁碟（網路磁碟可能很慢）：呼叫端在背景執行緒上呼叫並設逾時。
+
+    Args:
+        data_dir: 使用者選的資料夾。
+        current: 目前的根目錄；None 時用 `data_root()`。
+        app_dir: kikitori 的安裝資料夾；None 時用 `app_install_dir()`（開發時沒有）。
+        volume_of: 回傳某個存在的路徑所在磁碟的代號（測試注入「不同磁碟」）。
+        free_space: 回傳某個存在的路徑所在磁碟的剩餘空間。
+
+    Raises:
+        ValueError: 不是絕對路徑。
+    """
+    root = root_for(data_dir)
+    current_root = current if current is not None else data_root()
+    installed = app_dir if app_dir is not None else app_install_dir()
+    needed = sum(used_bytes(current_root).values())
+
+    def result(
+        problems: list[str],
+        free: int | None = None,
+        same_volume: bool = False,
+        existing: bool = False,
+    ) -> StorageCheck:
+        return StorageCheck(
+            str(root), tuple(problems), free, needed, same_volume, existing
+        )
+
+    if _key(root) == _key(current_root):
+        return result([PROBLEM_SAME])
+    problems: list[str] = []
+    if _contains(current_root, root) or _contains(root, current_root):
+        problems.append(PROBLEM_NESTED)
+    if installed is not None and _contains(installed, root):
+        problems.append(PROBLEM_INSIDE_APP)
+
+    anchor = _nearest_existing(root)
+    if anchor is None:
+        return result([*problems, PROBLEM_NOT_A_FOLDER])
+    existing = anchor == root and any((root / part).is_dir() for part in PARTS)
+    if not _can_write(anchor):
+        return result([*problems, PROBLEM_NOT_WRITABLE], existing=existing)
+
+    try:
+        free: int | None = free_space(anchor)
+    except OSError as exc:
+        logger.warning("cannot read the free space of %s: %s", anchor, exc)
+        free = None
+    current_anchor = _nearest_existing(current_root)
+    try:
+        same_volume = current_anchor is not None and volume_of(anchor) == volume_of(
+            current_anchor
+        )
+    except OSError as exc:
+        logger.warning("cannot tell which drive %s is on: %s", anchor, exc)
+        same_volume = False
+    moves_bytes = needed > 0 and not same_volume and not existing
+    if moves_bytes and (free is None or free < needed + MOVE_MARGIN_BYTES):
+        problems.append(PROBLEM_NO_SPACE)
+    return result(problems, free, same_volume, existing)
