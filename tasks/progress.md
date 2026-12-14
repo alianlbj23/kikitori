@@ -359,3 +359,30 @@
 - 從 Windows 在 GX10 下載 HY-MT1.5 7B 確認。
 - 實機看三處翻譯模型介紹的排版。
 - 檢查 Sakura 在 Ollama 下載是否正常，不行就改預設組名稱。
+
+## 2026-12-14 18:35 — 準備發布 v0.10.0，GX10 實測下載 HY-MT1.5 7B
+
+**完成**
+- PR #29（HY-MT1.5 下載、下載卡住逾時、翻譯模型介紹）合併為 `ec5461f`；PR #30（上一筆進度紀錄）合併為 `b4b42ca`。
+- GX10 更新到 `ec5461f`，kikitori server 重開，`100.112.132.126:47100` 提供運算中。
+- 發布分支 `release/v0.10.0`（本機，尚未 push）：`scripts/sync_version.py bump minor` → 0.10.0（pyproject、uv.lock、app 套件檔、Cargo、tauri.conf.json）；13 份 README 版本連結；英文發布說明 `docs/release-notes/v0.10.0.md`。commit `cd9d8a5`。
+- 理由：有新功能（翻譯模型介紹）加兩個修正，升 minor。
+
+**指令與結果**
+- PR #29、#30 CI → 各 20 項通過、6 項發布專用工作跳過
+- `uv run python -m unittest tests.test_release` → 74 通過
+- `uv run python -m unittest discover -s tests` → 2609 通過（略過 17）
+- `uv run ruff check` → 通過
+- `npm run typecheck`、`npm test`（2024 通過）、`npm run build` → 通過
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（140 通過）→ 通過
+- GX10 用新版程式下載 HY-MT1.5 7B（`DefaultTranslationModels().pull`，log 在 GX10 `/tmp/hymt7b.log`）→ 18:32 為 1.78/4.62 GB（38%），走走停停：Ollama 一直記錄 `part N stalled; retrying`，每段停頓都不到 5 分鐘且之後有增加，所以沒觸發新的逾時（符合設計）
+- GX10 上 curl 16 條並行 range 抓同一個 HF 檔案 → 全部 206、合計約 68 MB/s，CDN 沒有擋並行下載；卡住比較像 Ollama 的下載程式
+
+**未完成 / 卡住**
+- 7B 還沒下載完；完成後要測一句翻譯並確認暫用的 hf.co 名稱已刪。
+- v0.10.0 還沒 push、沒發布；發布後要更新 GX10 到 v0.10.0 並重開 server。
+- Ollama 從 hf.co 下載在 GX10 上很慢（實際只用到一小部分頻寬），原因未查明。
+- 介面上翻譯模型介紹的排版還沒實機看過；Sakura 的 HF repo 改名（307）未驗證。
+
+**下一步**
+- 7B 下載完 → 測翻譯 → push `release/v0.10.0`、開 PR、CI 通過後合併 → 確認 Release 與 `latest.json` → 更新 GX10。
