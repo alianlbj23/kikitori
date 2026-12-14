@@ -161,7 +161,7 @@ export const th: Messages = {
   "engine.translation_license_region_restricted":
     "สัญญาอนุญาตของ {model} ({license}) ไม่ครอบคลุมการใช้งานใน {regions}",
   "engine.translation_models_differ":
-    "การแปลสดและการแปลฉบับสมบูรณ์ใช้โมเดลต่างกัน: Ollama ในเครื่องใช้เวลา 1.5–18 วินาทีทุกครั้งที่สลับโมเดล",
+    "การแปลสด ({fast_model}) และการแปลฉบับสมบูรณ์ ({final_model}) ใช้โมเดลต่างกัน จึงใช้ทรัพยากรมากขึ้น: Ollama ต้องโหลดทั้งสองโมเดลไว้ หรือใช้เวลา 1.5–18 วินาทีทุกครั้งที่สลับ",
   "engine.vram_overflow":
     "การรู้จำเสียงพูดและการแปลต้องใช้ VRAM ประมาณ {need_mb} MiB มากกว่า {available_mb} MiB ที่มีอยู่บน {gpu_name} อาจทำงานช้าหรือโหลดไม่สำเร็จ",
   "engine.asr_ram_over_half": "โมเดลรู้จำเสียงพูดบน CPU ใช้ RAM มากกว่าครึ่งหนึ่ง",

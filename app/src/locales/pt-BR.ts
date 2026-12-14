@@ -167,7 +167,7 @@ export const ptBR: Messages = {
   "engine.translation_license_region_restricted":
     "A licença de {model} ({license}) não é válida nestas regiões: {regions}",
   "engine.translation_models_differ":
-    "As traduções ao vivo e final usam modelos diferentes: o Ollama local leva de 1,5 a 18 s cada vez que troca de modelo",
+    "As traduções ao vivo ({fast_model}) e final ({final_model}) usam modelos diferentes, o que consome mais: o Ollama mantém os dois na memória ou leva de 1,5 a 18 s a cada troca",
   "engine.vram_overflow":
     "O reconhecimento de fala e a tradução precisam de cerca de {need_mb} MiB de VRAM, mais que os {available_mb} MiB disponíveis em {gpu_name}; podem ficar lentos ou não carregar",
   "engine.asr_ram_over_half": "Os modelos de reconhecimento de fala na CPU usam mais da metade da RAM",

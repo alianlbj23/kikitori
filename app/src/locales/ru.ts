@@ -165,7 +165,7 @@ export const ru: Messages = {
   "engine.translation_license_region_restricted":
     "Лицензия {model} ({license}) не действует в следующих регионах: {regions}",
   "engine.translation_models_differ":
-    "Мгновенный и итоговый перевод используют разные модели: локальной Ollama на каждую смену модели нужно 1,5–18 с",
+    "Мгновенный ({fast_model}) и итоговый ({final_model}) перевод используют разные модели, и это дороже: Ollama держит в памяти обе модели или тратит 1,5–18 с на каждую смену",
   "engine.vram_overflow":
     "Распознаванию речи и переводу нужно около {need_mb} MiB VRAM — больше, чем доступно на {gpu_name} ({available_mb} MiB); возможны замедление или сбой загрузки",
   "engine.asr_ram_over_half": "Модели распознавания речи на CPU занимают больше половины ОЗУ",

@@ -147,7 +147,7 @@ export const ko: Messages = {
   "engine.translation_license_non_commercial": "{model} 모델의 라이선스({license})는 상업적 이용을 금지합니다",
   "engine.translation_license_region_restricted": "{model} 모델의 라이선스({license})는 다음 지역에 적용되지 않습니다: {regions}",
   "engine.translation_models_differ":
-    "실시간 자막과 최종 번역에 서로 다른 번역 모델을 사용합니다. 로컬 Ollama는 모델을 전환할 때마다 1.5–18초가 걸립니다",
+    "실시간 번역({fast_model})과 최종 번역({final_model})에 서로 다른 모델을 사용해 부담이 커집니다. Ollama가 두 모델을 모두 불러오거나, 전환할 때마다 1.5–18초가 걸립니다",
   "engine.vram_overflow":
     "음성 인식과 번역에 약 {need_mb}MiB의 VRAM이 필요해 {gpu_name}에서 사용 가능한 {available_mb}MiB를 초과합니다. 느려지거나 불러오지 못할 수 있습니다",
   "engine.asr_ram_over_half": "CPU에서 실행하는 음성 인식 모델이 메모리의 절반 이상을 사용합니다",

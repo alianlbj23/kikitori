@@ -14,6 +14,7 @@ from kikitori.hardware.recommend import (
     DESKTOP_VRAM_RESERVE_MB,
     MIN_TRANSLATION_BUDGET_GB,
     SHARED_WORKER_EXTRA_MB,
+    ValidationResult,
     asr_ram_need_mb,
     asr_vram_need_mb,
     cpu_threads_per_model,
@@ -1016,6 +1017,52 @@ class ValidateCombinationTest(unittest.TestCase):
         qwen = validate_combination(combo(translation="qwen3.5:9b", **asr), info)
         self.assertNotIn("vram_overflow", codes(gemma.warnings))
         self.assertIn("vram_overflow", codes(qwen.warnings))
+
+    def test_two_translation_models_need_the_memory_of_both(self) -> None:
+        # 即時與完整翻譯用不同模型：本機 Ollama 要同時載入兩個，不然就得來回切換（1.5–18 秒）
+        info = make_info(gpus=(gpu(4096, "8.6"),), models=("qwen3.5:4b", "qwen3.5:9b"))
+        same = validate_combination(combo(translation="qwen3.5:9b"), info)
+        data = combo(translation="qwen3.5:9b")
+        data["translation_fast"] = "qwen3.5:4b"
+        both = validate_combination(data, info)
+
+        def need(result: ValidationResult) -> int:
+            found = [m for m in result.warnings if m.code == "vram_overflow"]
+            self.assertEqual(len(found), 1)
+            return int(found[0].params["need_mb"])
+
+        self.assertGreaterEqual(
+            need(both),
+            need(same) + int(PRESETS["qwen3.5:4b"].loaded_vram_gb * 1024) - 1,
+        )
+
+    def test_different_translation_models_name_both_and_say_it_costs_more(
+        self,
+    ) -> None:
+        info = make_info(gpus=(gpu(),), models=("qwen3.5:4b", "qwen3.5:9b"))
+        data = combo(translation="qwen3.5:9b")
+        data["translation_fast"] = "qwen3.5:4b"
+        result = validate_combination(data, info)
+        self.assertIn(
+            (
+                "translation_models_differ",
+                {"fast_model": "qwen3.5:4b", "final_model": "qwen3.5:9b"},
+            ),
+            pairs(result.warnings),
+        )
+
+    def test_a_cloud_service_has_no_model_pair_warning(self) -> None:
+        # 雲端服務的模型不在這台電腦上：沒有載入兩個模型的問題
+        info = make_info(
+            gpus=(gpu(),),
+            models=("deepseek-chat", "deepseek-reasoner"),
+            base_url="https://api.deepseek.com",
+            local=False,
+        )
+        data = combo(translation="deepseek-reasoner")
+        data["translation_fast"] = "deepseek-chat"
+        result = validate_combination(data, info)
+        self.assertNotIn("translation_models_differ", codes(result.warnings))
 
     def test_translation_checks(self) -> None:
         info = make_info(gpus=(gpu(),), models=("qwen3.5:9b",))

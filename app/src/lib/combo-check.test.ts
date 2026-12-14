@@ -17,6 +17,12 @@ describe("messageField", () => {
     expect(messageField(m("asr_mps_experimental", { path: "final_asr" }))).toBe("device");
   });
 
+  it("puts the different-translation-models warning under the final translation, where the second model is chosen", () => {
+    expect(messageField(m("translation_models_differ", { fast_model: "qwen3.5:4b", final_model: "qwen3.5:9b" }))).toBe(
+      "translation_final",
+    );
+  });
+
   it("puts model, precision and thread messages under their path's field", () => {
     expect(messageField(m("asr_model_slow_on_cpu", { path: "fast_asr", model: "medium" }))).toBe("fast_model");
     expect(messageField(m("asr_model_not_downloaded", { path: "asr.final_model", model: "x" }))).toBe("final_model");

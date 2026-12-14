@@ -399,8 +399,11 @@ CATALOG: Mapping[str, MessageSpec] = MappingProxyType(
             regions=str,
         ),
         "translation_models_differ": _spec(
-            "Live and final translation use different models: the local Ollama "
-            "takes 1.5-18 s each time it switches models"
+            "Live translation ({fast_model}) and final translation ({final_model}) use "
+            "different models, which costs more: Ollama keeps both in memory, or "
+            "takes 1.5-18 s each time it switches",
+            fast_model=str,
+            final_model=str,
         ),
         "vram_overflow": _spec(
             "Speech recognition and translation need about {need_mb} MiB of VRAM, "

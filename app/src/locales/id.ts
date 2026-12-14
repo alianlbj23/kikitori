@@ -161,7 +161,7 @@ export const id: Messages = {
   "engine.translation_license_non_commercial": "Lisensi {model} ({license}) melarang penggunaan komersial",
   "engine.translation_license_region_restricted": "Lisensi {model} ({license}) tidak berlaku di {regions}",
   "engine.translation_models_differ":
-    "Terjemahan langsung dan final memakai model yang berbeda: Ollama lokal butuh 1,5–18 detik setiap kali berganti model",
+    "Terjemahan langsung ({fast_model}) dan final ({final_model}) memakai model yang berbeda, sehingga lebih boros: Ollama memuat keduanya di memori, atau butuh 1,5–18 detik setiap kali berganti",
   "engine.vram_overflow":
     "Pengenalan ucapan dan terjemahan memerlukan sekitar {need_mb} MiB VRAM, lebih dari {available_mb} MiB yang tersedia di {gpu_name}; keduanya mungkin lambat atau gagal dimuat",
   "engine.asr_ram_over_half": "Model pengenalan ucapan di CPU memakai lebih dari separuh RAM",
