@@ -489,6 +489,14 @@ A = 這台 Windows（`experiments/remote_compute/menu.py`），B = alian_server�
 
 另外：客戶端的回呼與「是否已結束」共用一把鎖（結束狀態之後不會再有任何狀態或字幕）；A 端自己出錯（例如擷取失敗）時先送 `session.stop` 再關，B 才不會當成斷線而保留 session 與 GPU 45 秒。
 
+### 同一條 TLS 連線的讀與寫（2026-12-15）
+
+上面第 2 點只避開了 session ticket 這一種情形。websockets 的同步 API 本來就是背景執行緒讀、呼叫端執行緒寫，同一個 OpenSSL SSL 物件一直會被兩條執行緒同時使用。Windows CI 上配對埠關閉時，讀取執行緒在 `SSL_read`、連線執行緒在 `SSL_write` 送關閉訊框，整個測試程序 access violation。CPython 與 OpenSSL 都不支援這樣用（CPython bpo-32533、gh-151508）。
+
+修法：`remote/sockets.py` 的 `SerializedTLSSocket`。TLS socket 改成非阻塞，每次 OpenSSL 呼叫都在同一把鎖裡、立刻返回；要等資料或送出緩衝區時在鎖外 `select`，讀與寫在時間上仍可重疊，只是不會同時在 OpenSSL 裡。`SafeServerConnection`／`SafeClientConnection` 在讀取執行緒啟動前換上它，主埠與配對埠、兩台電腦都涵蓋；讀對方憑證改用 `peer_certificate()`。`num_tickets = 0` 保留（不續用 session，沒有副作用）。
+
+量測（本機 loopback）：大量傳輸約 760 MB/s（原本約 700 MB/s）；64 位元組來回約 105 µs（原本約 70 µs），與網路延遲和字幕延遲相比可忽略。測試：`tests/test_remote_sockets.py` 用探針記錄 `SSLSocket.read`／`send` 是否被兩條執行緒同時進入，兩邊同時送訊息時，修正前每次都抓到重疊。
+
 ### 設計審查
 
 2026-11-20 由 Fable 5.2 審查（唯讀），17 項發現已全部套用到上面各節：

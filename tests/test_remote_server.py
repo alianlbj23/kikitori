@@ -33,7 +33,7 @@ from kikitori.remote.identity import Identity, load_or_create_identity
 from kikitori.remote.manage import HostManageError, ProgressFn
 from kikitori.remote.pairing import TrustStore
 from kikitori.remote.server import PATH, RemoteServer, is_allowed_source
-from kikitori.remote.sockets import SafeClientConnection
+from kikitori.remote.sockets import SafeClientConnection, SerializedTLSSocket
 
 WAIT = 20.0
 
@@ -345,8 +345,9 @@ class HandshakeTest(RemoteServerCase):
         with self.connect() as ws:
             self.hello(ws)
             sock = ws.socket
-            assert isinstance(sock, ssl.SSLSocket)
-            session = sock.session
+            # 連線的 TLS 一次只給一條執行緒用（remote.sockets.SerializedTLSSocket）
+            assert isinstance(sock, SerializedTLSSocket)
+            session = sock.tls.session
             assert session is not None
             self.assertFalse(session.has_ticket)
 

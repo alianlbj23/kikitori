@@ -75,7 +75,7 @@ from kikitori.remote.manage import (
 )
 from kikitori.remote.network import is_allowed_source
 from kikitori.remote.pairing import TrustStore
-from kikitori.remote.sockets import SafeServerConnection
+from kikitori.remote.sockets import SafeServerConnection, peer_certificate
 from kikitori.remote.source import PushSource, PushSourceOverflow
 from kikitori.translate.presets import PRESETS, normalize_model_name
 
@@ -586,10 +586,7 @@ class RemoteServer:
 
     def _peer_spki(self, connection: ServerConnection) -> bytes | None:
         """對方憑證的 SPKI；不在目前的信任清單上時為 None。"""
-        sock = connection.socket
-        if not isinstance(sock, ssl.SSLSocket):
-            return None
-        der = sock.getpeercert(binary_form=True)
+        der = peer_certificate(connection.socket)
         if not der:
             return None
         spki = spki_sha256_der(der)
