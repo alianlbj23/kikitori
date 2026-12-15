@@ -164,7 +164,7 @@ export const es: Messages = {
   "engine.translation_license_non_commercial": "La licencia de {model} ({license}) prohíbe el uso comercial",
   "engine.translation_license_region_restricted": "La licencia de {model} ({license}) no es válida en {regions}",
   "engine.translation_models_differ":
-    "La traducción en tiempo real y la definitiva usan modelos distintos: el Ollama local tarda entre 1,5 y 18 s cada vez que cambia de modelo",
+    "La traducción en tiempo real ({fast_model}) y la definitiva ({final_model}) usan modelos distintos, lo que consume más: Ollama mantiene ambos en memoria o tarda entre 1,5 y 18 s cada vez que cambia",
   "engine.vram_overflow":
     "El reconocimiento de voz y la traducción necesitan unos {need_mb} MiB de VRAM, más que los {available_mb} MiB disponibles en {gpu_name}; pueden ir lentos o no llegar a cargarse",
   "engine.asr_ram_over_half": "Los modelos de reconocimiento de voz en la CPU usan más de la mitad de la RAM",

@@ -49,6 +49,8 @@ export function messageField(m: EngineMessage): ComboField | null {
   const c = code(m);
   const field = param(m, "field");
   if (field === "translation_fast" || field === "translation_final") return field;
+  // The pair only differs once the final model is chosen, so the warning goes where the second choice is made.
+  if (c === "translation_models_differ") return "translation_final";
   if (c === "asr_device_invalid" || c === "asr_auto_uses_cpu" || c.startsWith("asr_cuda") || c.startsWith("asr_mps")) {
     return "device";
   }

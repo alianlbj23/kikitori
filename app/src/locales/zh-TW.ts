@@ -139,7 +139,7 @@ export const zhTW = {
   "engine.translation_model_language_unsupported": "{model} 不支援{source_language}譯成{target_language}",
   "engine.translation_license_non_commercial": "{model} 的授權（{license}）禁止商業用途",
   "engine.translation_license_region_restricted": "{model} 的授權（{license}）不適用於{regions}",
-  "engine.translation_models_differ": "即時字幕與完整翻譯用了不同的翻譯模型：本機 Ollama 每次切換模型要 1.5–18 秒",
+  "engine.translation_models_differ": "即時翻譯（{fast_model}）與完整翻譯（{final_model}）用了不同的模型，消耗會比較大：Ollama 要同時載入兩個模型，不然每次切換要 1.5–18 秒",
   "engine.vram_overflow":
     "語音辨識和翻譯約需 {need_mb} MiB 顯示記憶體，超過 {gpu_name} 可用的 {available_mb} MiB；可能變慢或無法載入",
   "engine.asr_ram_over_half": "在 CPU 執行的語音辨識模型用掉超過一半的記憶體",

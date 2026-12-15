@@ -145,7 +145,7 @@ export const ja: Messages = {
   "engine.translation_license_non_commercial": "{model} のライセンス（{license}）は商用利用を禁止しています",
   "engine.translation_license_region_restricted": "{model} のライセンス（{license}）は{regions}では適用されません",
   "engine.translation_models_differ":
-    "リアルタイム字幕と確定訳で別々の翻訳モデルを使っています。ローカルの Ollama はモデルを切り替えるたびに 1.5～18 秒かかります",
+    "リアルタイム翻訳（{fast_model}）と確定訳（{final_model}）で別々のモデルを使っているため、負荷が大きくなります。Ollama が両方を読み込むか、切り替えるたびに 1.5～18 秒かかります",
   "engine.vram_overflow":
     "音声認識と翻訳に約 {need_mb} MiB の VRAM が必要で、{gpu_name} で使用可能な {available_mb} MiB を超えています。遅くなるか、読み込めない可能性があります",
   "engine.asr_ram_over_half": "CPU で実行する音声認識モデルがメモリの半分以上を使用しています",

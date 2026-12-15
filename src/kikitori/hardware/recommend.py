@@ -1047,7 +1047,10 @@ def validate_combination(
         and normalize_model_name(fast_t) != normalize_model_name(final_t)
         and server.is_local
     ):
-        warnings.append(message("translation_models_differ"))
+        # 消耗比較大：本機 Ollama 要同時載入兩個模型，放不下就來回切換（每次 1.5–18 秒）
+        warnings.append(
+            message("translation_models_differ", fast_model=fast_t, final_model=final_t)
+        )
     if languages is not None:
         _language_checks(languages, chosen, translation_models, warnings)
 
@@ -1056,13 +1059,13 @@ def validate_combination(
     if gpu is not None and choices:
         need = asr_vram_need_mb(choices)
         if server.is_local:
-            llm = max(
-                (
-                    PRESETS[normalize_model_name(m)].loaded_vram_gb
-                    for m in (fast_t, final_t)
-                    if m is not None and normalize_model_name(m) in PRESETS
-                ),
-                default=0.0,
+            # 兩個不同的翻譯模型都要載入才不必來回切換：加總（同一個模型只算一次）
+            llm = sum(
+                PRESETS[name].loaded_vram_gb
+                for name in dict.fromkeys(
+                    normalize_model_name(m) for m in (fast_t, final_t) if m is not None
+                )
+                if name in PRESETS
             )
             need += int(llm * 1024)
         available_mb = gpu.memory_total_mb - DESKTOP_VRAM_RESERVE_MB

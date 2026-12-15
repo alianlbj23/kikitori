@@ -1327,6 +1327,25 @@ class TranslationServiceMenuTest(HostCase):
             ("http://localhost:11434/v1", "qwen3.5:4b", "qwen3.5:9b"),
         )
 
+    def test_two_models_on_this_computers_ollama_are_said_to_cost_more(self) -> None:
+        self.probe.info = TranslationServerInfo(
+            "http://localhost:11434/v1", True, True, models=("qwen3.5:4b", "qwen3.5:9b")
+        )
+        self.assertTrue(self.configure("1", "1", "2", getpass=self.no_getpass))
+        self.assertTrue(self.said("消耗會比較大"))
+        self.assertTrue(self.said("qwen3.5:4b"))
+
+    def test_one_model_on_ollama_is_not_warned(self) -> None:
+        self.probe.info = TranslationServerInfo(
+            "http://localhost:11434/v1", True, True, models=("qwen3.5:4b", "qwen3.5:9b")
+        )
+        self.assertTrue(self.configure("1", "2", "2", getpass=self.no_getpass))
+        self.assertFalse(self.said("消耗會比較大"))
+
+    def test_two_models_on_a_cloud_service_are_not_warned(self) -> None:
+        self.assertTrue(self.configure("2", "1", "2"))
+        self.assertFalse(self.said("消耗會比較大"))
+
     def test_a_plain_http_service_is_told_the_key_is_not_sent(self) -> None:
         self.probe.info = TranslationServerInfo(
             "http://192.168.1.5:8000/v1", False, True, models=("m",)

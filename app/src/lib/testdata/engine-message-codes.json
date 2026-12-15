@@ -664,9 +664,15 @@
       "english": "The license of {model} ({license}) does not apply in {regions}"
     },
     "translation_models_differ": {
-      "params": [],
-      "types": {},
-      "english": "Live and final translation use different models: the local Ollama takes 1.5-18 s each time it switches models"
+      "params": [
+        "fast_model",
+        "final_model"
+      ],
+      "types": {
+        "fast_model": "str",
+        "final_model": "str"
+      },
+      "english": "Live translation ({fast_model}) and final translation ({final_model}) use different models, which costs more: Ollama keeps both in memory, or takes 1.5-18 s each time it switches"
     },
     "vram_overflow": {
       "params": [

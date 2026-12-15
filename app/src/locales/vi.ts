@@ -156,7 +156,7 @@ export const vi: Messages = {
   "engine.translation_license_non_commercial": "Giấy phép của {model} ({license}) cấm sử dụng cho mục đích thương mại",
   "engine.translation_license_region_restricted": "Giấy phép của {model} ({license}) không áp dụng tại {regions}",
   "engine.translation_models_differ":
-    "Dịch trực tiếp và dịch hoàn chỉnh dùng hai mô hình khác nhau: Ollama cục bộ mất 1,5–18 giây mỗi lần chuyển mô hình",
+    "Dịch trực tiếp ({fast_model}) và dịch hoàn chỉnh ({final_model}) dùng hai mô hình khác nhau nên tốn hơn: Ollama phải nạp cả hai, hoặc mất 1,5–18 giây mỗi lần chuyển",
   "engine.vram_overflow":
     "Nhận dạng giọng nói và dịch cần khoảng {need_mb} MiB VRAM, nhiều hơn {available_mb} MiB còn trống trên {gpu_name}; có thể chạy chậm hoặc không tải được",
   "engine.asr_ram_over_half": "Các mô hình nhận dạng giọng nói trên CPU dùng hơn một nửa RAM",

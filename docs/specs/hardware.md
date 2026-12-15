@@ -149,7 +149,8 @@ def hardware_report(*, base_url=..., api_key_env=..., cuda_library_dirs=(), allo
 - compute capability 6.1（Pascal）時 GPU 等級的精度一律 `int8`。
 - ASR 需要的 VRAM（`asr_vram_need_mb()`：registry 數值，fp16 用 `approx_gpu_vram_mb`、int8 類用 `approx_gpu_vram_int8_mb`，
   兩個模型扣一次 context；**模型與精度都相同時只算一份權重＋`SHARED_WORKER_EXTRA_MB`**）大於「VRAM − 1024」時改用 CPU 等級並警告。
-  `validate_combination()` 的 `vram_overflow` 也用同一個算法。
+  `validate_combination()` 的 `vram_overflow` 也用同一個算法；本機翻譯伺服器時再加上翻譯模型，即時與完整翻譯用
+  **不同模型時兩個都算**（Ollama 兩個都載入才不必來回切換），同一個模型只算一次。
 
 ### 8 GB 以上等級的組合（Milestone 16）
 
@@ -352,7 +353,7 @@ replica 都指向同一個 `Model`；`encode()` 回傳前會 `synchronize_stream
 | `translation_model_language_unsupported` | `model` str, `source_language` str, `target_language` str | {model} does not support {source_language} -> {target_language} | 選的翻譯模型（已知的預設組）不支援這個語言組合 |
 | `translation_license_non_commercial` | `model` str, `license` str | The license of {model} ({license}) forbids commercial use | 授權禁止商業用途（例如 Sakura） |
 | `translation_license_region_restricted` | `model` str, `license` str, `regions` str | The license of {model} ({license}) does not apply in {regions} | 授權不適用於這些地區（`regions` 為逗號分隔的 EU、UK、KR） |
-| `translation_models_differ` | — | Live and final translation use different models: the local Ollama takes 1.5-18 s each time it switches models | 本機即時與完整翻譯用不同模型（換模型很慢） |
+| `translation_models_differ` | `fast_model` str, `final_model` str | Live translation ({fast_model}) and final translation ({final_model}) use different models, which costs more: Ollama keeps both in memory, or takes 1.5-18 s each time it switches | 本機即時與完整翻譯用不同模型：消耗比較大（兩個都載入，或每次切換 1.5–18 秒）；雲端服務不警告。模型頁顯示在「完整翻譯」欄位下。運算主機：app 的模型頁在主機回報翻譯伺服器是 Ollama（`translation_catalog.pull` 為 `ok`）時用同一句提醒（看不到主機的位址是不是本機）；`kikitori host` 選完翻譯模型時依主機本機的 `is_local` 印出中文提醒 |
 | `vram_overflow` | `need_mb` int, `available_mb` int, `gpu_name` str | Speech recognition and translation need about {need_mb} MiB of VRAM, more than the {available_mb} MiB available on {gpu_name}; they may be slow or fail to load | ASR 與翻譯模型合計超過可用 VRAM |
 | `asr_ram_over_half` | — | The speech recognition models on the CPU use more than half of the RAM | CPU 上的 ASR 模型用掉超過一半 RAM |
 

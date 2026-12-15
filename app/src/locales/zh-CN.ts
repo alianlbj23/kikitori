@@ -129,7 +129,7 @@ export const zhCN: Messages = {
   "engine.translation_model_language_unsupported": "{model} 不支持{source_language}译成{target_language}",
   "engine.translation_license_non_commercial": "{model} 的许可（{license}）禁止商业用途",
   "engine.translation_license_region_restricted": "{model} 的许可（{license}）不适用于{regions}",
-  "engine.translation_models_differ": "实时字幕和完整翻译使用了不同的翻译模型：本机 Ollama 每次切换模型需要 1.5–18 秒",
+  "engine.translation_models_differ": "实时翻译（{fast_model}）和完整翻译（{final_model}）使用了不同的模型，消耗会更大：Ollama 要同时加载两个模型，否则每次切换需要 1.5–18 秒",
   "engine.vram_overflow":
     "语音识别和翻译约需 {need_mb} MiB 显存，超过 {gpu_name} 可用的 {available_mb} MiB；可能变慢或无法加载",
   "engine.asr_ram_over_half": "在 CPU 上运行的语音识别模型占用了超过一半的内存",
