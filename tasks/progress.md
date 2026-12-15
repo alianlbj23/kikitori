@@ -479,3 +479,29 @@
 
 **下一步**
 - 經使用者同意後 push 兩個 branch、開 PR。
+
+## 2026-12-15 — 修 Windows CI 配對測試偶發崩潰：同一條 TLS 連線一次只給一條執行緒用（`fix/serialized-tls`）
+
+**完成**
+- 從 #36 第一次 CI 的 Windows log 找到崩潰當下的執行緒：配對伺服器的讀取執行緒在 `SSL_read`，同一條連線的處理執行緒在 `SSL_write` 送關閉訊框，另一條在關監聽 socket → access violation。CPython 與 OpenSSL 都不支援同一個 SSLSocket 被兩條執行緒同時使用，而 websockets 同步 API 就是這樣設計的。
+- `src/kikitori/remote/sockets.py`：新增 `SerializedTLSSocket`（非阻塞、每次 OpenSSL 呼叫在同一把鎖裡、鎖外 `select` 等待、逾時語意同 socket）、`peer_certificate()`；`SafeServerConnection`／`SafeClientConnection` 在讀取執行緒啟動前換上它（主埠、配對埠、兩台電腦都涵蓋）；`shutdown_socket` 接受包裝。
+- `client.py` `_check_server_identity`、`server.py` `_peer_spki` 改用 `peer_certificate()`。
+- 測試：新增 `tests/test_remote_sockets.py`（11 個）；探針記錄 `SSLSocket.read`／`send` 是否被兩條執行緒同時進入，修正前連跑 5 次都失敗、修正後通過。`test_remote_pair_net`、`test_remote_server` 的 session ticket 測試改成確認連線是 `SerializedTLSSocket`。
+- 規格 `docs/specs/remote-compute.md` 新增「同一條 TLS 連線的讀與寫」一節。
+- commit：455ba45、規格一筆。
+
+**指令與結果**
+- 本機重現：stress 腳本 20×300 回合、24 個平行程序×500 回合，都沒崩潰（重現失敗兩次，依規則停止，改用探針測試）。
+- 包裝後同一個 stress 腳本 24 個平行程序×500 回合 → 全部正常結束。
+- 效能（loopback）：大量傳輸約 760 MB/s（原本約 700）；64 位元組來回約 105 µs（原本約 70 µs）。
+- remote 相關測試 4 個程序平行跑 20 輪：socket／配對／主埠／用戶端測試都沒有失敗；失敗全是 `test_engine_remote_methods`（與一次 `test_remote_host`）的 `remote_port_in_use`，是平行跑時固定埠互搶。
+- `uv run python -m unittest discover -s tests` → 2788 OK（18 skipped）；`uv run ruff check` → 通過
+- app：typecheck、`npm test`（2072 passed）、build 通過；Rust：fmt、clippy、`cargo test`（153 passed）通過
+
+**未完成 / 卡住**
+- 本機重現不出崩潰，最終確認要靠 CI 多跑幾次。
+- 另一個偶發失敗來源（沒修）：測試的 `free_port_pair()` 用作業系統的臨時埠範圍，檢查完到真的使用之間可能被別的連線占走；#35 第一次 CI 的 `[Errno 13]`（埠 64140）就是這類。只有一次 CI 證據。
+
+**下一步**
+- 經使用者同意後 push、開 PR，CI 重跑數次確認。
+- 視情況另修測試的選埠方式（改用臨時埠範圍以外的埠）。
