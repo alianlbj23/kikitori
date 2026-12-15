@@ -52,7 +52,11 @@ from kikitori.remote import protocol as rp
 from kikitori.remote.identity import Identity, spki_sha256_der
 from kikitori.remote.link import Link
 from kikitori.remote.pairing import TrustStore
-from kikitori.remote.sockets import SafeClientConnection, shutdown_socket
+from kikitori.remote.sockets import (
+    SafeClientConnection,
+    peer_certificate,
+    shutdown_socket,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -439,13 +443,8 @@ class RemoteClientSession:
         return conn
 
     def _check_server_identity(self, connection: ClientConnection) -> None:
-        sock = connection.socket
         try:
-            der = (
-                sock.getpeercert(binary_form=True)
-                if isinstance(sock, ssl.SSLSocket)
-                else None
-            )
+            der = peer_certificate(connection.socket)
         except (AttributeError, OSError, ValueError) as exc:
             # B 拒絕我們的憑證時（TLS 1.3 握手後才關），websockets 的讀取執行緒可能已經把
             # socket 關掉；CPython 的 SSLSocket 這時讀憑證會丟 AttributeError（_sslobj 是

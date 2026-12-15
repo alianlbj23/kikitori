@@ -32,6 +32,7 @@ from websockets.sync.server import ServerConnection, serve
 from kikitori.remote import pair_net as pn
 from kikitori.remote.identity import Identity, load_or_create_identity
 from kikitori.remote.pairing import PairingError, PairingWindow, TrustStore
+from kikitori.remote.sockets import SerializedTLSSocket
 
 WAIT = 20.0
 
@@ -508,8 +509,9 @@ class HardeningTest(PairNetCase):
         ws = self.raw(server.port)
         ws.send("not json")  # 讓 A 這邊讀到 B 回的資料（ticket 若有會先被處理）
         abort_code(ws)
-        assert isinstance(ws.socket, ssl.SSLSocket)
-        session = ws.socket.session
+        # 連線的 TLS 一次只給一條執行緒用（remote.sockets.SerializedTLSSocket）
+        assert isinstance(ws.socket, SerializedTLSSocket)
+        session = ws.socket.tls.session
         self.assertIsNotNone(session)
         assert session is not None
         self.assertFalse(session.has_ticket)
