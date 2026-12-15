@@ -31,6 +31,12 @@ export interface CloseGuardInput {
   readonly sessionEndWaiting: boolean;
   /** The session-end auto-save waiting out 「清除整份紀錄」's undo window. */
   readonly clearUndoWaitingSave: boolean;
+  /**
+   * kikitori's downloads are being moved (model-storage-location.md). Closing
+   * stops the engine, which cancels the move and leaves everything where it
+   * was: nothing is lost, but the user should know the move did not finish.
+   */
+  readonly storageMoving: boolean;
 }
 
 /** Whether quitting has to go through the page (Rust `app_close_guard`). */
@@ -43,7 +49,8 @@ export function closeGuardNeeded(s: CloseGuardInput): boolean {
     s.sessionInfoUnsaved ||
     s.remoteUnsubmitted ||
     s.sessionEndWaiting ||
-    s.clearUndoWaitingSave
+    s.clearUndoWaitingSave ||
+    s.storageMoving
   );
 }
 
@@ -60,7 +67,8 @@ export function remoteUnsubmitted(dirty: boolean, differsFromSaved: boolean | nu
 export type UnsavedItem =
   | { readonly kind: "field"; readonly field: string }
   | { readonly kind: "session_info" }
-  | { readonly kind: "remote" };
+  | { readonly kind: "remote" }
+  | { readonly kind: "storage_move" };
 
 export interface UnsavedInput {
   /** Fields whose save failed again when quitting retried it. */
@@ -69,6 +77,8 @@ export interface UnsavedInput {
   readonly savingFields: readonly string[];
   readonly sessionInfoUnsaved: boolean;
   readonly remoteUnsubmitted: boolean;
+  /** Closing now would stop moving the downloads. */
+  readonly storageMoving: boolean;
 }
 
 /** What would be lost by quitting now, in the order the question lists it. */
@@ -77,6 +87,7 @@ export function unsavedAtQuit(s: UnsavedInput): UnsavedItem[] {
   const items: UnsavedItem[] = fields.map((field) => ({ kind: "field", field }));
   if (s.sessionInfoUnsaved) items.push({ kind: "session_info" });
   if (s.remoteUnsubmitted) items.push({ kind: "remote" });
+  if (s.storageMoving) items.push({ kind: "storage_move" });
   return items;
 }
 

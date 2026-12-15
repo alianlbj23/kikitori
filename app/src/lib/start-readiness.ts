@@ -26,10 +26,14 @@ export type StartBlockReason =
   /** "用另一台電腦處理" without a compute host address. */
   | "remote_not_configured"
   /** The compute host answered that this computer is not paired with it. */
-  | "remote_not_paired";
+  | "remote_not_paired"
+  /** kikitori's downloads are being moved (model-storage-location.md); it ends by itself. */
+  | "storage_moving"
+  /** The folder chosen for kikitori's downloads is missing (an unplugged drive). */
+  | "storage_unavailable";
 
 /** What the note's button does. */
-export type StartNoteAction = "restart_engine" | "open_remote_settings" | "pair";
+export type StartNoteAction = "restart_engine" | "open_remote_settings" | "pair" | "open_storage_settings";
 
 export interface StartReadinessInput {
   /** The engine bridge's phase; null before the first report. */
@@ -43,6 +47,10 @@ export interface StartReadinessInput {
   readonly servingOther: boolean;
   /** Error code of the last `remote_host_info` (e.g. `remote_not_paired`); null when fine or not asked. */
   readonly hostInfoCode: string | null;
+  /** kikitori's downloads are being moved: the engine refuses to start until it ends. */
+  readonly storageMoving: boolean;
+  /** The chosen download folder is missing (`storage.info` `available: false`). */
+  readonly storageUnavailable: boolean;
 }
 
 export interface StartReadiness {
@@ -77,7 +85,10 @@ export function startReadiness(input: StartReadinessInput): StartReadiness {
       break;
   }
   if (input.startFlowActive) return blocked("downloading");
+  if (input.storageMoving) return blocked("storage_moving");
   const role = computeRole(input.compute);
+  // With another computer doing the work, this computer's models are not used.
+  if (role !== "remote" && input.storageUnavailable) return blocked("storage_unavailable", "open_storage_settings");
   if (role === "serve" && input.servingOther) return blocked("serving_other");
   if (role === "remote") {
     if (input.compute.host === "") return blocked("remote_not_configured", "open_remote_settings");
@@ -93,12 +104,15 @@ const REASON_TEXT: Readonly<Record<StartBlockReason, StringKey>> = {
   serving_other: "serve.startBlocked",
   remote_not_configured: "start.note.remoteNotConfigured",
   remote_not_paired: "start.note.remoteNotPaired",
+  storage_moving: "start.note.storageMoving",
+  storage_unavailable: "start.note.storageUnavailable",
 };
 
 const ACTION_TEXT: Readonly<Record<StartNoteAction, StringKey>> = {
   restart_engine: "engine.restart",
   open_remote_settings: "compute.goSettings",
   pair: "start.action.pair",
+  open_storage_settings: "storage.goSettings",
 };
 
 /** The line under the button: why it waits (null = nothing to say) and the fix's label. */

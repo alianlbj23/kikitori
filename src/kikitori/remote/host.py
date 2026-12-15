@@ -13,6 +13,7 @@
    docs/specs/translation-api-key.md「四」）
 7. 變更監聽位址（從這台電腦的私有網段與 Tailscale 位址選，不預設 0.0.0.0）
 8. 重建這台電腦的身分
+9. 變更模型存放位置（`host_storage`，docs/specs/model-storage-location.md「五」）
 
 「選擇模型」與連進來的電腦看到的是同一份能力（`remote.capacity`，docs/specs/compute-capacity.md
 「六」）。提供運算中，配對過的電腦也可以改這台的模型、請這台下載（「七」，`_HeadlessManager`）：
@@ -32,6 +33,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from kikitori import storage
 from kikitori.config import (
     Settings,
     SettingsError,
@@ -53,6 +55,7 @@ from kikitori.remote.capacity import (
     default_downloaded,
     pull_state_of,
 )
+from kikitori.remote.host_storage import recover_interrupted_move, storage_menu
 from kikitori.remote.identity import (
     Identity,
     IdentityError,
@@ -96,7 +99,8 @@ MENU = """
   6) 設定翻譯服務
   7) 變更監聽位址
   8) 重建這台電腦的身分（所有配對都要重做）
-  9) 返回
+  9) 變更模型存放位置
+  0) 返回
 """
 
 SERVING_HELP = (
@@ -653,6 +657,10 @@ def open_host() -> ComputeHost:
     warning = store.load()
     if warning:
         logger.warning("settings: %s", warning)
+    # 模型放在這台設定的位置（docs/specs/model-storage-location.md）
+    storage.configure(store.get().storage.data_dir)
+    # 上次搬到一半被中斷（關機、斷線）：先收拾，同引擎啟動時
+    recover_interrupted_move(store)
     identity = load_or_create_identity(compute_dir())
     return ComputeHost(store, identity, TrustStore(trusted_path()), engine_version())
 
@@ -717,6 +725,9 @@ def host_menu(
         elif choice == "8":
             reset_from_menu(host, input_fn, out)
         elif choice == "9":
+            # 提供運算是前景的：能進這裡就表示沒有電腦在用模型
+            storage_menu(host.store, input_fn, out)
+        elif choice == "0":
             return 0
         else:
             out(f"無效的選項：{choice!r}")

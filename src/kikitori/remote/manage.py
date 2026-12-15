@@ -66,6 +66,9 @@ SETTINGS_INVALID_DETAIL = (
     "the compute host's settings file is damaged; fix it on the compute host first"
 )
 DOWNLOAD_START_DETAIL = "cannot start the download on the compute host"
+STORAGE_BUSY_DETAIL = "the compute host is moving its model folder; try again after it"
+STORAGE_UNAVAILABLE_DETAIL = "the model folder on the compute host is not available"
+"""B 選的模型存放位置不見了。A 只認得固定的 code，所以用 `settings_error` 回這句。"""
 DOWNLOAD_FAILED_DETAIL = "the download on the compute host failed; see its log"
 LIST_MODELS_DETAIL = "cannot list the downloaded models on the compute host"
 TRANSLATION_UNREACHABLE_DETAIL = "the compute host cannot reach its translation server"

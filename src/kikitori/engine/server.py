@@ -17,6 +17,7 @@ from importlib import metadata
 from typing import Any, BinaryIO, Literal, cast
 from urllib.parse import urlsplit
 
+from kikitori import storage
 from kikitori.capture.errors import (
     BackendUnavailableError,
     CaptureError,
@@ -62,6 +63,7 @@ from kikitori.engine.services import (
     platform_name,
 )
 from kikitori.engine.speaker_model_service import DefaultSpeakerModelProvider
+from kikitori.engine.storage_service import StorageService
 from kikitori.furigana.dictionary import DICTIONARY_ID
 from kikitori.hardware import GPU_RUNTIME_ID
 from kikitori.hardware.ollama import (
@@ -85,6 +87,8 @@ from kikitori.remote.identity import IdentityError, load_or_create_identity
 from kikitori.remote.manage import (
     DOWNLOAD_FAILED_DETAIL,
     DOWNLOAD_START_DETAIL,
+    STORAGE_BUSY_DETAIL,
+    STORAGE_UNAVAILABLE_DETAIL,
     DownloadState,
     HostManageError,
     ProgressFn,
@@ -255,6 +259,22 @@ class _Download:
         self.thread: threading.Thread | None = None
 
 
+def _require_storage() -> None:
+    """模型存放位置不見時丟 `storage_unavailable`（訊息含路徑，給 UI 與 log）。"""
+    reason = storage.unavailable_reason()
+    if reason is not None:
+        raise p.ProtocolError(p.STORAGE_UNAVAILABLE, reason)
+
+
+def _stop_prequantization() -> bool:
+    """停下背景預先量化（它寫模型資料夾）；排隊的丟掉，下次載入模型時會再排。停不下來回傳 False。"""
+    from kikitori.asr.derived import DERIVED_CACHE
+
+    return all(
+        DERIVED_CACHE.cancel_model(job.spec.id) for job in DERIVED_CACHE.pending()
+    )
+
+
 class EngineServer:
     """處理協定請求並送出事件。一個行程一個實例。"""
 
@@ -363,7 +383,23 @@ class EngineServer:
             "remote.host_set_models": self._remote_host_set_models,
             "remote.host_download": self._remote_host_download,
             "remote.host_pull_translation": self._remote_host_pull_translation,
+            "storage.info": lambda params: self._storage.info(params),
+            "storage.check": lambda params: self._storage.check(params),
+            "storage.move": lambda params: self._storage.move(params),
+            "storage.reset": lambda params: self._storage.reset(params),
+            "storage.cancel": lambda params: self._storage.cancel(params),
+            "storage.delete_old": lambda params: self._storage.delete_old(params),
         }
+        # 搬移模型存放位置期間為 True：擋住開始字幕、下載、刪除模型與另一台來用這台
+        # （`_begin_storage_move`）。在 _session_lock 內設定、在各自的鎖內讀。
+        self._storage_moving = False
+        self._storage = StorageService(
+            store=services.settings_store,
+            send_event=self._send_event,
+            begin=self._begin_storage_move,
+            end=self._end_storage_move,
+            stop_background=_stop_prequantization,
+        )
         # 這台電腦替別台運算（B）：與本機 session 共用 GPU 使用權（見 `_acquire_gpu_for_remote`）
         self._serving_peer = False
         self._remote = RemoteService(
@@ -400,6 +436,10 @@ class EngineServer:
         logging.getLogger("kikitori").addHandler(bridge)
         # 設定檔無效時 store 會記 warning，經 bridge 變成 log 事件。
         self._services.settings_store.load()
+        # 模型放在設定的位置（docs/specs/model-storage-location.md）；之後只由搬移流程改
+        storage.configure(self._services.settings_store.get().storage.data_dir)
+        # 上次搬移被中斷（關機、當機）：收掉複製到一半的檔案
+        self._storage.recover()
         try:
             self._send_status("idle", None, None, None)
             # 設定裡開著「提供運算給其他電腦」：開始監聽（失敗只記在 remote.status）
@@ -486,6 +526,8 @@ class EngineServer:
         """停止 session、卸載本機翻譯模型、放棄尚未開始的背景請求、取消下載、釋放模型
         （可重複呼叫）。"""
         self._stop_session()
+        # 搬移在寫入設定之前都能取消；取消後舊位置完好
+        self._storage.close()
         # 先停遠端運算的伺服器：它的 session 也用這台電腦的模型
         self._remote.close()
         # session 停了才卸載：之後不會再有翻譯請求把模型載回來（進行中的翻譯會先做完，
@@ -660,6 +702,7 @@ class EngineServer:
         return self._settings_result()
 
     def _settings_set(self, params: dict[str, Any]) -> Mapping[str, Any]:
+        self._refuse_storage_change(params)
         try:
             self._services.settings_store.update(params)
         except SettingsError as exc:
@@ -782,6 +825,7 @@ class EngineServer:
             raise p.ProtocolError(
                 p.INVALID_PARAMS, f"model must be a non-empty string, got {model!r}"
             )
+        _require_storage()
         if model == GPU_RUNTIME_ID:
             return self._download_gpu_runtime(params)
         if "accept_license" in params:
@@ -825,6 +869,10 @@ class EngineServer:
         known = {m.id: m for m in self._services.models.asr_models()}
         if model not in known:
             raise HostManageError("unknown_model", f"unknown ASR model {model!r}")
+        reason = storage.unavailable_reason()
+        if reason is not None:
+            logger.warning("cannot download %s for another computer: %s", model, reason)
+            raise HostManageError("settings_error", STORAGE_UNAVAILABLE_DETAIL)
         catalog = self._services.models
 
         def download(progress: ProgressCallback, cancel: threading.Event) -> None:
@@ -882,6 +930,8 @@ class EngineServer:
         try:
             thread = self._register_download(kind, model, expected_total, job, to_peer)
         except p.ProtocolError as exc:
+            if exc.code == p.STORAGE_BUSY:
+                raise HostManageError("settings_error", STORAGE_BUSY_DETAIL) from exc
             raise HostManageError("download_in_progress", exc.message) from exc
         try:
             thread.start()
@@ -1084,6 +1134,10 @@ class EngineServer:
         時「使用中」的檢查與刪除之間不會有新的 session 或下載開始。刪除只是幾個檔案，很快。
         """
         p.reject_unknown_params(params, ("model",))
+        if self._storage_moving:
+            raise p.ProtocolError(
+                p.STORAGE_BUSY, "the model folder is being moved; delete after it"
+            )
         model = params.get("model")
         if not isinstance(model, str) or not model or len(model) > MAX_MODEL_ID_CHARS:
             raise p.ProtocolError(
@@ -1207,6 +1261,11 @@ class EngineServer:
             ProtocolError: `download_in_progress`（同一個模型已在下載）。
         """
         with self._downloads_lock:
+            # 翻譯模型由 Ollama 保管，不在搬移的資料夾裡
+            if self._storage_moving and kind != "translation":
+                raise p.ProtocolError(
+                    p.STORAGE_BUSY, "the model folder is being moved; download after it"
+                )
             if (kind, model) in self._downloads:
                 raise p.ProtocolError(
                     p.DOWNLOAD_IN_PROGRESS, f"{model} is already downloading"
@@ -1360,6 +1419,13 @@ class EngineServer:
                 )
         else:
             device_id = settings.mode_settings(mode).device_id
+        if self._storage_moving:
+            raise p.ProtocolError(
+                p.STORAGE_BUSY, "the model folder is being moved; start after it"
+            )
+        # 遠端運算時模型在運算主機上，這台的存放位置用不到
+        if settings.compute.mode != "remote":
+            _require_storage()
 
         with self._session_lock:
             if self._session is not None:
@@ -2079,6 +2145,43 @@ class EngineServer:
                 )
         return self._remote.server_set(params)
 
+    def _begin_storage_move(self) -> str | None:
+        """搬移模型存放位置之前：有字幕、另一台在用這台、或有下載時回傳原因；否則記下「搬移中」。
+
+        先在 _session_lock 內設旗標（之後的開始與遠端連入都會被擋），再看下載：之後才登記的
+        下載在 _downloads_lock 內看得到旗標，所以不會有下載在搬移期間開始。
+        """
+        with self._session_lock:
+            loading = self._last_loader is not None and self._last_loader.is_alive()
+            if self._session is not None or self._live_sessions or loading:
+                return "stop the subtitles before moving the models"
+            if self._serving_peer:
+                return "another computer is using this one; disconnect it before moving the models"
+            self._storage_moving = True
+        with self._downloads_lock:
+            downloading = any(kind != "translation" for kind, _ in self._downloads)
+        if downloading:
+            self._end_storage_move()
+            return "wait for the downloads to finish before moving the models"
+        return None
+
+    def _end_storage_move(self) -> None:
+        with self._session_lock:
+            self._storage_moving = False
+
+    def _refuse_storage_change(self, params: Mapping[str, Any]) -> None:
+        """`settings.set` 不能改 `storage.data_dir`：只改設定不搬檔案，已下載的模型會「不見」。"""
+        patch = params.get("storage")
+        if not isinstance(patch, Mapping) or "data_dir" not in patch:
+            return
+        value = patch["data_dir"]
+        current = self._services.settings_store.get().storage.data_dir
+        if not isinstance(value, str) or value.strip() != current:
+            raise p.ProtocolError(
+                p.INVALID_SETTINGS,
+                "storage.data_dir changes only through storage.move or storage.reset",
+            )
+
     def _acquire_gpu_for_remote(self) -> bool:
         """另一台電腦要用這台的 GPU：本機沒有 session、也沒有還在載入或釋放的才給。
 
@@ -2088,6 +2191,8 @@ class EngineServer:
         """
         with self._session_lock:
             if self._session is not None or self._serving_peer:
+                return False
+            if self._storage_moving:
                 return False
             if self._last_loader is not None and self._last_loader.is_alive():
                 return False

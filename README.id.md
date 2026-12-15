@@ -122,6 +122,19 @@ kikitori menimpa `Dokumen/kikitori/obs/subtitle.txt` dengan kalimat yang sedang 
 di OBS, tambahkan sumber "Teks (GDI+)", centang "Baca dari berkas", dan arahkan ke file ini. File dikosongkan saat subtitle berakhir, memudar karena diam, atau saat subtitle dibersihkan.
 Tidak ada port jaringan yang dibuka, jadi tidak ada cara yang memakai sumber "Peramban" di OBS.
 
+### Lokasi unduhan
+
+Model pengenalan ucapan, model pembicara, kamus furigana, dan komponen akselerasi GPU bisa memakan beberapa GB. Secara default, semuanya disimpan di `%LOCALAPPDATA%\kikitori` di Windows, `~/Library/Caches/kikitori` di macOS, dan `~/.cache/kikitori` di Linux.
+
+Untuk menyimpannya di drive lain, buka "Lokasi unduhan" di halaman Pengaturan, tekan "Ubah lokasi…", lalu pilih sebuah folder; kikitori membuat folder `kikitori` di dalamnya. Sebelum ada yang berubah, kikitori menampilkan berapa banyak yang akan dipindahkan dan berapa ruang kosong di drive itu. Lalu:
+
+- "Pindahkan berkas (disarankan)" memindahkan yang sudah diunduh, dengan indikator kemajuan dan tombol untuk menghentikannya. Bila dihentikan atau gagal, semua file tetap di tempat semula.
+- "Hanya ubah lokasi" menaruh unduhan baru di folder baru dan membiarkan file lama di tempatnya. Setelah itu muncul baris yang menawarkan "Hapus berkas lama".
+
+"Kembali ke lokasi bawaan" bekerja dengan cara yang sama. Selama file dipindahkan, subtitle dan unduhan menunggu. Bila drive yang dipilih tidak tersambung (misalnya drive eksternal yang dicabut), kikitori memberi tahu dan menunggu; kikitori tidak mengunduh ulang beberapa GB ke drive bawaan.
+
+Model terjemahan disimpan oleh Ollama, bukan kikitori. "Tempat model terjemahan (Ollama) disimpan" di bagian yang sama mencantumkan langkah-langkah Ollama sendiri untuk memindahkannya (pengaturan `OLLAMA_MODELS`) dan menautkan ke dokumentasi Ollama; kikitori tidak mengubah pengaturan itu untuk Anda. Penginstal Windows memungkinkan Anda memilih tempat kikitori sendiri dipasang.
+
 ### Pintasan global
 
 | Windows / Linux | macOS | Aksi |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Lalu, di menu host komputasi**
 
-1. `6` memilih alamat yang didengarkan (jaringan lokal Anda, atau Tailscale).
+1. `7` memilih alamat yang didengarkan (jaringan lokal Anda, atau Tailscale).
 2. `4` menyiapkan model: mengunduh model pengenalan yang disarankan untuk perangkat kerasnya; model terjemahan diunduh dengan Ollama.
 3. `1` mulai melayani. Layar menampilkan alamat dan port (bawaan 47100).
 
@@ -234,6 +247,7 @@ Jika server memakai firewall, buka port 47100 dan 47101 (47101 dipakai untuk pem
 
 **Perlu diketahui**
 
+- `9` di menu host komputasi mengubah tempat model disimpan (di server hanya lewat menu, dengan pilihan yang sama seperti di aplikasi) dan menjelaskan cara memindahkan model Ollama. Berhenti melayani dulu.
 - Tidak dimulai saat server dinyalakan. Setelah dinyalakan ulang, jalankan lagi `./server.sh`, pilih `2`, lalu `1` di menu host komputasi.
 - Jangan memulainya dengan `nohup` atau `&`: skrip akan menolak, karena host komputasi memerlukan terminal untuk pemasangan.
 - Menu yang sama berjalan di Windows dan macOS: klik dua kali `server.cmd` (Windows) atau `server.command` (macOS). Pilihan `2` sampai `4` memerlukan tmux (macOS: `brew install tmux`). Windows tidak punya tmux: gunakan `1` dan biarkan jendelanya terbuka.

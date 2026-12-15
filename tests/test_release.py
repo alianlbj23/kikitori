@@ -681,8 +681,10 @@ class RepoConfigTest(unittest.TestCase):
 
     def test_opener_allows_only_the_known_urls(self) -> None:
         # 主視窗只能打開這些網址；macOS 三個隱私設定頁與引擎的錯誤碼對應表一致，翻譯模型的
-        # 授權條款頁與 translate.presets 一致（模型頁的「授權條款」連結，WP3 M9）。
+        # 授權條款頁與 translate.presets 一致（模型頁的「授權條款」連結，WP3 M9）；Ollama 模型位置的
+        # 官方說明與運算主機選單印的一致（docs/specs/model-storage-location.md）。
         from kikitori.capture.errors import MACOS_PRIVACY_SETTINGS_URLS
+        from kikitori.remote.host_storage import OLLAMA_DOCS
         from kikitori.translate.presets import PRESETS
 
         cap = json.loads(
@@ -706,6 +708,7 @@ class RepoConfigTest(unittest.TestCase):
                 "https://ollama.com/download",
                 *MACOS_PRIVACY_SETTINGS_URLS.values(),
                 *(p.license_url for p in PRESETS.values() if p.license_url),
+                *OLLAMA_DOCS.values(),
             },
         )
         self.assertIn("allow-shortcuts-set-enabled", cap["permissions"])

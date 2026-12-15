@@ -122,6 +122,19 @@ kikitori ghi đè các câu đang có trong cửa sổ phụ đề vào `Tài li
 trong OBS, thêm nguồn "Văn bản (GDI+)", đánh dấu "Đọc từ tệp" và trỏ tới tệp này. Tệp sẽ được xóa trống khi phụ đề kết thúc, khi mờ dần do không hoạt động hoặc khi xóa phụ đề.
 Không mở bất kỳ cổng mạng nào, vì vậy không có cách dùng nguồn "Trình duyệt" của OBS.
 
+### Vị trí tải xuống
+
+Mô hình nhận dạng giọng nói, mô hình người nói, từ điển furigana và thành phần GPU có thể chiếm vài GB. Mặc định chúng được lưu ở `%LOCALAPPDATA%\kikitori` trên Windows, `~/Library/Caches/kikitori` trên macOS và `~/.cache/kikitori` trên Linux.
+
+Để lưu sang ổ đĩa khác, ở mục "Vị trí tải xuống" của trang Cài đặt, nhấn "Đổi vị trí…" và chọn một thư mục; kikitori sẽ tạo thư mục `kikitori` bên trong. Trước khi thay đổi bất cứ điều gì, ứng dụng cho biết sẽ di chuyển bao nhiêu dữ liệu và ổ đó còn trống bao nhiêu. Sau đó:
+
+- "Di chuyển tệp (đề xuất)": di chuyển những gì đã tải, có hiển thị tiến độ và nút dừng. Khi dừng hoặc gặp lỗi, mọi tệp vẫn ở nguyên chỗ cũ.
+- "Chỉ đổi vị trí": các lần tải mới được lưu vào thư mục mới, các tệp cũ vẫn ở chỗ cũ. Sau đó sẽ có một dòng "Xóa tệp cũ".
+
+"Trở về vị trí mặc định" cũng hoạt động như vậy. Trong lúc di chuyển tệp, không thể bắt đầu phụ đề hay tải xuống. Nếu ổ đã chọn không được kết nối (ví dụ ổ cứng ngoài đã bị rút ra), kikitori sẽ báo và chờ; ứng dụng không tải lại vài GB vào ổ mặc định.
+
+Mô hình dịch do Ollama lưu giữ, không phải kikitori. Trong cùng mục, "Nơi lưu mô hình dịch (Ollama)" liệt kê các bước của chính Ollama để di chuyển chúng (thiết lập `OLLAMA_MODELS`) và liên kết tới tài liệu của Ollama; kikitori không tự thay đổi thiết lập này cho bạn. Bộ cài Windows cho phép chọn nơi cài đặt chính kikitori.
+
 ### Phím tắt toàn cục
 
 | Windows / Linux | macOS | Thao tác |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Sau đó, trong menu máy xử lý**
 
-1. `6` chọn địa chỉ lắng nghe (mạng nội bộ của bạn, hoặc Tailscale).
+1. `7` chọn địa chỉ lắng nghe (mạng nội bộ của bạn, hoặc Tailscale).
 2. `4` chuẩn bị mô hình: tải các mô hình nhận dạng được đề xuất cho phần cứng; mô hình dịch được tải bằng Ollama.
 3. `1` bắt đầu phục vụ. Màn hình hiện địa chỉ và cổng (mặc định 47100).
 
@@ -234,6 +247,7 @@ Nếu máy chủ có tường lửa, hãy mở cổng 47100 và 47101 (47101 dù
 
 **Nên biết**
 
+- `9` trong menu máy xử lý dùng để đổi nơi lưu mô hình (trên máy chủ chỉ qua menu, các lựa chọn giống trong ứng dụng) và hướng dẫn cách di chuyển mô hình của Ollama. Hãy dừng phục vụ trước.
 - Máy xử lý không tự khởi động cùng máy chủ. Sau khi khởi động lại, hãy chạy lại `./server.sh`, chọn `2`, rồi chọn `1` trong menu máy xử lý.
 - Đừng khởi động bằng `nohup` hay `&`: script sẽ từ chối, vì máy xử lý cần một terminal để ghép nối.
 - Menu này cũng chạy trên Windows và macOS: nhấp đúp `server.cmd` (Windows) hoặc `server.command` (macOS). Các mục `2` đến `4` cần tmux (macOS: `brew install tmux`). Windows không có tmux: hãy dùng `1` và để cửa sổ mở.

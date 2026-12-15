@@ -19,6 +19,7 @@ const CLEAN: CloseGuardInput = {
   remoteUnsubmitted: false,
   sessionEndWaiting: false,
   clearUndoWaitingSave: false,
+  storageMoving: false,
 };
 
 describe("closeGuardNeeded", () => {
@@ -38,6 +39,8 @@ describe("closeGuardNeeded", () => {
       { remoteUnsubmitted: true },
       { sessionEndWaiting: true },
       { clearUndoWaitingSave: true },
+      // Closing stops a move of the downloads (nothing is lost, but it starts over).
+      { storageMoving: true },
     ];
     for (const patch of cases) expect(closeGuardNeeded({ ...CLEAN, ...patch }), JSON.stringify(patch)).toBe(true);
   });
@@ -56,7 +59,9 @@ describe("remoteUnsubmitted", () => {
 
 describe("unsavedAtQuit", () => {
   it("is empty when everything was saved", () => {
-    expect(unsavedAtQuit({ failedFields: [], savingFields: [], sessionInfoUnsaved: false, remoteUnsubmitted: false })).toEqual([]);
+    expect(
+      unsavedAtQuit({ failedFields: [], savingFields: [], sessionInfoUnsaved: false, remoteUnsubmitted: false, storageMoving: false }),
+    ).toEqual([]);
   });
 
   it("lists failed and still-saving fields once each, then 本場資訊, then the compute host", () => {
@@ -65,6 +70,7 @@ describe("unsavedAtQuit", () => {
       savingFields: ["base_url", "max_lines"],
       sessionInfoUnsaved: true,
       remoteUnsubmitted: true,
+      storageMoving: true,
     });
     expect(items).toEqual<UnsavedItem[]>([
       { kind: "field", field: "font_size" },
@@ -72,6 +78,7 @@ describe("unsavedAtQuit", () => {
       { kind: "field", field: "max_lines" },
       { kind: "session_info" },
       { kind: "remote" },
+      { kind: "storage_move" },
     ]);
   });
 });

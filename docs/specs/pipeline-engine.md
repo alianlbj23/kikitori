@@ -350,6 +350,11 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `translation_server_auth_failed` | `models.pull_translation`：翻譯伺服器回 401／403（金鑰錯誤或缺少，多半是要求金鑰的反向代理），無法確認是不是 Ollama；請使用者檢查 `translation.api_key_env` 指向的環境變數（不是「不是 Ollama」，不要叫使用者自行安裝模型） |
 | `license_not_accepted` | `models.download {"model": "gpu-runtime"}` 沒有帶 `"accept_license": true`；`message` 含 NVIDIA EULA 網址 `https://docs.nvidia.com/cuda/eula/index.html` |
 | `gpu_runtime_unsupported` | 這個平台沒有 GPU 執行環境（只有 Windows／Linux x86-64；macOS、ARM 回這個） |
+| `storage_unavailable` | `session.start`（在這台電腦處理時）與 `models.download`：使用者在 `storage.data_dir` 選的模型存放位置不存在或讀不到（外接硬碟沒插、磁碟代號變了）；`message` 含路徑。不改用預設位置，請使用者接上磁碟或改回預設（[model-storage-location.md](model-storage-location.md)）。別台請這台下載時回 `settings_error`（固定字句，不含路徑） |
+| `storage_busy` | `storage.move`／`storage.reset`：有字幕（含載入中、已停止但還沒釋放）、另一台電腦在用這台、或有下載（翻譯模型除外，那在 Ollama）；搬移期間的 `session.start`、`models.download`、`models.delete`、`storage.move`、`storage.delete_old`（另一台請這台下載時回 `settings_error` 固定字句）。也出現在 `storage_done` 的 `code`（背景預先量化停不下來） |
+| `storage_invalid_dir` | `storage_done` 的 `code`：新位置沒通過 `storage.check`（`message` 列出問題碼） |
+| `storage_no_space` | `storage_done` 的 `code`：新位置那顆磁碟放不下要搬的檔案＋1 GB |
+| `storage_failed` | 搬移失敗（讀寫錯誤、遇到連結；設定不變、舊檔完好）、`storage.info`／`storage.check`／`storage.delete_old` 碰磁碟超過 60 秒、或舊檔刪不掉 |
 | `internal_error` | 未預期的例外（traceback 寫 stderr；訊息只有例外類別與簡短說明） |
 
 - 空行略過。不合法的行只回錯誤，不會讓引擎結束。
@@ -367,10 +372,16 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `models.pull_translation`（背景） | `{"model": 翻譯模型名稱}` | `{"model", "started": true}`；翻譯伺服器是 Ollama 時在背景下載，進度以 `download_progress`（`kind: "translation"`）回報 |
 | `models.delete`（F7） | `{"model": <ASR id>}` | `{"model", "freed_bytes": int}`；刪除已下載的 ASR 模型（見下方） |
 | `models.cancel_download`（v0.5 WP3） | `{"model": 名稱, "kind"?: "asr"\|"gpu_runtime"\|"translation"\|"furigana"\|"speaker"}` | `{"model", "cancelled": bool}`；設定進行中下載的取消旗標（與 `engine.shutdown` 同一機制），下載執行緒在下一個區塊前停止，最後的 `download_progress` 是 `state: "error"`、`code: "cancelled"`。沒有在下載時 `cancelled: false`（不是錯誤：按下取消時下載可能剛好結束）。`kind` 省略時取消所有同名的下載；`model` 1–200 字，否則 `invalid_params` |
+| `storage.info` | `{}` | `{"root", "default_root", "data_dir", "custom", "available", "free_bytes", "used_bytes", "parts": {"models", "speakers", "furigana", "gpu_runtime"}, "old_root_bytes", "moving"}`（背景工作、最多 60 秒）。`available: false`＝使用者選的位置不見了（這時大小都是 0、`free_bytes` null）；`old_root_bytes`＝不再使用、還留著 kikitori 檔案的位置合計（[model-storage-location.md](model-storage-location.md)） |
+| `storage.check` | `{"dir": 絕對路徑 \| ""}` | `{"root", "problems": ["same_as_current"\|"nested"\|"inside_app"\|"not_a_folder"\|"not_writable"\|"no_space"], "free_bytes", "needed_bytes", "same_volume", "existing"}`；只檢查（寫一個測試檔再刪掉）。`""`＝預設位置。`no_space` 只擋「搬過去」 |
+| `storage.move` | `{"dir": 絕對路徑, "mode": "move"\|"switch"}` | `{"started": true}`；回應寫出後在背景搬移，進度 `storage_progress`、結果 `storage_done`。忙碌時 `storage_busy`。完成時已寫入設定 `storage.data_dir` 並改用新位置 |
+| `storage.reset` | `{"mode": "move"\|"switch"}` | 同 `storage.move`，目標是預設位置（`data_dir` 寫回 `""`） |
+| `storage.cancel` | `{}` | `{"cancelling": bool}`；寫入設定之前都能取消（`storage_done` `code: "cancelled"`，舊位置完好）。沒有在搬時 `false` |
+| `storage.delete_old` | `{}` | `{"old_root_bytes"}`（剩下刪不掉的）；刪掉舊位置裡 kikitori 的子資料夾，目前的位置絕不刪。刪不掉時 `storage_failed` |
 | `languages.list` | — | `{"languages": [{code, english_name, native_name, whisper_code, rtl, no_space, asr_quality}]}` |
 | `devices.list` | — | `{"devices": [DeviceInfo]}` |
 | `settings.get` | — | `{"settings": {...}, "path": 設定檔路徑, "is_new": bool, "revision": int}` |
-| `settings.set` | 部分設定物件（深度合併） | 同 `settings.get` |
+| `settings.set` | 部分設定物件（深度合併） | 同 `settings.get`。不能改 `storage.data_dir`（與目前不同時 `invalid_settings`）：換位置一律走 `storage.move`，否則已下載的模型會「不見」 |
 | `settings.apply_recommendation`（背景） | `{"only_if_new"?: bool}` | `{"settings", "path", "is_new", "revision", "applied": 寫入的部分設定 \| null, "recommendation": ModelCombination}` |
 | `settings.preview_recommendation`（背景） | — | `{"patch": 套用會寫入的部分設定, "recommendation": ModelCombination, "differs": bool, "fingerprint": 16 個十六進位字元}`（不存檔） |
 | `settings.preview_languages`（背景） | `{"source_language"?, "target_language"?, "partner_language"?, "mode"?}` | 這組語言的推薦組合、每個模型是否已安裝與下載大小（不存檔、不下載），見下方 |
@@ -467,6 +478,8 @@ capture 執行緒            ── read(0.1 s) → Segmenter.process → 事件
 | `metrics`（F4） | `{"session_id": int, "level_dbfs": float, "backlog": int, "latency_ms_median": int \| null}`，session 執行中約每秒一則（見下方） |
 | `status` | `{"state": "idle"\|"loading"\|"running"\|"error", "detail": 字串 \| null, "session_id": int \| null, "code": 字串 \| null, "data"?: 物件}`（`data` 只在有內容時出現：`translation_model_missing` 的 `{"models"}`，與 `loading` 的載入進度 `{"step", "done", "total"}`） |
 | `download_progress` | `{"model", "kind": "asr"\|"gpu_runtime"\|"translation"\|"furigana"\|"speaker", "downloaded_bytes", "total_bytes", "state": "downloading"\|"done"\|"error", "error": 字串 \| null, "code": "network"\|"tls"\|"integrity"\|"disk_full"\|"cancelled"\|"other" \| null}` |
+| `storage_progress` | `{"phase": "copying"\|"removing", "done_bytes", "total_bytes"}`（最多每 0.25 秒一則；換階段與完成時一定送） |
+| `storage_done` | 成功 `{"ok": true, "root", "left_behind_bytes"}`；失敗 `{"ok": false, "code": "cancelled"\|"storage_busy"\|"storage_invalid_dir"\|"storage_no_space"\|"storage_failed", "message"?}` |
 | `log` | `{"level": "debug"\|"info"\|"warning"\|"error", "message"}` |
 
 - 引擎啟動完成後先送一筆 `status idle`。

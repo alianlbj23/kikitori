@@ -10,6 +10,7 @@ import {
   canSave,
   type CheckView,
 } from "./combination";
+import { OLLAMA_FAQ_URL, OLLAMA_WINDOWS_DOCS_URL } from "./storage";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
 
 describe("canSave", () => {
@@ -83,7 +84,7 @@ describe("canOpenTranslationLicense", () => {
 });
 
 describe("opener permission", () => {
-  it("is scoped to exactly the URLs the UI opens (NVIDIA EULA, Ollama download page, macOS privacy panes)", async () => {
+  it("is scoped to exactly the URLs the UI opens (NVIDIA EULA, Ollama download page and docs, macOS privacy panes)", async () => {
     const capability = (await import("../../src-tauri/capabilities/main.json")).default as {
       permissions: Array<string | { identifier: string; allow?: Array<{ url?: string }> }>;
     };
@@ -103,6 +104,9 @@ describe("opener permission", () => {
           { url: pane("LocalNetwork") },
           // The translation presets' license pages (M9), and nothing else.
           ...TRANSLATION_LICENSE_URLS.map((url) => ({ url })),
+          // Ollama's own steps for keeping its models on another drive (docs/specs/model-storage-location.md).
+          { url: OLLAMA_WINDOWS_DOCS_URL },
+          { url: OLLAMA_FAQ_URL },
         ],
       },
     ]);

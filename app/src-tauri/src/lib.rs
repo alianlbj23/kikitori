@@ -19,6 +19,7 @@ mod output;
 mod overlay;
 mod protocol;
 mod secrets;
+mod storage;
 mod updater;
 
 use std::sync::Arc;
@@ -46,6 +47,9 @@ const EVENT_LOG: &str = "engine://log";
 const EVENT_METRICS: &str = "engine://metrics";
 /// Pairing steps and the compute-host server state (T13, docs/specs/remote-compute.md).
 const EVENT_REMOTE: &str = "engine://remote";
+/// Moving the data folder (docs/specs/model-storage-location.md); main window only.
+const EVENT_STORAGE_PROGRESS: &str = "engine://storage-progress";
+const EVENT_STORAGE_DONE: &str = "engine://storage-done";
 const EVENT_BRIDGE: &str = "bridge://state";
 /// Sent to the main window by the "toggle translation" shortcut: switching
 /// needs an engine call and the settings, which live there.
@@ -104,6 +108,17 @@ impl EventSink for TauriSink {
             EngineEvent::Remote(p) => {
                 if let Err(e) = self.app.emit_to(MAIN_LABEL, EVENT_REMOTE, p) {
                     log::error!("cannot emit {EVENT_REMOTE}: {e}");
+                }
+            }
+            // Main window only: folder paths are not for a window that may be on stream.
+            EngineEvent::StorageProgress(p) => {
+                if let Err(e) = self.app.emit_to(MAIN_LABEL, EVENT_STORAGE_PROGRESS, p) {
+                    log::error!("cannot emit {EVENT_STORAGE_PROGRESS}: {e}");
+                }
+            }
+            EngineEvent::StorageDone(p) => {
+                if let Err(e) = self.app.emit_to(MAIN_LABEL, EVENT_STORAGE_DONE, p) {
+                    log::error!("cannot emit {EVENT_STORAGE_DONE}: {e}");
                 }
             }
             // Filtered out by the connection already; nothing to forward.
@@ -427,6 +442,9 @@ pub fn run() {
         // Ollama download, three macOS privacy panes); nothing else.
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // The folder picker of Settings › Storage location, opened from Rust
+        // (`storage::storage_pick_folder`); no window has a dialog permission.
+        .plugin(tauri_plugin_dialog::init())
         .manage(OverlayState::default())
         .manage(updater::PendingUpdate::default())
         // The translation API key lives in the OS credential store only.
@@ -525,6 +543,14 @@ pub fn run() {
             updater::update_check,
             updater::update_download,
             updater::update_install,
+            storage::storage_info,
+            storage::storage_check,
+            storage::storage_move,
+            storage::storage_reset,
+            storage::storage_cancel,
+            storage::storage_delete_old,
+            storage::storage_pick_folder,
+            storage::storage_open_folder,
         ])
         .build(tauri::generate_context!());
 

@@ -14,6 +14,22 @@ import { NVIDIA_EULA_URL, canOpenTranslationLicense } from "./combination";
 import { MACOS_PRIVACY_SETTINGS_URLS } from "./format";
 import { t, tp, type StringKey } from "./i18n";
 import { OLLAMA_DOWNLOAD_URL } from "./translation-guide";
+import {
+  OLLAMA_FAQ_URL,
+  OLLAMA_WINDOWS_DOCS_URL,
+  parseDeleteOldResult,
+  parseStorageCancel,
+  parseStorageCheck,
+  parseStorageDone,
+  parseStorageInfo,
+  parseStorageProgress,
+  parseStorageStarted,
+  type StorageCheck,
+  type StorageDone,
+  type StorageInfo,
+  type StorageMode,
+  type StorageProgress,
+} from "./storage";
 import { parseKeyStatus, type KeyStatus } from "./translation-service";
 import type {
   AboutInfo,
@@ -106,6 +122,9 @@ export const EVENTS = {
   overlayNotice: "overlay://notice",
   /** Remote compute: pairing steps and the compute host's state (main window only; remote-compute.md T13). */
   remote: "engine://remote",
+  /** Moving the data folder (docs/specs/model-storage-location.md; main window only). */
+  storageProgress: "engine://storage-progress",
+  storageDone: "engine://storage-done",
   /** The main window was asked to close while it guards unsaved work (Rust close_guard.rs); payload: request number. */
   closeRequested: "app://close-requested",
 } as const;
@@ -273,6 +292,11 @@ export const api = {
     if (!canOpenTranslationLicense(url)) throw new Error(`not an allowed license page: ${url}`);
     await openUrl(url);
   },
+  /** Opens Ollama's own steps for keeping its models elsewhere (lib/storage.ts ollamaGuide); nothing else. */
+  async openOllamaDocs(url: string): Promise<void> {
+    if (url !== OLLAMA_WINDOWS_DOCS_URL && url !== OLLAMA_FAQ_URL) throw new Error(`not an allowed Ollama page: ${url}`);
+    await openUrl(url);
+  },
   /** Opens a macOS 「隱私權與安全性」 pane for a permission error (lib/format.ts privacySettingsUrl). */
   async openPrivacySettings(url: string): Promise<void> {
     if (!(Object.values(MACOS_PRIVACY_SETTINGS_URLS) as string[]).includes(url)) {
@@ -434,6 +458,42 @@ export const api = {
     const result = (await invoke("remote_host_pull_translation", { model })) as Record<string, unknown> | null;
     return result?.started === true;
   },
+  /** Where kikitori keeps its downloads: place, sizes, free space, leftovers in old places. */
+  async storageInfo(): Promise<StorageInfo> {
+    return parseStorageInfo(await invoke("storage_info"));
+  },
+  /** What moving to `dir` would take and what is in the way (`""` = the default place). */
+  async storageCheck(dir: string): Promise<StorageCheck> {
+    return parseStorageCheck(await invoke("storage_check", { dir }));
+  },
+  /** Starts moving; progress and the result arrive as `storageProgress` / `storageDone` events. */
+  async storageMove(dir: string, mode: StorageMode): Promise<boolean> {
+    return parseStorageStarted(await invoke("storage_move", { dir, mode }));
+  },
+  /** Back to the default place, moving the files or not. */
+  async storageReset(mode: StorageMode): Promise<boolean> {
+    return parseStorageStarted(await invoke("storage_reset", { mode }));
+  },
+  /** Whether a move was running (it ends with `storageDone` `code: "cancelled"`). */
+  async storageCancel(): Promise<boolean> {
+    return parseStorageCancel(await invoke("storage_cancel"));
+  },
+  /** Removes kikitori's files from places no longer used; resolves to what is still left. */
+  async storageDeleteOld(): Promise<number> {
+    return parseDeleteOldResult(await invoke("storage_delete_old"));
+  },
+  /** The system's folder picker (run by the app); null when the user closes it. */
+  async storagePickFolder(title: string): Promise<string | null> {
+    const picked = await invoke("storage_pick_folder", { title });
+    if (picked === null) return null;
+    if (typeof picked !== "string" || picked.length === 0 || picked.length > 4096) {
+      throw new ValidationError("storage_pick_folder", "expected a folder path or null");
+    }
+    return picked;
+  },
+  async storageOpenFolder(): Promise<void> {
+    await invoke("storage_open_folder");
+  },
   /** Removes a paired computer (`peer`) or compute host (`server`). */
   async remoteUnpair(spki: string, role: UnpairRole): Promise<RemoteStatus> {
     return parseRemoteStatus(await invoke("remote_unpair", { spki, role }));
@@ -470,6 +530,8 @@ export const events = {
   overlayAction: (h: (v: ShortcutAction) => void) => on(EVENTS.overlayAction, parseShortcutAction, h),
   overlayNotice: (h: (v: OverlayNotice) => void) => on(EVENTS.overlayNotice, parseOverlayNotice, h),
   remote: (h: (v: RemoteEvent) => void) => on(EVENTS.remote, parseRemoteEvent, h),
+  storageProgress: (h: (v: StorageProgress) => void) => on(EVENTS.storageProgress, parseStorageProgress, h),
+  storageDone: (h: (v: StorageDone) => void) => on(EVENTS.storageDone, parseStorageDone, h),
   closeRequested: (h: (request: number) => void) => on(EVENTS.closeRequested, parseCloseRequest, h),
 };
 
@@ -510,6 +572,11 @@ const ENGINE_CODES: Readonly<Record<string, StringKey>> = {
   // Raised by the app itself (src-tauri/src/secrets.rs), not the engine, in the same shape.
   keychain_unavailable: "error.code.keychain_unavailable",
   keychain_failed: "error.code.keychain_failed",
+  storage_busy: "error.code.storage_busy",
+  storage_unavailable: "error.code.storage_unavailable",
+  storage_invalid_dir: "error.code.storage_invalid_dir",
+  storage_no_space: "error.code.storage_no_space",
+  storage_failed: "error.code.storage_failed",
 };
 
 /** User-facing explanation for any error thrown by the wrappers above. */

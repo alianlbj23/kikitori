@@ -122,6 +122,19 @@ kikitori überschreibt `Dokumente/kikitori/obs/subtitle.txt` mit den aktuellen S
 fügen Sie in OBS eine Quelle „Text (GDI+)“ hinzu, aktivieren Sie „Aus Datei lesen“ und wählen Sie diese Datei. Wenn die Untertitel enden, nach Leerlauf ausgeblendet oder gelöscht werden, wird die Datei geleert.
 Es wird kein Netzwerkport geöffnet, deshalb gibt es keine Lösung über eine OBS-Quelle „Browser“.
 
+### Download-Speicherort
+
+Spracherkennungsmodelle, das Sprechermodell, das Furigana-Wörterbuch und die GPU-Beschleunigungskomponente können mehrere GB belegen. Standardmäßig liegen sie unter Windows in `%LOCALAPPDATA%\kikitori`, unter macOS in `~/Library/Caches/kikitori` und unter Linux in `~/.cache/kikitori`.
+
+Um sie auf einem anderen Laufwerk zu speichern, öffnen Sie Einstellungen → „Download-Speicherort“, klicken Sie auf „Speicherort ändern…“ und wählen Sie einen Ordner; kikitori legt darin einen Ordner `kikitori` an. Bevor sich etwas ändert, zeigt es an, wie viel verschoben würde und wie viel Platz auf diesem Laufwerk frei ist. Danach:
+
+- „Dateien verschieben (empfohlen)“ verschiebt, was bereits heruntergeladen ist, mit Fortschrittsanzeige und einer Schaltfläche zum Stoppen. Nach dem Stoppen oder bei einem Fehler bleibt jede Datei, wo sie war.
+- „Nur den Speicherort ändern“ legt neue Downloads im neuen Ordner ab und lässt die alten Dateien, wo sie sind. Eine Zeile bietet dann „Alte Dateien löschen“ an.
+
+„Zurück zum Standardspeicherort“ funktioniert genauso. Während Dateien verschoben werden, warten Untertitel und Downloads. Ist das gewählte Laufwerk nicht angeschlossen (etwa eine abgezogene externe Festplatte), meldet kikitori das und wartet; es lädt nicht erneut mehrere GB auf das Standardlaufwerk herunter.
+
+Übersetzungsmodelle verwaltet Ollama, nicht kikitori. „Wo Übersetzungsmodelle (Ollama) gespeichert werden“ im selben Bereich nennt die Schritte von Ollama selbst, um sie zu verschieben (die Einstellung `OLLAMA_MODELS`), und verlinkt auf die Dokumentation von Ollama; kikitori ändert diese Einstellung nicht für Sie. Im Windows-Installer können Sie wählen, wo kikitori selbst installiert wird.
+
 ### Globale Tastenkürzel
 
 | Windows / Linux | macOS | Aktion |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Danach, im Rechenhost-Menü**
 
-1. `6` wählt die Adresse, auf der gelauscht wird (dein lokales Netzwerk oder Tailscale).
+1. `7` wählt die Adresse, auf der gelauscht wird (dein lokales Netzwerk oder Tailscale).
 2. `4` bereitet die Modelle vor: Es lädt die für die Hardware empfohlenen Erkennungsmodelle herunter; Übersetzungsmodelle werden mit Ollama geladen.
 3. `1` startet die Bereitstellung. Der Bildschirm zeigt Adresse und Port (standardmäßig 47100).
 
@@ -234,6 +247,7 @@ Hat der Server eine Firewall, öffne die Ports 47100 und 47101 (47101 dient dem 
 
 **Gut zu wissen**
 
+- `9` im Rechenhost-Menü ändert, wo die Modelle gespeichert werden (auf dem Server nur über das Menü, mit denselben Auswahlmöglichkeiten wie in der App), und zeigt, wie du die Modelle von Ollama verschiebst. Stoppe vorher die Bereitstellung.
 - Er startet nicht beim Hochfahren. Führe nach einem Neustart `./server.sh` erneut aus, wähle `2` und dann `1` im Rechenhost-Menü.
 - Starte ihn nicht mit `nohup` oder `&`: Das Skript lehnt das ab, weil der Rechenhost zum Koppeln ein Terminal braucht.
 - Dasselbe Menü läuft unter Windows und macOS: Doppelklick auf `server.cmd` (Windows) oder `server.command` (macOS). Die Punkte `2` bis `4` brauchen tmux (macOS: `brew install tmux`). Unter Windows gibt es kein tmux: Nimm `1` und lass das Fenster offen.

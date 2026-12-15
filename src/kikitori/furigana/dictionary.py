@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kikitori.asr.cache import default_cache_dir
+from kikitori import storage
 from kikitori.asr.download import (
     DownloadCancelledError,
     Fetcher,
@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 DICTIONARY_ID = "furigana-dictionary"
 """`models.download`／`models.delete` 用來指定振假名辭典的 id。"""
 
-FURIGANA_SUBDIR = "furigana"
 MARKER_NAME = "kikitori-furigana.json"
 DEFAULT_TIMEOUT_SECS = 30.0
 _COPY_CHUNK = 1 << 20
@@ -190,8 +189,8 @@ class DictionaryStatus:
 
 
 def default_root() -> Path:
-    """辭典的根目錄：模型快取的同層 `<cache>/kikitori/furigana`（不會建立）。"""
-    return default_cache_dir().parent / FURIGANA_SUBDIR
+    """辭典的根目錄：資料根目錄下的 `furigana`（`kikitori.storage`，不會建立）。"""
+    return storage.furigana_dir()
 
 
 def dictionary_dir(root: Path, spec: DictionarySpec = SUDACHIDICT_CORE) -> Path:

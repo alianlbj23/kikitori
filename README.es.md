@@ -122,6 +122,19 @@ kikitori sobrescribe `Documentos/kikitori/obs/subtitle.txt` con las frases que h
 en OBS, añade una fuente «Texto (GDI+)», marca «Leer desde archivo» y selecciona este archivo. El archivo se vacía cuando terminan los subtítulos, cuando se desvanecen por inactividad o cuando se borran.
 No se abre ningún puerto de red, así que no hay ninguna forma de usarlo con una fuente «Navegador» de OBS.
 
+### Ubicación de las descargas
+
+Los modelos de reconocimiento de voz, el modelo de hablantes, el diccionario de furigana y el componente de aceleración por GPU pueden ocupar varios GB. De forma predeterminada se guardan en `%LOCALAPPDATA%\kikitori` en Windows, en `~/Library/Caches/kikitori` en macOS y en `~/.cache/kikitori` en Linux.
+
+Para guardarlos en otra unidad, abre «Ubicación de las descargas» en la página Configuración, pulsa «Cambiar ubicación…» y elige una carpeta; kikitori crea dentro una carpeta `kikitori`. Antes de cambiar nada, muestra cuánto habría que mover y cuánto espacio libre tiene esa unidad. Después:
+
+- «Mover los archivos (recomendado)» traslada lo que ya está descargado, con una barra de progreso y un botón para detenerlo. Si lo detienes o algo falla, todos los archivos se quedan donde estaban.
+- «Cambiar solo la ubicación» guarda las nuevas descargas en la carpeta nueva y deja los archivos antiguos donde están. Luego aparece una línea que ofrece «Eliminar archivos antiguos».
+
+«Volver a la ubicación predeterminada» funciona igual. Mientras se mueven los archivos, los subtítulos y las descargas esperan. Si la unidad elegida no está conectada (por ejemplo, un disco externo desenchufado), kikitori lo indica y espera; no vuelve a descargar varios GB en la unidad predeterminada.
+
+Los modelos de traducción los guarda Ollama, no kikitori. «Dónde se guardan los modelos de traducción (Ollama)», en la misma sección, enumera los pasos del propio Ollama para moverlos (el ajuste `OLLAMA_MODELS`) y enlaza a la documentación de Ollama; kikitori no cambia ese ajuste por ti. El instalador de Windows te deja elegir dónde se instala el propio kikitori.
+
 ### Atajos globales
 
 | Windows / Linux | macOS | Acción |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Después, en el menú del host de cómputo**
 
-1. `6` elige la dirección en la que escucha (tu red local o Tailscale).
+1. `7` elige la dirección en la que escucha (tu red local o Tailscale).
 2. `4` prepara los modelos: descarga los modelos de reconocimiento recomendados para el hardware; los modelos de traducción se descargan con Ollama.
 3. `1` empieza a dar servicio. La pantalla muestra la dirección y el puerto (47100 de forma predeterminada).
 
@@ -234,6 +247,7 @@ Si el servidor tiene cortafuegos, abre los puertos 47100 y 47101 (el 47101 se us
 
 **Conviene saber**
 
+- `9` en el menú del host de cómputo cambia dónde se guardan los modelos (en el servidor, solo desde el menú, con las mismas opciones que en la app) y muestra cómo mover los modelos de Ollama. Antes, deja de dar servicio.
 - No se inicia al arrancar. Tras reiniciar, ejecuta de nuevo `./server.sh`, elige `2` y luego `1` en el menú del host de cómputo.
 - No lo inicies con `nohup` ni con `&`: el script se niega, porque el host de cómputo necesita un terminal para emparejar.
 - El mismo menú funciona en Windows y macOS: haz doble clic en `server.cmd` (Windows) o `server.command` (macOS). Las opciones `2` a `4` necesitan tmux (macOS: `brew install tmux`). Windows no tiene tmux: usa `1` y deja la ventana abierta.

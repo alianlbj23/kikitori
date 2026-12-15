@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from kikitori import storage
 from kikitori.config import SettingsStore, default_settings_path
 from kikitori.config import secrets as secrets_module
 from kikitori.config import store as settings_store
@@ -265,6 +266,14 @@ class OpenHostTest(HostCase):
             ("large-v3-turbo", "large-v3"),
         )
         self.assertEqual(host.settings.asr.final_model, "large-v3")
+
+    def test_models_are_read_from_the_chosen_folder(self) -> None:
+        # docs/specs/model-storage-location.md：主機照自己設定檔裡的位置找模型
+        self.addCleanup(storage.configure, "")
+        chosen = self.root / "big disk"
+        self.store.update({"storage": {"data_dir": str(chosen)}})
+        h.open_host()
+        self.assertEqual(storage.data_root(), chosen / "kikitori")
 
 
 class PeersTest(HostCase):
@@ -714,7 +723,7 @@ class ChooseModelTest(HostCase):
     def test_the_menu_entry_comes_after_prepare_models(self) -> None:
         with mock.patch.object(h, "choose_model") as chosen:
             self.assertEqual(
-                h.host_menu(Script("5", "9"), self.out, lambda: self.host), 0
+                h.host_menu(Script("5", "0"), self.out, lambda: self.host), 0
             )
         self.assertTrue(chosen.called)
         menu = h.MENU.splitlines()
@@ -1164,7 +1173,7 @@ class LoadLineTest(HostCase):
 
 class MenuTest(HostCase):
     def test_menu_shows_the_fingerprint_and_returns(self) -> None:
-        code = h.host_menu(Script("9"), self.out, lambda: self.host)
+        code = h.host_menu(Script("0"), self.out, lambda: self.host)
         self.assertEqual(code, 0)
         self.assertTrue(self.said(h.fingerprint(self.identity.spki)))
 
@@ -1184,7 +1193,7 @@ class MenuTest(HostCase):
                 raise IdentityError("damaged key")
             return self.host
 
-        self.assertEqual(h.host_menu(Script("y", "9"), self.out, damaged_once), 0)
+        self.assertEqual(h.host_menu(Script("y", "0"), self.out, damaged_once), 0)
         self.assertEqual(len(tries), 2)
         self.assertTrue(self.said("重新配對"))
 
@@ -1194,7 +1203,7 @@ class MenuTest(HostCase):
         with mock.patch.object(
             TrustStore, "clear", side_effect=PermissionError("locked")
         ):
-            h.host_menu(Script("8", "y", "9"), self.out, lambda: self.host)
+            h.host_menu(Script("8", "y", "0"), self.out, lambda: self.host)
         self.assertEqual(self.host.identity.spki, before)
         self.assertEqual(
             load_or_create_identity(self.root / "b" / "compute").spki, before
@@ -1206,10 +1215,10 @@ class MenuTest(HostCase):
         self.trust.add(other.cert_path.read_bytes(), "Living room PC")
         before = self.host.identity.spki
         # 不確定就不重建
-        h.host_menu(Script("8", "n", "9"), self.out, lambda: self.host)
+        h.host_menu(Script("8", "n", "0"), self.out, lambda: self.host)
         self.assertEqual(self.host.identity.spki, before)
         self.assertEqual(len(self.trust.peers()), 1)
-        h.host_menu(Script("8", "y", "9"), self.out, lambda: self.host)
+        h.host_menu(Script("8", "y", "0"), self.out, lambda: self.host)
         self.assertNotEqual(self.host.identity.spki, before)
         self.assertEqual(self.trust.peers(), [])
         self.assertTrue(self.said(h.fingerprint(self.host.identity.spki)))
@@ -1370,8 +1379,8 @@ class TranslationServiceMenuTest(HostCase):
     def test_the_menu_entry_comes_after_choose_model(self) -> None:
         with mock.patch.object(h, "configure_translation") as configured:
             self.assertEqual(
-                h.host_menu(Script("6", "9"), self.out, lambda: self.host), 0
+                h.host_menu(Script("6", "0"), self.out, lambda: self.host), 0
             )
         self.assertTrue(configured.called)
         self.assertIn("6) 設定翻譯服務", h.MENU)
-        self.assertIn("9) 返回", h.MENU)
+        self.assertIn("0) 返回", h.MENU)

@@ -122,6 +122,19 @@ O kikitori sobrescreve `Documentos/kikitori/obs/subtitle.txt` com as frases atua
 no OBS, adicione uma fonte "Texto (GDI+)", marque "Carregar do arquivo" e aponte para esse arquivo. O arquivo é esvaziado quando as legendas terminam, esmaecem por inatividade ou são limpas.
 Nenhuma porta de rede é aberta, por isso não há a opção de usar uma fonte "Navegador" do OBS.
 
+### Local dos downloads
+
+Os modelos de reconhecimento de fala, o modelo de falantes, o dicionário de furigana e o componente de aceleração por GPU podem ocupar vários GB. Por padrão, eles ficam em `%LOCALAPPDATA%\kikitori` no Windows, `~/Library/Caches/kikitori` no macOS e `~/.cache/kikitori` no Linux.
+
+Para guardá-los em outra unidade, abra "Local dos downloads" nas Configurações, clique em "Alterar local…" e escolha uma pasta; o kikitori cria uma pasta `kikitori` dentro dela. Antes de qualquer mudança, ele mostra quanto seria movido e quanto espaço livre essa unidade tem. Depois:
+
+- "Mover os arquivos (recomendado)" move o que já foi baixado, com barra de progresso e um botão para parar. Se você parar ou algo falhar, todos os arquivos ficam onde estavam.
+- "Só alterar o local" coloca os novos downloads na pasta nova e deixa os arquivos antigos onde estão. Depois, uma linha oferece "Excluir arquivos antigos".
+
+"Voltar ao local padrão" funciona do mesmo jeito. Enquanto os arquivos são movidos, as legendas e os downloads esperam. Se a unidade escolhida não estiver conectada (por exemplo, um disco externo desconectado), o kikitori avisa e espera; ele não baixa de novo vários GB na unidade padrão.
+
+Os modelos de tradução ficam com o Ollama, não com o kikitori. "Onde os modelos de tradução (Ollama) ficam guardados", na mesma seção, lista os passos do próprio Ollama para movê-los (a configuração `OLLAMA_MODELS`) e leva à documentação do Ollama; o kikitori não altera essa configuração por você. O instalador do Windows permite escolher onde o próprio kikitori é instalado.
+
 ### Atalhos globais
 
 | Windows / Linux | macOS | Ação |
@@ -213,7 +226,7 @@ cd kikitori
 
 **Depois, no menu do host de processamento**
 
-1. `6` escolhe o endereço em que ele escuta (sua rede local ou o Tailscale).
+1. `7` escolhe o endereço em que ele escuta (sua rede local ou o Tailscale).
 2. `4` prepara os modelos: baixa os modelos de reconhecimento recomendados para o hardware; os modelos de tradução são baixados com o Ollama.
 3. `1` começa a atender. A tela mostra o endereço e a porta (47100 por padrão).
 
@@ -234,6 +247,7 @@ Se o servidor tiver firewall, abra as portas 47100 e 47101 (a 47101 é usada no 
 
 **Bom saber**
 
+- `9` no menu do host de processamento muda o local onde os modelos ficam guardados (no servidor, só pelo menu, com as mesmas opções do app) e mostra como mover os modelos do Ollama. Pare de atender antes.
 - Ele não inicia junto com o servidor. Depois de reiniciar, execute `./server.sh` de novo, escolha `2` e depois `1` no menu do host de processamento.
 - Não o inicie com `nohup` nem com `&`: o script se recusa, porque o host de processamento precisa de um terminal para parear.
 - O mesmo menu funciona no Windows e no macOS: dê um duplo clique em `server.cmd` (Windows) ou `server.command` (macOS). As opções `2` a `4` precisam do tmux (macOS: `brew install tmux`). O Windows não tem tmux: use `1` e deixe a janela aberta.
