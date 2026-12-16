@@ -136,6 +136,7 @@ import {
   hostDownloadRows,
   hostManageErrorText,
   hostSlotOptions,
+  hostInstalledTranslationRows,
   hostTranslationRows,
   needsOverConfirm,
   overConfirmText,
@@ -6934,6 +6935,7 @@ function drawHostModels(): void {
         )
       : h("p", { class: "field-help" }, t("hostModels.translationNone")),
     hostPairWarning(host),
+    ...hostInstalledTranslations(host),
     ...hostTranslationCatalog(host, locked),
     hostStatusLine(false),
     h("h3", { class: "host-subhead" }, t("hostModels.more")),
@@ -7021,6 +7023,31 @@ function hostDownloadConfirm(model: string, yesClick: () => void): HTMLElement {
     h("p", {}, t("hostModels.downloadHeavy", { model })),
     h("div", { class: "gpu-actions" }, yes, no),
   );
+}
+
+/**
+ * The translation models installed on the compute host, each with what it is
+ * good at, so the names in the two menus above mean something. Nothing when the
+ * server did not answer: the menus already say so.
+ */
+function hostInstalledTranslations(host: HostInfo): HTMLElement[] {
+  const rows = hostInstalledTranslationRows(host);
+  if (rows === null) return [];
+  const heading = h("h4", { class: "host-subhead" }, t("hostModels.installedHeading"));
+  if (!rows.length) return [heading, h("p", { class: "field-help" }, t("hostModels.installedNone"))];
+  const list = h("ul", { class: "host-downloads" });
+  for (const row of rows) {
+    list.append(
+      h(
+        "li",
+        { "data-model": row.name },
+        h("span", { class: "model-id" }, row.name),
+        row.inUse ? h("span", { class: "perf-tags" }, h("span", { class: "tag" }, row.inUse)) : null,
+        aboutLine(row.description),
+      ),
+    );
+  }
+  return [heading, list];
 }
 
 /**

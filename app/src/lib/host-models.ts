@@ -166,6 +166,39 @@ export function translationPairWarning(host: HostInfo): string | null {
   return t("engine.translation_models_differ", { fast_model: fast, final_model: final });
 }
 
+export interface HostInstalledTranslationRow {
+  /** The name the compute host's translation server lists (what the menus offer). */
+  name: string;
+  /** 「使用中：即時、完整」, or null when neither menu has it. */
+  inUse: string | null;
+  /** What it is good at; for a model kikitori does not know, that it was not evaluated. */
+  description: string;
+  known: boolean;
+}
+
+/**
+ * The translation models installed on the compute host's translation server,
+ * in its order, each with what it is good at, so the menus' names mean
+ * something; null when the server did not answer (the menus say so already).
+ */
+export function hostInstalledTranslationRows(host: HostInfo): HostInstalledTranslationRow[] | null {
+  const installed = host.translation_models;
+  if (installed === null) return null;
+  return installed.map((name) => {
+    const roles = (["fast", "final"] as const).filter((slot) => {
+      const current = currentTranslation(host, slot);
+      return current !== "" && ollamaName(current) === ollamaName(name);
+    });
+    const description = translationDescription(name);
+    return {
+      name,
+      inUse: roles.length ? t("tr.inUse", { roles: roleNames(roles) }) : null,
+      description: description ?? t("hostModels.installedUnknown"),
+      known: description !== null,
+    };
+  });
+}
+
 /** `remote_host_set_models` arguments that change one model. */
 export function setModelArgs(kind: ModelKind, slot: ModelSlot, model: string): Record<string, unknown> {
   return { [kind]: { [slot === "fast" ? "fast_model" : "final_model"]: model } };
