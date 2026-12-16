@@ -9,6 +9,7 @@ import {
   downloadText,
   catalogBlockedText,
   hostDownloadRows,
+  hostInstalledTranslationRows,
   hostManageErrorText,
   hostSlotOptions,
   hostTranslationRows,
@@ -218,6 +219,50 @@ describe("translation menus", () => {
 
   it("offers nothing when the translation server did not answer", () => {
     expect(translationOptions(host({ translation_models: null }), "fast")).toBeNull();
+  });
+});
+
+describe("translation models installed on the compute host", () => {
+  it("lists each installed model in the server's order with what it is good at", () => {
+    const rows = hostInstalledTranslationRows(host({ translation_models: ["qwen3.5:9b", "hy-mt1.5-7b"] }));
+    expect(rows?.map((r) => r.name)).toEqual(["qwen3.5:9b", "hy-mt1.5-7b"]);
+    expect(rows?.[0]?.description).toBe(translationDescription("qwen3.5:9b"));
+    // A name without a tag is Ollama's :latest, as in the menus.
+    expect(rows?.[1]?.description).toBe(translationDescription("hy-mt1.5-7b:latest"));
+    expect(rows?.[0]?.known).toBe(true);
+  });
+
+  it("says kikitori has not evaluated a model it does not know", () => {
+    const [row] = hostInstalledTranslationRows(host({ translation_models: ["deepseek-r1:14b"] })) ?? [];
+    expect(row?.known).toBe(false);
+    expect(row?.description).toBe(t("hostModels.installedUnknown"));
+  });
+
+  it("marks the models in use, by role, the same model with or without :latest", () => {
+    const h = host({ translation_models: ["qwen3.5:4b", "qwen3.5:9b", "hy-mt1.5-7b:latest"] });
+    const both = { ...h, current: { ...h.current, translation: { fast: "hy-mt1.5-7b", final: "hy-mt1.5-7b" } } };
+    const rows = hostInstalledTranslationRows(both) ?? [];
+    expect(rows.map((r) => r.inUse)).toEqual([
+      null,
+      null,
+      t("tr.inUse", { roles: joinList([t("role.fast"), t("role.final")]) }),
+    ]);
+    const split = hostInstalledTranslationRows(host()) ?? [];
+    expect(split.map((r) => r.inUse)).toEqual([
+      t("tr.inUse", { roles: t("role.fast") }),
+      t("tr.inUse", { roles: t("role.final") }),
+    ]);
+  });
+
+  it("lists nothing when no model is installed, and is null when the server did not answer", () => {
+    expect(hostInstalledTranslationRows(host({ translation_models: [] }))).toEqual([]);
+    expect(hostInstalledTranslationRows(host({ translation_models: null }))).toBeNull();
+  });
+
+  it("marks nothing in use for an older compute host without translation settings", () => {
+    const h = host();
+    const rows = hostInstalledTranslationRows({ ...h, current: { ...h.current, translation: null } }) ?? [];
+    expect(rows.map((r) => r.inUse)).toEqual([null, null]);
   });
 });
 
